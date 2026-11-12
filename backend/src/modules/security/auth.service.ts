@@ -635,10 +635,24 @@ function browserSessionTtlSeconds(): number {
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : DEFAULT_BROWSER_SESSION_TTL_SECONDS;
 }
 
-function isSecureCookieEnabled(): boolean {
-  if (process.env.AUTH_COOKIE_SECURE === 'true') return true;
-  if (process.env.AUTH_COOKIE_SECURE === 'false') return false;
-  return process.env.NODE_ENV === 'production';
+export function isSecureCookieEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const explicit = env.AUTH_COOKIE_SECURE?.trim().toLowerCase();
+  if (explicit === 'true') return true;
+  if (explicit === 'false') return false;
+
+  // Browser image requests use the HttpOnly session cookie because they cannot carry the in-memory Bearer token.
+  // Follow the configured user-facing URL so HTTP small deployments remain able to authenticate those requests.
+  const publicBaseUrl = env.GCAC_PUBLIC_BASE_URL?.trim();
+  if (publicBaseUrl) {
+    try {
+      const protocol = new URL(publicBaseUrl).protocol;
+      if (protocol === 'https:') return true;
+      if (protocol === 'http:') return false;
+    } catch {
+      // Keep the production default for malformed configuration instead of weakening cookie transport security.
+    }
+  }
+  return env.NODE_ENV === 'production';
 }
 
 function tokenSecret(): string {

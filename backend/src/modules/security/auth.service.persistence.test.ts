@@ -6,9 +6,18 @@ import type { AuthPasswordCredentialEntity } from '../../persistence/entities/au
 import type { PermissionPolicyEntity, RoleEntity, UserEntity, UserRoleEntity } from '../../persistence/entities/rbac.entity.js';
 import { RBACService } from '../rbac/rbac.service.js';
 import { AuditService } from '../audits/audit.service.js';
-import { AuthService } from './auth.service.js';
+import { AuthService, isSecureCookieEnabled } from './auth.service.js';
 
 describe('AuthService 持久化', () => {
+  it('matches auth cookie transport security to the configured public URL', () => {
+    assert.equal(isSecureCookieEnabled({ NODE_ENV: 'production', GCAC_PUBLIC_BASE_URL: 'http://tlsflow.intra:8085' }), false);
+    assert.equal(isSecureCookieEnabled({ NODE_ENV: 'production', GCAC_PUBLIC_BASE_URL: 'https://tlsflow.intra:8085' }), true);
+    assert.equal(isSecureCookieEnabled({ NODE_ENV: 'production', GCAC_PUBLIC_BASE_URL: 'http://tlsflow.intra:8085', AUTH_COOKIE_SECURE: 'true' }), true);
+    assert.equal(isSecureCookieEnabled({ NODE_ENV: 'production', GCAC_PUBLIC_BASE_URL: 'https://tlsflow.intra:8085', AUTH_COOKIE_SECURE: 'false' }), false);
+    assert.equal(isSecureCookieEnabled({ NODE_ENV: 'production', GCAC_PUBLIC_BASE_URL: 'not a URL' }), true);
+    assert.equal(isSecureCookieEnabled({ NODE_ENV: 'production', GCAC_PUBLIC_BASE_URL: 'ftp://tlsflow.intra:8085' }), true);
+  });
+
   it('用户密码凭据写入 PG 后，重建服务仍可登录', async () => {
     const db = new PgliteDatabase();
     const users = new PgDocumentRepository<UserEntity>(db, 'security.users');
