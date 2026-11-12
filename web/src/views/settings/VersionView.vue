@@ -9,11 +9,14 @@ import {
   type UpdateChannel,
 } from '@/api/modules/system.api'
 import { usePermissionStore } from '@/stores/permission.store'
+import { useSystemCapabilitiesStore } from '@/stores/system-capabilities.store'
 import { formatBrowserLocalTime } from '@/utils/browser-local-time'
+import { renderReleaseNotesMarkdown, selectReleaseNotes } from '@/utils/release-notes-markdown'
 import { gcacVersion } from '@/version'
 
-const { t } = useI18n()
+const { locale, t } = useI18n()
 const permissionStore = usePermissionStore()
+const systemCapabilities = useSystemCapabilitiesStore()
 const canWrite = computed(() => permissionStore.hasPermission('settings.system.write'))
 const loading = ref(false)
 const saving = ref(false)
@@ -23,6 +26,15 @@ const successMessage = ref('')
 const channel = ref<UpdateChannel>('stable')
 const settingsVersion = ref(1)
 const checkResult = ref<SystemUpdateCheck | null>(null)
+const currentVersion = computed(() => systemCapabilities.currentVersion ?? checkResult.value?.currentVersion ?? gcacVersion)
+
+const releaseNotes = computed(() => {
+  const selection = selectReleaseNotes(checkResult.value?.releaseNotes, locale.value)
+  return {
+    ...selection,
+    html: renderReleaseNotesMarkdown(selection.markdown),
+  }
+})
 
 const channelOptions = computed(() => [
   { value: 'stable' as const, label: t('settings.version.channels.stable'), description: t('settings.version.channels.stableDescription') },
@@ -96,7 +108,10 @@ async function runCheck(): Promise<void> {
   }
 }
 
-onMounted(() => { void loadSettings() })
+onMounted(() => {
+  void loadSettings()
+  void systemCapabilities.load().catch(() => undefined)
+})
 </script>
 
 <template>
@@ -116,7 +131,7 @@ onMounted(() => { void loadSettings() })
     <section class="version-page__grid">
       <article class="gc-card version-page__card">
         <span class="version-page__label">{{ t('settings.version.currentVersion') }}</span>
-        <strong class="version-page__value">{{ gcacVersion }}</strong>
+        <strong class="version-page__value">{{ currentVersion }}</strong>
         <dl class="version-page__details">
           <div>
             <dt>{{ t('settings.version.product') }}</dt>
@@ -179,7 +194,10 @@ onMounted(() => { void loadSettings() })
           </div>
           <div class="version-page__notes">
             <dt>{{ t('settings.version.releaseNotes') }}</dt>
-            <dd>{{ checkResult.releaseNotes }}</dd>
+            <dd>
+              <div v-if="releaseNotes.html" class="version-page__markdown" v-html="releaseNotes.html"></div>
+              <span v-else>{{ t('common.notAvailable') }}</span>
+            </dd>
           </div>
         </dl>
         <div v-if="checkResult.updateAvailable" class="version-page__manual">
@@ -286,6 +304,148 @@ onMounted(() => { void loadSettings() })
   color: var(--gc-color-text);
   font-size: var(--gc-font-size-md);
   font-weight: 700;
+}
+
+.version-page__notes dd {
+  min-width: 0;
+}
+
+.version-page__markdown {
+  overflow: hidden;
+  padding: var(--gc-space-4);
+  border: var(--gc-border-width-default) solid var(--gc-color-border-soft);
+  border-radius: var(--gc-radius-md);
+  color: var(--gc-color-text);
+  background: var(--gc-color-surface-muted);
+  font-size: var(--gc-font-size-sm);
+  font-weight: 400;
+  line-height: var(--gc-line-height-compact);
+  overflow-wrap: anywhere;
+}
+
+.version-page__markdown :deep(> :first-child) {
+  margin-top: 0;
+}
+
+.version-page__markdown :deep(> :last-child) {
+  margin-bottom: 0;
+}
+
+.version-page__markdown :deep(h1),
+.version-page__markdown :deep(h2),
+.version-page__markdown :deep(h3),
+.version-page__markdown :deep(h4),
+.version-page__markdown :deep(h5),
+.version-page__markdown :deep(h6) {
+  margin: var(--gc-space-4) 0 var(--gc-space-1);
+  color: var(--gc-color-text-strong);
+  line-height: var(--gc-line-height-tight);
+}
+
+.version-page__markdown :deep(h1) {
+  font-size: var(--gc-font-size-heading-sm);
+}
+
+.version-page__markdown :deep(h2) {
+  padding-bottom: var(--gc-space-1);
+  border-bottom: var(--gc-border-width-default) solid var(--gc-color-border-soft);
+  font-size: var(--gc-font-size-heading-xs);
+}
+
+.version-page__markdown :deep(h3) {
+  font-size: var(--gc-font-size-sm);
+}
+
+.version-page__markdown :deep(p),
+.version-page__markdown :deep(ul),
+.version-page__markdown :deep(ol),
+.version-page__markdown :deep(blockquote),
+.version-page__markdown :deep(pre),
+.version-page__markdown :deep(table) {
+  margin: var(--gc-space-2) 0;
+}
+
+.version-page__markdown :deep(ul),
+.version-page__markdown :deep(ol) {
+  padding-inline-start: var(--gc-space-5);
+}
+
+.version-page__markdown :deep(li + li) {
+  margin-top: var(--gc-space-tight);
+}
+
+.version-page__markdown :deep(a) {
+  color: var(--gc-color-primary);
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: var(--gc-border-width-default);
+  text-underline-offset: var(--gc-space-tight);
+}
+
+.version-page__markdown :deep(blockquote) {
+  padding: var(--gc-space-2) var(--gc-space-3);
+  border-inline-start: var(--gc-border-width-thick) solid var(--gc-color-primary-border-strong);
+  color: var(--gc-color-text-muted);
+  background: var(--gc-color-primary-soft);
+}
+
+.version-page__markdown :deep(code) {
+  padding: var(--gc-space-tight) var(--gc-space-1);
+  border: var(--gc-border-width-default) solid var(--gc-color-border-soft);
+  border-radius: var(--gc-radius-sm);
+  color: var(--gc-color-text-strong);
+  background: var(--gc-color-surface-hover);
+  font-family: var(--gc-font-family-mono);
+  font-size: var(--gc-font-size-sm);
+}
+
+.version-page__markdown :deep(pre) {
+  overflow-x: auto;
+  padding: var(--gc-space-3);
+  border: var(--gc-border-width-default) solid var(--gc-color-border-strong);
+  border-radius: var(--gc-radius-sm);
+  background: var(--gc-color-code-bg);
+}
+
+.version-page__markdown :deep(pre code) {
+  padding: 0;
+  border: 0;
+  color: var(--gc-color-text-inverse);
+  background: transparent;
+}
+
+.version-page__markdown :deep(hr) {
+  margin: var(--gc-space-4) 0;
+  border: 0;
+  border-top: var(--gc-border-width-default) solid var(--gc-color-border-soft);
+}
+
+.version-page__markdown :deep(table) {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: var(--gc-space-2) 0;
+  border-collapse: collapse;
+}
+
+.version-page__markdown :deep(th),
+.version-page__markdown :deep(td) {
+  padding: var(--gc-space-1) var(--gc-space-2);
+  border: var(--gc-border-width-default) solid var(--gc-color-border-soft);
+  text-align: start;
+  vertical-align: top;
+}
+
+.version-page__markdown :deep(th) {
+  color: var(--gc-color-text-strong);
+  background: var(--gc-color-surface-hover);
+  font-weight: 700;
+}
+
+.version-page__markdown :deep(img) {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--gc-radius-sm);
 }
 
 .version-page__options {
