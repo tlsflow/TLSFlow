@@ -62,7 +62,7 @@ function workflowFixture(): WorkflowDslV1 {
         request: {
           method: 'PUT',
           connectionRef: 'management',
-          url: 'https://{{variables.deviceHost}}/api/cert',
+          url: '/api/cert',
           body: { cert: '{{artifacts.cert.outputs.pem}}' },
         },
         extract: { remoteFingerprint: { type: 'jsonPath', path: '$.fingerprint' } },
@@ -96,7 +96,7 @@ function sensitiveHttpChainWorkflowFixture(): WorkflowDslV1 {
         request: {
           method: 'POST',
           connectionRef: 'management',
-          url: 'https://{{variables.deviceHost}}/login',
+          url: '/login',
         },
         extract: [{ name: 'sessionToken', type: 'jsonPath', path: '$.data.synotoken', sensitive: true }],
         assert: [{ type: 'contains', value: '"success":true' }],
@@ -107,7 +107,7 @@ function sensitiveHttpChainWorkflowFixture(): WorkflowDslV1 {
         request: {
           method: 'GET',
           connectionRef: 'management',
-          url: 'https://{{variables.deviceHost}}/certificates',
+          url: '/certificates',
           query: { SynoToken: '{{steps.login.extracted.sessionToken}}' },
           headers: { 'X-SYNO-TOKEN': '{{steps.login.extracted.sessionToken}}' },
         },
@@ -197,7 +197,7 @@ function synologyInsecureTlsWorkflowFixture(): WorkflowDslV1 {
       request: {
         method: 'GET',
         connectionRef: 'management',
-        url: 'https://{{variables.deviceHost}}/webapi/entry.cgi',
+        url: '/webapi/entry.cgi',
         tls: { verify: false },
       },
     }],
@@ -362,7 +362,7 @@ function resolvedDeploymentInput(): ResolvedDeploymentInputV1 {
     },
     variables: { deviceHost: 'edge-01.example.com' },
     connections: {
-      management: { transport: 'http', host: 'edge-01.example.com', port: 443, tls: { verifyPeer: true } },
+      management: { transport: 'http', host: 'edge-01.example.com', port: 443, tls: { enabled: true, verifyPeer: true } },
       targetSsh: { transport: 'ssh', host: 'edge-01.example.com', port: 22, username: 'admin', credentialSlot: 'credential', hostKey: { policy: 'strict', expectedFingerprint: 'aa:bb' } },
     },
     credentials: {
@@ -570,8 +570,12 @@ describe('WorkflowExecutorAdapter', () => {
         return actionResult;
       },
     };
+    const grantInputs: Array<Record<string, unknown>> = [];
     const grants = {
-      create: async () => ({ id: 'grant-plugin-action' }),
+      create: async (input: Record<string, unknown>) => {
+        grantInputs.push(structuredClone(input));
+        return { id: 'grant-plugin-action' };
+      },
       revoke: async () => undefined,
     };
     const adapter = new WorkflowExecutorAdapter({
@@ -588,6 +592,12 @@ describe('WorkflowExecutorAdapter', () => {
     const result = await adapter.executeStep({ step, runType: 'apply', dryRun: false });
 
     assert.equal(result.success, true);
+    assert.equal(grantInputs.length, 1, 'plugin.action 只能签发一份专用 Grant');
+    assert.equal(grantInputs[0]?.executorType, 'plugin.action');
+    assert.equal(grantInputs[0]?.pluginVersionId, binding.pluginVersionId);
+    assert.equal(grantInputs[0]?.actionId, binding.actionId);
+    assert.equal(grantInputs[0]?.inputSchemaSha256, binding.inputSchemaSha256);
+    assert.equal(grantInputs[0]?.planDigest, binding.planDigest);
     assert.deepEqual(actionInput, { payload: 'hello' });
     const workflowRun = result.detail?.workflowRun as { stepResults: Array<{ name: string; extracted?: Record<string, unknown> }> };
     assert.equal(workflowRun.stepResults.find((item) => item.name === 'signRequest')?.extracted?.signature, 'signed-by-runner');
@@ -1045,7 +1055,7 @@ describe('WorkflowExecutorAdapter', () => {
 
     assert.equal(result.success, false);
     assert.equal(result.errorCode, 'SSH_AUTH_FAILED');
-    assert.match(result.errorMessage ?? '', /工作流节点 reloadService 失败：SSH 认证失败/);
+    assert.match(result.errorMessage ?? '', /工作流节点 reloadService 失败：step=reloadService，SSH 认证失败/);
     assert.equal((result.detail?.failure as { stepName?: string } | undefined)?.stepName, 'reloadService');
     assert.equal((result.detail?.workflowRun as { status?: string } | undefined)?.status, 'failed');
   });

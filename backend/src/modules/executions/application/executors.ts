@@ -826,7 +826,10 @@ export class WorkflowExecutorAdapter implements Executor {
     const tenantId = requireExecutionTenantId(input.step, 'workflow child grant');
     // dry-run 也签发仅绑定当前 dry_run step 的短期 Grant，使预检能完整验证授权链；
     // 该 Grant 的 runId 不同于正式执行，且始终在当前工作流节点结束后撤销。
-    const grant = this.executionGrants && executor
+    // plugin.action 在专用分派器中签发包含固定 PluginVersion、
+    // Action Contract 和 Schema 摘要的严格 Grant。这里若再签发通用
+    // Grant，既重复授权，又会因缺少 Action 绑定而被安全服务拒绝。
+    const grant = this.executionGrants && executor && executor !== pluginRunnerExecutorType
       ? await this.executionGrants.create({
           tenantId,
           planId: authorization?.planId ?? stringFromSnapshot(input.step.inputSnapshot.deploymentPlanId),

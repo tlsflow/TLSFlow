@@ -31,6 +31,20 @@ describe('DeploymentInputContractV1 Schema', () => {
     assert.equal(workflow.inputContract?.apiVersion, 'gcac.deployment-input/v1');
   });
 
+  it('接受公有云账号的标准 Credential Slot', () => {
+    const contract = contractFixture();
+    contract.credentials.cloud = {
+      allowedKinds: ['CLOUD_PROVIDER'],
+      required: true,
+      configurationMode: 'required',
+      lifecycle: 'pre_execution',
+    };
+
+    const validated = validateDeploymentInputContractV1(contract);
+
+    assert.deepEqual(validated.credentials.cloud.allowedKinds, ['CLOUD_PROVIDER']);
+  });
+
   it('拒绝旧 Source 和普通 Credential/Certificate 变量类型', () => {
     for (const sourceKind of ['asset_ssl', 'execution_context', 'dsl']) {
       const contract = contractFixture() as unknown as Record<string, unknown>;

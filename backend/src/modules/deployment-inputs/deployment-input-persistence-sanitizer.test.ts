@@ -45,3 +45,52 @@ test('持久化脱敏器递归删除运行材料与敏感引用并保留快照 R
   assert.equal((payload.workflowRequest as any).workflowVersionId, 'wfv_1');
   assert.equal((payload.workflowRequest as any).nested.harmless, 'kept');
 });
+
+test('Action Binding 保留完整 Schema 类型定义，但不允许合同外字段搭车持久化', () => {
+  const inputSchema = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['credential', 'privateKeyPem'],
+    properties: {
+      credential: {
+        type: 'object',
+        required: ['accessKeyIdRef', 'accessKeySecretRef'],
+        properties: {
+          accessKeyIdRef: { type: 'string' },
+          accessKeySecretRef: { type: 'string' },
+        },
+      },
+      privateKeyPem: { type: 'string' },
+    },
+  };
+  const outputSchema = {
+    type: 'object',
+    additionalProperties: false,
+    properties: { requestId: { type: 'string' } },
+  };
+  const payload = sanitizeDeploymentInputPersistencePayload({
+    workflowRequest: {
+      pluginActionBindings: {
+        deploy: {
+          apiVersion: 'gcac.plugin-action-binding/v1',
+          tenantId: 'tenant_1',
+          inputSchema,
+          outputSchema,
+          inputSchemaSha256: 'sha256:input',
+          outputSchemaSha256: 'sha256:output',
+          hostPermissions: ['crypto.hmac'],
+          unexpectedPayload: { privateKeyPem: 'must-not-persist' },
+        },
+      },
+      runtimeCredential: { privateKeyPem: 'must-not-persist' },
+    },
+  });
+
+  const workflowRequest = payload.workflowRequest as any;
+  const binding = workflowRequest.pluginActionBindings.deploy;
+  assert.deepEqual(binding.inputSchema, inputSchema);
+  assert.deepEqual(binding.outputSchema, outputSchema);
+  assert.equal(binding.unexpectedPayload, undefined);
+  assert.equal(workflowRequest.runtimeCredential, undefined);
+  assert.equal(JSON.stringify(payload).includes('must-not-persist'), false);
+});

@@ -42,6 +42,15 @@ test('Capability Registry 注册 ADCS 查询和撤销证据能力', () => {
   }
 });
 
+test('Capability Registry 为云服务工作流提供厂商无关的原子写入能力', () => {
+  const registry = new PluginCapabilityRegistry();
+  const capability = registry.require('cloud.service.execute');
+  assert.equal(capability.riskLevel, 'HIGH');
+  assert.equal(capability.idempotency, 'IDEMPOTENT_WRITE');
+  assert.equal(capability.resourceLock, 'TARGET');
+  assert.equal(capability.actionContractId, 'cloud.service.execute.v1');
+});
+
 test('ADCS 内置 Manifest 的全部能力均有宿主合同', async () => {
   const pluginPackage = (await new BuiltinUnifiedPluginLoader().loadPackages())
     .find((item) => item.manifest && typeof item.manifest === 'object' && !Array.isArray(item.manifest)

@@ -4252,7 +4252,9 @@ function readWorkflowVersionSelection(value: unknown): 'FIXED' | undefined {
 
 function managedTargetCapabilityOwnerRefs(
   context: Awaited<ReturnType<ManagedTargetContextResolver['resolve']>>,
-): { hostId?: string; cloudAccountAssetId?: string } {
+): { hostId?: string; cloudAccountAssetId?: string; applicationAssetId?: string } {
+  // 云资源以标准 ServiceAsset 作为资产根时，沿用插件查询服务的通用所有者映射。
+  if (context.serviceAsset) return { applicationAssetId: context.serviceAsset.id };
   if (context.cloudAccountAsset) return { cloudAccountAssetId: context.cloudAccountAsset.id };
   if (context.host) return { hostId: context.host.id };
   throw new AppError('VALIDATION_FAILED', '受管目标没有可解析的资源所有者', {
@@ -4263,7 +4265,9 @@ function managedTargetCapabilityOwnerRefs(
 
 function managedTargetOwnerRefs(
   context: Awaited<ReturnType<ManagedTargetContextResolver['resolve']>>,
-): { deviceId?: string; cloudAccountAssetId?: string } {
+): { deviceId?: string; cloudAccountAssetId?: string; applicationAssetId?: string } {
+  // Binding 查询必须识别 ServiceAsset 所有者，不能退回 Host 或旧 CloudAccount 模型。
+  if (context.serviceAsset) return { applicationAssetId: context.serviceAsset.id };
   if (context.cloudAccountAsset) return { cloudAccountAssetId: context.cloudAccountAsset.id };
   if (context.host) return { deviceId: context.host.id };
   throw new AppError('VALIDATION_FAILED', '受管目标没有可解析的资源所有者', {

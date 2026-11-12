@@ -34,6 +34,7 @@ const contracts: PluginCapabilityContract[] = [
   contract('certificate.rollback', 'certificate.rollback.v1', 'HIGH', 'IDEMPOTENT_WRITE', 'certificate.deploy', 'gcac.certificate-rollback-input/v1', 'gcac.certificate-deploy-result/v1', 'TARGET'),
   contract('cloud.service.connection-test', 'cloud.service.connection-test.v1', 'LOW', 'READ_ONLY', 'cloud.service.read', 'gcac.cloud-service-connection-test-input/v1', 'gcac.cloud-service-connection-test-result/v1', 'NONE'),
   contract('cloud.service.discover', 'cloud.service.discover.v1', 'LOW', 'READ_ONLY', 'cloud.service.read', 'gcac.cloud-service-discovery-input/v1', 'gcac.cloud-service-discovery-result/v1', 'NONE'),
+  contract('cloud.service.execute', 'cloud.service.execute.v1', 'HIGH', 'IDEMPOTENT_WRITE', 'cloud.service.write', 'gcac.cloud-service-action-input/v1', 'gcac.cloud-service-action-result/v1', 'TARGET'),
   contract('ca.account.manage', 'ca.account.manage.v1', 'HIGH', 'IDEMPOTENT_WRITE', 'ca.account.manage', 'gcac.ca-account-input/v1', 'gcac.ca-account-result/v1', 'NONE'),
   contract('ca.order.manage', 'ca.order.manage.v1', 'HIGH', 'IDEMPOTENT_WRITE', 'ca.order.manage', 'gcac.ca-order-input/v1', 'gcac.ca-order-result/v1', 'NONE'),
   contract('ca.challenge.orchestrate', 'ca.challenge.orchestrate.v1', 'HIGH', 'IDEMPOTENT_WRITE', 'ca.challenge.manage', 'gcac.ca-challenge-input/v1', 'gcac.ca-challenge-result/v1', 'NONE'),
