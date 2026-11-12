@@ -4,6 +4,7 @@ import type { AssetsRepository } from '../assets/repository/assets.repository.js
 import type { BindingsRepository } from '../bindings/repository/bindings.repository.js';
 import type { CertificateBindingDto } from '../bindings/dto/bindings.dto.js';
 import type { CertificatesRepository } from '../certificates/repository/certificates.repository.js';
+import type { CertificateAssetEntity, CertificateVersionEntity } from '../certificates/schema/certificates.schema.js';
 import type { DeploymentPlansRepository } from '../deployment-plans/repository/deployment-plans.repository.js';
 import type { DeploymentPlanEntity, DeploymentPlanTargetEntity } from '../deployment-plans/schema/deployment-plans.schema.js';
 import type { SecretService } from '../secrets/secret.service.js';
@@ -91,6 +92,9 @@ export async function buildAuditPresentationContext(input: {
   bindings: CertificateBindingDto[];
   secrets?: SecretService;
   certificates?: CertificatesRepository;
+  labelScope?: 'all' | 'referenced';
+  preloadedCertificateAssets?: CertificateAssetEntity[];
+  preloadedCertificateVersions?: CertificateVersionEntity[];
 }): Promise<AuditPresentationContext> {
   const deploymentPlanIds = new Set(input.auditLogs
     .filter((log) => log.eventType === 'deployment.executed')
@@ -99,13 +103,6 @@ export async function buildAuditPresentationContext(input: {
   const deploymentPlanById = new Map<string, DeploymentPlanEntity>();
   const deploymentTargetsByPlanId = new Map<string, DeploymentPlanTargetEntity[]>();
 
-  await Promise.all([...deploymentPlanIds].map(async (planId) => {
-    const plan = await input.deploymentPlans.getPlan(planId, input.tenantId);
-    if (!plan) return;
-    deploymentPlanById.set(plan.id, plan);
-    deploymentTargetsByPlanId.set(plan.id, await input.deploymentPlans.listTargetsByPlan(plan.id, input.tenantId));
-  }));
-
   const applicationAssetLabelById = new Map(input.applicationAssets.map((asset) => [asset.id, serviceAssetLabel(asset)]));
   const objectLabelByKey = new Map<string, string>();
 
@@ -113,8 +110,20 @@ export async function buildAuditPresentationContext(input: {
     const label = serviceAssetLabel(asset);
     setObjectLabel(objectLabelByKey, ['service_asset', 'application_asset'], asset.id, label);
   }
-  await addSecretLabels(objectLabelByKey, input.secrets, input.tenantId);
-  await addCertificateLabels(objectLabelByKey, input.certificates, input.tenantId, input.auditLogs);
+  await Promise.all([
+    Promise.all([...deploymentPlanIds].map(async (planId) => {
+      const plan = await input.deploymentPlans.getPlan(planId, input.tenantId);
+      if (!plan) return;
+      deploymentPlanById.set(plan.id, plan);
+      deploymentTargetsByPlanId.set(plan.id, await input.deploymentPlans.listTargetsByPlan(plan.id, input.tenantId));
+    })),
+    addSecretLabels(objectLabelByKey, input.secrets, input.tenantId, input.auditLogs, input.labelScope),
+    addCertificateLabels(objectLabelByKey, input.certificates, input.tenantId, input.auditLogs, {
+      labelScope: input.labelScope,
+      preloadedAssets: input.preloadedCertificateAssets,
+      preloadedVersions: input.preloadedCertificateVersions,
+    }),
+  ]);
 
   return {
     deploymentPlanById,
@@ -210,16 +219,46 @@ async function addSecretLabels(
   objectLabelByKey: Map<string, string>,
   secrets: SecretService | undefined,
   tenantId: string,
+  auditLogs: AuditLogEntity[],
+  labelScope: 'all' | 'referenced' = 'all',
 ): Promise<void> {
   if (!secrets) return;
-  const secretItems = await secrets.listMetadata(tenantId);
+  const references = collectSecretReferences(auditLogs);
+  if (labelScope === 'referenced' && references.secretIds.size === 0) return;
+  const secretItems = labelScope === 'referenced'
+    ? (await Promise.all([...references.secretIds].map(async (secretId) => {
+      try {
+        return await secrets.getMetadata(secretId, tenantId);
+      } catch {
+        return undefined;
+      }
+    }))).filter((secret): secret is Awaited<ReturnType<SecretService['getMetadata']>> => Boolean(secret))
+    : await secrets.listMetadata(tenantId);
+  const versionsBySecretId = new Map(await Promise.all(secretItems.map(async (secret) => [
+    secret.id,
+    await secrets.listSecretVersions(secret.id, tenantId),
+  ] as const)));
   for (const secret of secretItems) {
     setObjectLabel(objectLabelByKey, ['secret'], secret.id, cleanBusinessLabel(secret.name) ?? 'Secret');
-    const versions = await secrets.listSecretVersions(secret.id, tenantId);
-    for (const version of versions) {
+    for (const version of versionsBySecretId.get(secret.id) ?? []) {
+      if (labelScope === 'referenced' && !references.versionIds.has(version.id)) continue;
       setObjectLabel(objectLabelByKey, ['secret_version'], version.id, `${cleanBusinessLabel(secret.name) ?? 'Secret'} v${version.versionNo}`);
     }
   }
+}
+
+function collectSecretReferences(auditLogs: AuditLogEntity[]): { secretIds: Set<string>; versionIds: Set<string> } {
+  const secretIds = new Set<string>();
+  const versionIds = new Set<string>();
+  for (const log of auditLogs) {
+    if (log.resourceId && log.resourceType === 'secret') secretIds.add(log.resourceId);
+    if (log.resourceId && log.resourceType === 'secret_version') versionIds.add(log.resourceId);
+    for (const detail of detailRecords(log.detail)) {
+      addDetailReference(secretIds, detail, ['secretId', 'secret_id']);
+      addDetailReference(versionIds, detail, ['secretVersionId', 'secret_version_id']);
+    }
+  }
+  return { secretIds, versionIds };
 }
 
 async function addCertificateLabels(
@@ -227,16 +266,28 @@ async function addCertificateLabels(
   certificates: CertificatesRepository | undefined,
   tenantId: string,
   auditLogs: AuditLogEntity[],
+  options: {
+    labelScope?: 'all' | 'referenced';
+    preloadedAssets?: CertificateAssetEntity[];
+    preloadedVersions?: CertificateVersionEntity[];
+  } = {},
 ): Promise<void> {
   if (!certificates) return;
   const references = collectCertificateReferences(auditLogs);
-  const [certificateAssets, certificateVersions, certificateFormats] = await Promise.all([
-    certificates.listAssets(allRowsQuery('updatedAt:desc'), tenantId),
-    certificates.listVersions(allRowsQuery('createdAt:desc'), tenantId),
-    typeof certificates.listFormats === 'function'
-      ? certificates.listFormats(allRowsQuery('createdAt:desc'), tenantId)
-      : Promise.resolve({ items: [], page: 1, pageSize: 1000, total: 0 }),
-  ]);
+  const referencedOnly = options.labelScope === 'referenced';
+  const [certificateAssets, certificateVersions, certificateFormats] = referencedOnly
+    ? [
+      { items: options.preloadedAssets ?? [] },
+      { items: options.preloadedVersions ?? [] },
+      { items: [] },
+    ]
+    : await Promise.all([
+      certificates.listAssets(allRowsQuery('updatedAt:desc'), tenantId),
+      certificates.listVersions(allRowsQuery('createdAt:desc'), tenantId),
+      typeof certificates.listFormats === 'function'
+        ? certificates.listFormats(allRowsQuery('createdAt:desc'), tenantId)
+        : Promise.resolve({ items: [], page: 1, pageSize: 1000, total: 0 }),
+    ]);
   const assetsById = new Map(certificateAssets.items.map((asset) => [asset.id, asset]));
   const versionsById = new Map(certificateVersions.items.map((version) => [version.id, version]));
   const formatsById = new Map(certificateFormats.items.map((format) => [format.id, format]));

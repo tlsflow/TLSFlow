@@ -59,6 +59,9 @@ export interface DashboardApplicationAsset {
 
 const STATUS_LIMIT = 80;
 const CERTIFICATE_STATUS_LIMIT = 12;
+// 仪表盘最终只展示 8 条审计。候选窗口需要给对象授权过滤留出余量，
+// 但绝不能读取租户的全部审计历史，否则响应时间会随着历史数据无限增长。
+export const DASHBOARD_AUDIT_CANDIDATE_LIMIT = 256;
 const DASHBOARD_AGENT_IDENTITY_SQL = `coalesce(
   case
     when nullif(trim(payload #>> '{descriptor,machineId}'), '') is not null
@@ -614,7 +617,8 @@ export class DashboardReadRepository {
            and audit.payload->'detail'->>'reason' in ('no allow policy', 'no object grant')
          )
        order by audit.updated_at desc
-    `, [tenantId]);
+       limit $2
+    `, [tenantId, DASHBOARD_AUDIT_CANDIDATE_LIMIT]);
     return result.rows.map((row) => ({ ...asRecord(row.payload), id: row.document_id }) as AuditLogEntity);
   }
 }

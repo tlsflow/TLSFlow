@@ -238,4 +238,88 @@ describe('AuditPresentationService 业务摘要', () => {
     assert.equal(result.presentation.params.resourceName, '*.example.com v3 / PEM');
     assert.doesNotMatch(JSON.stringify(result.presentation.params), /certfmt_|certver_/);
   });
+
+  it('仪表盘上下文只查询审计引用的 Secret 并复用预加载证书', async () => {
+    let secretListCalls = 0;
+    let certificateListCalls = 0;
+    const secretLog = audit({
+      id: 'aud_secret_version',
+      eventType: 'secret.version.created',
+      action: 'secret.version.create',
+      resourceType: 'secret_version',
+      resourceId: 'secv_referenced',
+      detail: { secretId: 'sec_referenced', versionNo: 1 },
+    });
+    const certificateLog = audit({
+      id: 'aud_certificate_version',
+      eventType: 'certificate.imported',
+      action: 'certificate.import',
+      resourceType: 'certificate_version',
+      resourceId: 'certver_referenced',
+      detail: { certificateAssetId: 'certasset_referenced' },
+    });
+    const certificateAsset = {
+      id: 'certasset_referenced',
+      name: '*.example.com',
+      primaryDomain: '*.example.com',
+      sans: ['*.example.com'],
+      sourceType: 'manual',
+      status: 'active',
+      tags: [],
+      createdBy: 'user_admin',
+      createdAt: '2026-08-15T00:00:00.000Z',
+      updatedAt: '2026-08-15T00:00:00.000Z',
+    } as never;
+    const certificateVersion = {
+      id: 'certver_referenced',
+      certificateAssetId: 'certasset_referenced',
+      versionNo: 2,
+      commonName: '*.example.com',
+      sans: ['*.example.com'],
+      status: 'active',
+    } as never;
+    const context = await buildAuditPresentationContext({
+      tenantId: 'tenant_test',
+      auditLogs: [secretLog, certificateLog],
+      deploymentPlans: {
+        getPlan: async () => undefined,
+        listTargetsByPlan: async () => [],
+      } as never,
+      applicationAssets: [],
+      bindings: [],
+      secrets: {
+        listMetadata: async () => {
+          secretListCalls += 1;
+          return [];
+        },
+        getMetadata: async () => ({ id: 'sec_referenced', name: '部署凭据' }),
+        listSecretVersions: async () => [{ id: 'secv_referenced', secretId: 'sec_referenced', versionNo: 1 }],
+      } as never,
+      certificates: {
+        listAssets: async () => {
+          certificateListCalls += 1;
+          return { items: [], page: 1, pageSize: 1000, total: 0 };
+        },
+        listVersions: async () => {
+          certificateListCalls += 1;
+          return { items: [], page: 1, pageSize: 1000, total: 0 };
+        },
+        listFormats: async () => {
+          certificateListCalls += 1;
+          return { items: [], page: 1, pageSize: 1000, total: 0 };
+        },
+        getAsset: async () => undefined,
+        getVersion: async () => undefined,
+        getFormat: async () => undefined,
+      } as never,
+      labelScope: 'referenced',
+      preloadedCertificateAssets: [certificateAsset],
+      preloadedCertificateVersions: [certificateVersion],
+    });
+
+    assert.equal(secretListCalls, 0);
+    assert.equal(certificateListCalls, 0);
+    assert.equal(presentAuditLog(secretLog, context).presentation.params.resourceName, '部署凭据 v1');
+    assert.equal(presentAuditLog(certificateLog, context).presentation.params.resourceName, '*.example.com v2');
+  });
 });

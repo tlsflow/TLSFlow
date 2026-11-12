@@ -7,7 +7,7 @@ import type { AgentRegistration } from '../agents/schema/agents.schema.js';
 import type { ManagedDeviceSummaryDto } from '../devices/dto/devices.dto.js';
 import type { AuditLogEntity } from '../../persistence/entities/audit-log.entity.js';
 import { countExpiringCertificateDomains, DashboardApplicationService, deduplicateDashboardAgents } from './application/dashboard.application-service.js';
-import { DashboardReadRepository } from './repository/dashboard-read.repository.js';
+import { DASHBOARD_AUDIT_CANDIDATE_LIMIT, DashboardReadRepository } from './repository/dashboard-read.repository.js';
 
 test('Dashboard Agent 状态过滤历史注册记录，只保留同一主机角色的最新记录', () => {
   const latest = dashboardAgent('agent-current', 'ONLINE', '2026-08-26T19:57:00.000Z', 'jackson-mgt');
@@ -78,13 +78,13 @@ test('Dashboard 读模型在 SQL 层过滤历史 Agent，并让在线计数与�
   }
 });
 
-test('Dashboard 读模型不会在对象权限过滤前截断审计候选', async () => {
+test('Dashboard 读模型使用有界审计候选窗口并保留权限过滤余量', async () => {
   const database = new PgliteDatabase();
   try {
     await runMigrations(database, 'src/database/migrations');
     const tenantId = 'tenant-dashboard-audit-candidates';
     const now = Date.parse('2026-08-26T20:00:00.000Z');
-    const noisyLogs = Array.from({ length: 80 }, (_, index) => ({
+    const noisyLogs = Array.from({ length: DASHBOARD_AUDIT_CANDIDATE_LIMIT - 1 }, (_, index) => ({
       id: `audit-unknown-${index}`,
       eventType: 'task.created',
       resourceType: 'task',
@@ -101,9 +101,21 @@ test('Dashboard 读模型不会在对象权限过滤前截断审计候选', asyn
       result: 'success',
       riskLevel: 'low',
       createdAt: new Date(now - 120_000).toISOString(),
-      updatedAt: new Date(now - 120_000).toISOString(),
+      updatedAt: new Date(now - (DASHBOARD_AUDIT_CANDIDATE_LIMIT - 1) * 1000).toISOString(),
     };
-    for (const log of [...noisyLogs, visibleLog]) {
+    const olderLogs = Array.from({ length: 32 }, (_, index) => ({
+      id: `audit-older-${index}`,
+      eventType: 'auth.login.success',
+      resourceType: 'authSession',
+      actorType: 'user',
+      actorId: 'user_admin',
+      action: 'auth.login',
+      result: 'success',
+      riskLevel: 'low',
+      createdAt: new Date(now - (DASHBOARD_AUDIT_CANDIDATE_LIMIT + index) * 1000).toISOString(),
+      updatedAt: new Date(now - (DASHBOARD_AUDIT_CANDIDATE_LIMIT + index) * 1000).toISOString(),
+    }));
+    for (const log of [...noisyLogs, visibleLog, ...olderLogs]) {
       await database.query(
         `insert into pg_documents (namespace, document_id, payload, updated_at)
          values ($1, $2, $3::jsonb, $4::timestamptz)`,
@@ -132,8 +144,9 @@ test('Dashboard 读模型不会在对象权限过滤前截断审计候选', asyn
       includeAudits: true,
     });
 
-    assert.equal(model.auditCandidates.length, 81);
+    assert.equal(model.auditCandidates.length, DASHBOARD_AUDIT_CANDIDATE_LIMIT);
     assert.equal(model.auditCandidates.some((item) => item.id === visibleLog.id), true);
+    assert.equal(model.auditCandidates.some((item) => item.id === olderLogs[0]?.id), false);
   } finally {
     await database.close();
   }
@@ -481,7 +494,8 @@ function asset(id: string, status: string) {
     status,
     updatedAt: '2026-08-07T00:00:00.000Z',
     lastDiscoveredAt: '2026-08-07T00:00:00.000Z',
-    currentCertificate: status === 'ACTIVE' ? { notAfter: '2026-09-01T00:00:00.000Z' } : undefined,
+    // 该断言验证未来证书剩余天数，不应随着测试运行日期推移而失效。
+    currentCertificate: status === 'ACTIVE' ? { notAfter: '2099-09-01T00:00:00.000Z' } : undefined,
   };
 }
 
