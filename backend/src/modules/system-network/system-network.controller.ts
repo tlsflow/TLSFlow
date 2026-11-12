@@ -15,8 +15,8 @@ export class SystemNetworkSettingsController {
   }
   private async diagnose(request: HttpRequest) {
     const security = requireRouteSecurity(request, this.security); await assertRouteAction(security, 'settings.read', 'system_setting');
-    const body = validateObject(request.body, { type: { type: 'string', required: true, enum: ['nslookup', 'ping'] }, target: { type: 'string', required: true } });
-    return this.service.diagnose(body.type as 'nslookup' | 'ping', body.target as string);
+    const body = validateObject(request.body, { type: { type: 'string', required: true, enum: ['nslookup', 'ping', 'telnet', 'curl'] }, target: { type: 'string', required: true }, port: { type: 'number' }, protocol: { type: 'string', enum: ['http', 'https'] } });
+    return this.service.diagnose(body.type as 'nslookup' | 'ping' | 'telnet' | 'curl', body.target as string, { port: body.port as number | undefined, protocol: body.protocol as 'http' | 'https' | undefined });
   }
   private async get(request: HttpRequest) {
     const security = requireRouteSecurity(request, this.security); await assertRouteAction(security, 'settings.read', 'system_setting'); return this.service.getSettings();
@@ -33,6 +33,6 @@ export function getSystemNetworkRouteContracts(): RouteContract[] {
   return [
     { method: 'GET' as const, path: '/api/v1/system/network-settings', operationId: 'getSystemNetworkSettings', summary: '查询系统网络设置', tags: ['System'], responseSchema: schema },
     { method: 'PUT' as const, path: '/api/v1/system/network-settings', operationId: 'updateSystemNetworkSettings', summary: '更新系统网络设置', tags: ['System'], requestSchema: { type: 'object', required: ['hosts', 'dnsServers', 'version'], properties: { hosts: { type: 'array' }, dnsServers: { type: 'array' }, version: { type: 'number' } } }, responseSchema: schema },
-    { method: 'POST' as const, path: '/api/v1/system/network-diagnostics', operationId: 'runSystemNetworkDiagnostics', summary: '执行网络诊断', tags: ['System'], requestSchema: { type: 'object', required: ['type', 'target'], properties: { type: { type: 'string', enum: ['nslookup', 'ping'] }, target: { type: 'string' } } }, responseSchema: { type: 'object', additionalProperties: true } },
+    { method: 'POST' as const, path: '/api/v1/system/network-diagnostics', operationId: 'runSystemNetworkDiagnostics', summary: '执行网络诊断', tags: ['System'], requestSchema: { type: 'object', required: ['type', 'target'], properties: { type: { type: 'string', enum: ['nslookup', 'ping', 'telnet', 'curl'] }, target: { type: 'string' }, port: { type: 'number' }, protocol: { type: 'string', enum: ['http', 'https'] } } }, responseSchema: { type: 'object', additionalProperties: true } },
   ];
 }

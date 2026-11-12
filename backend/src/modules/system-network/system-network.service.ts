@@ -1,13 +1,17 @@
 import { isIP } from 'node:net';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { createConnection } from 'node:net';
 import { AppError } from '../../common/errors/app-error.js';
 import { networkSettingsRegistry } from '../../common/http/network-settings.js';
+import { NodeCurlHttpClient } from '../executors/curl/curl.http-client.js';
 import type { AuditService } from '../audits/audit.service.js';
 import type { SystemNetworkSettingsRepository } from './system-network.repository.js';
 import type { SystemNetworkHost, SystemNetworkSettings } from './system-network.types.js';
 
 const execFileAsync = promisify(execFile);
+const curlClient = new NodeCurlHttpClient();
+type NetworkDiagnosticResult = { type: 'nslookup' | 'ping' | 'telnet' | 'curl'; target: string; success: boolean; output: string; addresses?: string[]; durationMs: number };
 
 export class SystemNetworkSettingsService {
   private loaded?: Promise<void>;
@@ -30,7 +34,9 @@ export class SystemNetworkSettingsService {
     return updated;
   }
 
-  async diagnose(type: 'nslookup' | 'ping', target: string): Promise<{ type: 'nslookup' | 'ping'; target: string; success: boolean; output: string; addresses?: string[]; durationMs: number }> {
+  async diagnose(type: 'nslookup' | 'ping' | 'telnet' | 'curl', target: string, options: { port?: number; protocol?: 'http' | 'https' } = {}): Promise<NetworkDiagnosticResult> {
+    if (type === 'telnet') return this.diagnoseTelnet(target, options.port);
+    if (type === 'curl') return this.diagnoseCurl(target, options.protocol);
     const normalizedTarget = target.trim();
     if (!normalizedTarget || normalizedTarget.length > 253 || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i.test(normalizedTarget)) throw new AppError('VALIDATION_FAILED', '诊断目标必须是有效的主机名或 IP 地址');
     const started = Date.now();
@@ -53,6 +59,32 @@ export class SystemNetworkSettingsService {
       const cause = error as { stdout?: string; stderr?: string; message?: string };
       return { type, target: normalizedTarget, success: false, output: `${cause.stdout ?? ''}${cause.stderr ?? cause.message ?? ''}`.trim(), durationMs: Date.now() - started };
     }
+  }
+
+  private async diagnoseTelnet(target: string, portValue?: number): Promise<NetworkDiagnosticResult> {
+    const started = Date.now();
+    const hostname = target.trim().replace(/^\[|\]$/g, ''); const port = Number(portValue);
+    if (!hostname || !Number.isInteger(port) || port < 1 || port > 65535) throw new AppError('VALIDATION_FAILED', 'telnet 目标主机和端口无效');
+    const addresses = isIP(hostname) ? [hostname] : await resolveAddresses(hostname);
+    const address = addresses[0]; if (!address) throw new AppError('VALIDATION_FAILED', '目标主机没有可用地址');
+    return await new Promise<NetworkDiagnosticResult>((resolve) => {
+      const socket = createConnection({ host: address, port });
+      socket.setTimeout(8_000);
+      socket.once('connect', () => { socket.destroy(); resolve({ type: 'telnet' as const, target, success: true, addresses, output: `Connected to ${hostname} (${address}) port ${port}`, durationMs: Date.now() - started }); });
+      socket.once('timeout', () => { socket.destroy(); resolve({ type: 'telnet' as const, target, success: false, addresses, output: 'Connection timed out', durationMs: Date.now() - started }); });
+      socket.once('error', (error) => resolve({ type: 'telnet' as const, target, success: false, addresses, output: error.message, durationMs: Date.now() - started }));
+    });
+  }
+
+  private async diagnoseCurl(target: string, protocolValue?: 'http' | 'https'): Promise<NetworkDiagnosticResult> {
+    const started = Date.now();
+    let url: URL;
+    try { url = new URL(`${protocolValue ?? 'https'}://${target.trim()}`); } catch { throw new AppError('VALIDATION_FAILED', 'CURL 目标主机无效'); }
+    if (!['http:', 'https:'].includes(url.protocol)) throw new AppError('VALIDATION_FAILED', 'CURL 仅支持 HTTP(S)');
+    try {
+      const response = await curlClient.send({ url: url.toString(), method: 'GET', headers: {}, timeoutMs: 10_000 });
+      return { type: 'curl' as const, target: url.toString(), success: response.statusCode >= 200 && response.statusCode < 400, output: `HTTP ${response.statusCode}\n${response.bodyText ?? ''}`.trim(), durationMs: Date.now() - started };
+    } catch (error) { return { type: 'curl' as const, target: url.toString(), success: false, output: error instanceof Error ? error.message : String(error), durationMs: Date.now() - started }; }
   }
 
   private async ensureLoaded(): Promise<void> {
