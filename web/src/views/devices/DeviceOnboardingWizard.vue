@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { listGateways } from '@/api/modules/gateways.api'
 import { useI18n } from 'vue-i18n'
 import { GcModal, GcPluginForm, GcPluginLogo, type PluginFormSchema } from '@/design-system/components'
 import { listDeviceOnboardingPlatforms, onboardManagedDevice } from '@/api/modules/devices.api'
-import { getUnifiedPluginUiResources, listPluginCatalog } from '@/api/modules/plugins.api'
+import { listOnboardingPlatforms } from '@/api/modules/application-onboarding.api'
+import { getUnifiedPluginUiResources } from '@/api/modules/plugins.api'
 import type { ApiRecord } from '@/api/modules/common'
 import { formatBrowserLocalTime } from '@/utils/browser-local-time'
 import {
@@ -21,6 +23,7 @@ const { t, locale } = useI18n()
 const platforms = ref<DeviceOnboardingPlatform[]>([])
 const selectedKey = ref('')
 const values = ref<Record<string, unknown>>({})
+const gatewayOptions = ref<ApiRecord[]>([])
 const pluginForm = ref<PluginFormSchema | null>(null)
 const pluginMessages = ref<Record<string, string>>({})
 const pluginDisplayNames = ref<Record<string, string>>({})
@@ -34,6 +37,8 @@ let platformLoadPromise: Promise<void> | null = null
 const selected = computed(() => platforms.value.find((item) => item.key === selectedKey.value))
 const missingFields = computed(() => {
   if (!selected.value) return []
+  // 插件平台的业务支持状态来自应用接入配方；待验收或未知状态必须默认拒绝提交。
+  if (selected.value.supportStatus !== 'SUPPORTED') return ['UNSUPPORTED_PLATFORM']
   if (selected.value.pluginVersionId) return requiredPluginFields(pluginForm.value, values.value)
   return validateDeviceOnboarding(selected.value, values.value)
 })
@@ -70,7 +75,7 @@ watch(() => props.open, (open) => {
 async function initializeWizard(): Promise<void> {
   step.value = 1
   selectedKey.value = ''
-  values.value = { tlsVerify: true }
+  values.value = { tlsVerify: true, gatewayId: '' }
   result.value = null
   commandCopied.value = false
   error.value = ''
@@ -97,24 +102,30 @@ async function loadPlatforms(): Promise<void> {
   platformLoadPromise = (async () => {
     error.value = ''
     try {
-      const [agentResult, catalogResult] = await Promise.allSettled([
+      const [agentResult, onboardingResult] = await Promise.allSettled([
         listDeviceOnboardingPlatforms(),
-        listPluginCatalog({ page: 1, pageSize: 500 }),
+        // 应用接入平台是 applicationAsset 配方的唯一事实来源，包含业务 supportStatus 和同源 Logo。
+        listOnboardingPlatforms(locale.value),
       ])
       if (agentResult.status === 'rejected') throw agentResult.reason
-      if (catalogResult.status === 'rejected') throw catalogResult.reason
+      if (onboardingResult.status === 'rejected') throw onboardingResult.reason
       const agentResponse = agentResult.value
-      const catalogResponse = catalogResult.value
       const agentPlatforms = [...(agentResponse.data ?? [])]
         .map((item) => normalizeDeviceOnboardingPlatform(item as unknown as DeviceOnboardingPlatform))
-      // /assets 的“添加资产”入口复用本向导。设备插件和云资源插件都由插件能力声明是否可接入，
-      // 不在前端写厂商特判，也不再增加单独的云账号按钮或模态框。
-      const pluginPlatforms = (catalogResponse.data?.items ?? []).filter(isOnboardingPlugin).map(toPluginPlatform)
-      const localized = await Promise.all(pluginPlatforms.map(async (platform) => {
-        const response = await getUnifiedPluginUiResources(platform.pluginVersionId ?? '', locale.value)
-        const messages = asRecord(asRecord(response.data).locale).messages
-        return [platform.key, String(asRecord(messages)[platform.displayNameKey] ?? platform.productFamily)] as const
-      }))
+      const onboardingData = onboardingResult.value.data as unknown
+      const onboardingItems = Array.isArray(onboardingData)
+        ? onboardingData.map((item) => asRecord(item))
+        : []
+      // 只消费已加载的 PLUGIN 配方。没有 applicationAsset 的只读包不会出现在这里，
+      // 不能被误当成可接入平台；CA 配方也由服务端在该接口统一过滤。
+      const pluginPlatforms = onboardingItems.filter(isOnboardingPlugin).map(toPluginPlatform)
+      const localized = await Promise.all(pluginPlatforms
+        .filter((platform) => !platform.displayName)
+        .map(async (platform) => {
+          const response = await getUnifiedPluginUiResources(platform.pluginVersionId ?? '', locale.value)
+          const messages = asRecord(asRecord(response.data).locale).messages
+          return [platform.key, String(asRecord(messages)[platform.displayNameKey] ?? platform.productFamily)] as const
+        }))
       pluginDisplayNames.value = Object.fromEntries(localized)
       platforms.value = [...agentPlatforms, ...pluginPlatforms]
     } catch (cause) {
@@ -145,6 +156,12 @@ function platformLabel(platform: DeviceOnboardingPlatform): string {
 
 function platformDescription(platform: DeviceOnboardingPlatform): string {
   return platform.description || (platform.supportDescriptionKey ? t(platform.supportDescriptionKey) : platform.productFamily)
+}
+
+function supportNotice(platform: DeviceOnboardingPlatform): string {
+  return platform.supportStatus === 'PREVIEW'
+    ? t('applicationOnboarding.platforms.inReview')
+    : t('devices.onboarding.unsupported')
 }
 
 function staticPlatformLogoUrl(platform: DeviceOnboardingPlatform): string | undefined {
@@ -182,7 +199,7 @@ async function submit(platform = selected.value) {
     const response = await onboardManagedDevice(payload)
     result.value = normalizeDeviceOnboardingResult(platform, response.data ?? {})
     commandCopied.value = false
-    step.value = 3
+    if (platform.onboardingKind !== 'AGENT_INSTALL') step.value = 3
     if (!platform.onboardingKind || platform.onboardingKind !== 'AGENT_INSTALL') emit('completed')
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : t('devices.errors.onboardingFailed')
@@ -194,7 +211,7 @@ async function submit(platform = selected.value) {
 async function selectPlatform(platformKey: string) {
   const platform = platforms.value.find((item) => item.key === platformKey)
   selectedKey.value = platformKey
-  values.value = { tlsVerify: true }
+  values.value = { tlsVerify: true, gatewayId: '' }
   pluginForm.value = null
   pluginMessages.value = {}
   result.value = null
@@ -219,38 +236,76 @@ async function selectPlatform(platformKey: string) {
     }
   }
   if (platform.onboardingKind === 'AGENT_INSTALL' && platform.supportStatus === 'SUPPORTED') {
-    step.value = 3
-    await submit(platform)
+    step.value = 2
+    try {
+      gatewayOptions.value = [...((await listGateways({ page: 1, pageSize: 200 })).data?.items ?? [])]
+        .filter(gateway => String(gateway.status ?? '').toLowerCase() === 'online' && supportsAgentProxy(String(gateway.version ?? '')))
+      // Gateway 是明确的可选项，进入安装页或切换平台时始终默认直连。
+      values.value.gatewayId = ''
+    }
+    catch (cause) { error.value = cause instanceof Error ? cause.message : t('api.errors.requestFailed') }
+    // 先让用户选择直连或 Gateway，再由“生成安装命令”提交。
+    // 不能在这里自动提交直连请求，否则用户尚未选择 Gateway 就会先创建一条直连安装会话。
     return
   }
   step.value = 2
 }
 
+function supportsAgentProxy(version: string): boolean {
+  const [major = 0, minor = 0, patch = 0] = version.split('.').map(part => Number.parseInt(part, 10) || 0)
+  return major > 0 || minor > 1 || (minor === 1 && patch >= 3)
+}
+
 function isOnboardingPlugin(item: ApiRecord): boolean {
-  if (item.catalogType !== 'UNIFIED_PLUGIN' || item.status !== 'ENABLED' || item.runtime !== 'WORKFLOW_DSL') return false
-  if (item.scope !== 'MANAGED' && item.scope !== 'BOTH') return false
-  const capabilities = Array.isArray(item.capabilities) ? item.capabilities : []
-  const keys = new Set(capabilities.map((capability) => String(asRecord(capability).key ?? '')))
-  return (keys.has('device.connection.test') && keys.has('device.discover'))
-    || (keys.has('cloud.service.connection-test') && keys.has('cloud.service.discover'))
+  const source = normalizeEnum(item.source)
+  return source === 'PLUGIN'
+    && Boolean(readText(item.pluginVersionId))
+    && Boolean(readText(item.pluginId))
 }
 
 function toPluginPlatform(item: ApiRecord): DeviceOnboardingPlatform {
-  const pluginVersionId = String(item.pluginVersionId ?? item.id ?? '')
+  const pluginVersionId = readText(item.pluginVersionId)
+  const pluginId = readText(item.pluginId)
+  const platformKey = readText(item.platformKey)
+  const identity = platformKey || pluginId || pluginVersionId
   return {
     key: `plugin:${pluginVersionId}`,
-    displayNameKey: String(item.displayNameKey ?? item.pluginId ?? ''),
-    productFamily: String(item.pluginId ?? ''),
+    displayNameKey: readText(item.displayNameKey) || pluginId,
+    productFamily: pluginId || identity,
     managementMethod: 'PLUGIN',
     onboardingKind: 'API_CONNECTION',
-    supportStatus: 'SUPPORTED',
+    supportStatus: mapPluginSupportStatus(item),
     formSchema: [],
     group: 'OTHER',
-    logoUrl: typeof item.logoUrl === 'string' ? item.logoUrl : undefined,
-    logoSquareUrl: typeof item.logoSquareUrl === 'string' ? item.logoSquareUrl : undefined,
+    logoUrl: readText(item.logoUrl) || undefined,
+    logoSquareUrl: readText(item.logoSquareUrl) || undefined,
     pluginVersionId,
-    pluginId: String(item.pluginId ?? ''),
+    pluginId,
+    displayName: readText(item.displayName) || undefined,
+    description: readText(item.description) || undefined,
   }
+}
+
+function mapPluginSupportStatus(item: ApiRecord): DeviceOnboardingPlatform['supportStatus'] {
+  const declared = normalizeEnum(item.supportStatus)
+  if (declared === 'SUPPORTED') return 'SUPPORTED'
+  if (declared === 'IN_REVIEW' || declared === 'PREVIEW') return 'PREVIEW'
+  if (declared === 'UNSUPPORTED') return 'UNSUPPORTED'
+
+  // 兼容服务端未来把业务状态放在 status 的响应形态；生命周期 ENABLED 本身不代表业务已验收。
+  const lifecycle = normalizeEnum(item.status)
+  if (lifecycle === 'IN_REVIEW' || lifecycle === 'PREVIEW') return 'PREVIEW'
+  if (lifecycle && lifecycle !== 'ENABLED') return 'UNSUPPORTED'
+  // Manifest 的 support（OFFICIAL/COMMUNITY/SELF_MANAGED）只是来源/维护等级，不能推导业务支持。
+  return 'UNSUPPORTED'
+}
+
+function normalizeEnum(value: unknown): string {
+  return typeof value === 'string' ? value.trim().toUpperCase() : ''
+}
+
+function readText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
 }
 
 function canonicalPlatformKey(key: string): string {
@@ -362,7 +417,7 @@ async function copyToClipboard(text: string): Promise<boolean> {
           </span>
           <span>{{ t('devices.onboarding.steps.configure') }}</span>
         </li>
-        <li :class="{ active: step === 3 }" :aria-current="step === 3 ? 'step' : undefined">
+        <li :class="{ active: isAgentInstall ? step >= 2 : step === 3 }" :aria-current="(isAgentInstall ? step >= 2 : step === 3) ? 'step' : undefined">
           <span class="device-wizard__step-marker" aria-hidden="true">{{ isAgentInstall ? 2 : 3 }}</span>
           <span>{{ isAgentInstall ? t('devices.onboarding.steps.install') : t('devices.onboarding.steps.confirm') }}</span>
         </li>
@@ -402,8 +457,16 @@ async function copyToClipboard(text: string): Promise<boolean> {
       <p v-if="pending && isAgentInstall" class="device-wizard__notice">{{ t('common.loading') }}</p>
       <section v-if="step === 2 && selected" class="device-wizard__form">
         <p v-if="selected.supportStatus !== 'SUPPORTED'" class="device-wizard__notice">
-          {{ t('devices.onboarding.unsupported') }}
+          {{ supportNotice(selected) }}
         </p>
+        <label v-if="isAgentInstall">
+          <span>{{ t('plugins.standardFields.gateway') }}</span>
+          <select v-model="values.gatewayId">
+            <option value="">{{ t('gateways.policy.direct') }}</option>
+            <option v-for="gateway in gatewayOptions" :key="String(gateway.id)" :value="String(gateway.id)">{{ gateway.hostname || gateway.name || gateway.id }}</option>
+          </select>
+          <span>{{ t('gateways.policy.bidirectional') }}</span>
+        </label>
         <GcPluginForm
           v-if="selected.pluginVersionId && pluginForm"
           v-model="values"
@@ -422,7 +485,7 @@ async function copyToClipboard(text: string): Promise<boolean> {
         </label>
       </section>
 
-      <section v-if="step === 3 && selected && result" class="device-wizard__result">
+      <section v-if="selected && result && (step === 3 || (isAgentInstall && step === 2))" class="device-wizard__result">
         <strong>{{ isAgentInstall ? t('devices.onboarding.installReady') : t('devices.onboarding.completed') }}</strong>
         <p v-if="isAgentInstall">{{ t('devices.onboarding.installDescription') }}</p>
         <p v-if="isAgentInstall && result.expiresAt" class="device-wizard__expiry">
@@ -462,6 +525,7 @@ async function copyToClipboard(text: string): Promise<boolean> {
       <button v-if="step === 2" class="gc-button gc-button--primary" type="button" :disabled="!canSubmit" @click="submit()">
         {{ pending ? t('common.loading') : isAgentInstall ? t('devices.actions.generateCommand') : t('devices.actions.add') }}
       </button>
+      <button v-if="step === 2 && isAgentInstall && result" class="gc-button gc-button--primary" type="button" @click="emit('update:open', false)">{{ t('devices.actions.finish') }}</button>
       <button v-if="step === 3" class="gc-button gc-button--primary" type="button" @click="emit('update:open', false)">{{ t('devices.actions.finish') }}</button>
     </template>
   </GcModal>

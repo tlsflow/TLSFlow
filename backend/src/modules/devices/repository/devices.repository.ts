@@ -352,6 +352,7 @@ function buildDeviceListSql(query: ManagedDeviceListQuery, parameters: unknown[]
        where host.tenant_id = $1 and host.deleted_at is null
     ), agent_facts as (
       select document.document_id as agent_id,
+             coalesce(document.payload->>'agentKey', document.payload #>> '{descriptor,agentKey}') as agent_key,
              document.payload->>'status' as agent_status,
              document.payload->>'role' as agent_role,
              document.payload->'descriptor'->>'osType' as agent_os_type,
@@ -360,9 +361,38 @@ function buildDeviceListSql(query: ManagedDeviceListQuery, parameters: unknown[]
              document.payload->'descriptor'->>'osVersion' as agent_os_version,
              document.payload->'descriptor'->>'linuxDistribution' as agent_linux_distribution,
              document.payload->'descriptor'->'capabilities' as agent_capabilities,
+             coalesce(
+               nullif(session_route.gateway_id, ''),
+               nullif(document.payload->'descriptor'->>'gatewayId', ''),
+               route.gateway_id
+             ) as agent_gateway_id,
              document.payload->'gateway'->>'lastHeartbeatAt' as agent_gateway_last_contact
         from pg_documents document
         join tenant_hosts host on host.agent_id = document.document_id
+        left join lateral (
+          select gateway_route.gateway_id
+            from pg_agent_gateway_routes gateway_route
+           where gateway_route.tenant_id = $1
+             and gateway_route.agent_key in (
+               nullif(document.payload->>'agentKey', ''),
+               nullif(document.payload #>> '{descriptor,agentKey}', '')
+             )
+           order by gateway_route.created_at desc
+           limit 1
+        ) route on true
+        left join lateral (
+          select install_session.document_id as session_id,
+                 nullif(install_session.payload->>'gatewayId', '') as gateway_id
+            from pg_documents install_session
+           where install_session.namespace = 'agents:installSessions'
+             and install_session.payload->>'tenantId' = $1
+             and install_session.payload->>'agentKey' in (
+               nullif(document.payload->>'agentKey', ''),
+               nullif(document.payload #>> '{descriptor,agentKey}', '')
+             )
+           order by install_session.payload->>'createdAt' desc
+           limit 1
+        ) session_route on true
        where document.namespace = 'agents:registrations'
          and document.payload->>'tenantId' = $1
     ), current_snapshot_facts as (
@@ -576,6 +606,7 @@ function buildDeviceListSql(query: ManagedDeviceListQuery, parameters: unknown[]
              liveness.created_at as liveness_signal_created_at,
              liveness.updated_at as liveness_signal_updated_at,
              device.service_asset_id,
+             coalesce(nullif(device.gateway_id, ''), agent.agent_gateway_id) as device_gateway_id,
              device.device_family,
              device.management_port,
              device.auth_mode,
@@ -836,6 +867,12 @@ const DEVICE_DETAIL_SQL = `
     host.management_mode, host.status as host_status, host.last_discovered_at, host.updated_at, host.agent_id,
     agent.payload as agent_payload, snapshot.payload as agent_capability_payload, heartbeat.received_at as agent_last_heartbeat_at,
     coalesce(liveness.signals, '[]'::jsonb) as liveness_signals, device.service_asset_id as device_asset_id,
+    coalesce(
+      nullif(device.gateway_id, ''),
+      nullif(install_session_route.gateway_id, ''),
+      nullif(agent.payload #>> '{descriptor,gatewayId}', ''),
+      gateway_route.gateway_id
+    ) as device_gateway_id,
     device.device_family, device.management_port, device.auth_mode, device.tls_verify, device.product_name,
     device.product_family, device.software_version, device.software_build, device.support_tier, device.capability_profile,
     device.metadata as device_metadata, device.plugin_version_id, plugin_version.plugin_version as control_version,
@@ -851,6 +888,30 @@ const DEVICE_DETAIL_SQL = `
   left join agent_extensions agent on agent.agent_id=host.agent_id
   left join agent_snapshots snapshot on snapshot.agent_id=host.agent_id
   left join agent_heartbeats heartbeat on heartbeat.agent_id=host.agent_id
+  left join lateral (
+    select route.gateway_id
+      from pg_agent_gateway_routes route
+     where route.tenant_id = host.tenant_id
+       and route.agent_key in (
+         nullif(agent.payload->>'agentKey', ''),
+         nullif(agent.payload #>> '{descriptor,agentKey}', '')
+       )
+     order by route.created_at desc
+     limit 1
+  ) gateway_route on true
+  left join lateral (
+    select session.document_id as session_id,
+           nullif(session.payload->>'gatewayId', '') as gateway_id
+      from pg_documents session
+     where session.namespace = 'agents:installSessions'
+       and session.payload->>'tenantId' = host.tenant_id
+       and session.payload->>'agentKey' in (
+         nullif(agent.payload->>'agentKey', ''),
+         nullif(agent.payload #>> '{descriptor,agentKey}', '')
+       )
+     order by session.payload->>'createdAt' desc
+     limit 1
+  ) install_session_route on true
   left join liveness_signals liveness on true
   left join pg_device_assets device on device.tenant_id=host.tenant_id and device.host_id=host.id
   left join unified_plugin_versions plugin_version on plugin_version.id=device.plugin_version_id
@@ -918,6 +979,7 @@ interface ManagedDeviceRow extends Record<string, unknown> {
   agent_last_heartbeat_at: string | null;
   liveness_signals: Array<Record<string, unknown>> | null;
   device_asset_id: string | null;
+  device_gateway_id: string | null;
   device_family: string | null;
   management_port: number | null;
   auth_mode: string | null;
@@ -1120,6 +1182,7 @@ function toProjectionSource(row: ManagedDeviceRow): ManagedDeviceProjectionSourc
     osName: row.os_name ?? undefined,
     osVersion: row.os_version ?? undefined,
     managementMode: row.management_mode,
+    gatewayId: row.device_gateway_id ?? undefined,
     hostStatus: row.host_status,
     lastDiscoveredAt: row.last_discovered_at ?? undefined,
     applicationAssetCount: Number(row.application_asset_count),

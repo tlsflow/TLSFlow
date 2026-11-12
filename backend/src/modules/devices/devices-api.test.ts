@@ -120,6 +120,216 @@ test('Agent 注册自动创建设备主记录并兼容 Windows Server 2008 R2', 
   assert.equal(hosts.rows[0]?.primary_ip, '10.33.2.18');
 });
 
+test('Agent 资产列表从安装会话或代理路由恢复 Gateway 中转标识', async () => {
+  const database = new PgliteDatabase();
+  await runMigrations(database, 'src/database/migrations');
+  const repository = new PgAgentsRepository(database);
+  const agents = new AgentsApplicationService(repository);
+  const tenantId = 'tenant_agent_gateway_projection';
+
+  await repository.createInstallSession({
+    id: 'aginst-session-gateway',
+    tenantId,
+    platform: 'linux_go_systemd',
+    bootstrapTokenHash: 'bootstrap-hash',
+    bootstrapTokenPreview: 'bootstrap-preview',
+    enrollmentToken: 'enroll-session-token',
+    agentKey: 'agent-session-gateway',
+    controlPlaneUrl: 'http://control-plane.test',
+    zone: 'default',
+    role: 'full_agent',
+    startAfterInstall: true,
+    createdAt: '2026-09-11T00:00:00.000Z',
+    expiresAt: '2027-09-11T00:00:00.000Z',
+    serviceName: 'gcac-linux-agent',
+    displayName: 'GCAC Linux Agent',
+    installRoot: '/opt/gcac/linux-agent',
+    configDir: '/etc/gcac/linux-agent',
+    dataDir: '/var/lib/gcac/linux-agent',
+    logDir: '/var/log/gcac/linux-agent',
+    gatewayId: 'gw-from-install-session',
+  });
+
+  await agents.register(tenantId, {
+    agentKey: 'agent-session-gateway',
+    machineId: 'machine-session-gateway',
+    hostname: 'session-gateway-host',
+    version: '0.1.3',
+    osType: 'linux',
+    arch: 'amd64',
+    ipAddress: '10.33.4.10',
+  }, 'request_session_gateway');
+
+  await agents.register(tenantId, {
+    agentKey: 'agent-route-gateway',
+    machineId: 'machine-route-gateway',
+    hostname: 'route-gateway-host',
+    version: '0.1.3',
+    osType: 'linux',
+    arch: 'amd64',
+    ipAddress: '10.33.4.11',
+  }, 'request_route_gateway');
+  await database.query(
+    `insert into pg_agent_gateway_routes (tenant_id, agent_key, gateway_id, token_hash, upstream_targets, install_expires_at)
+     values ($1, $2, $3, $4, $5::jsonb, $6::timestamptz)`,
+    [tenantId, 'agent-route-gateway', 'gw-from-route', 'route-token-hash', '[]', '2027-09-11T00:00:00.000Z'],
+  );
+  // 历史数据可能以空字符串表示“直连”；该值不能遮蔽 Agent 的有效 Gateway 关系。
+  await database.query(`update pg_device_assets set gateway_id = '' where tenant_id = $1`, [tenantId]);
+
+  const result = await new PgDevicesRepository(database).list(tenantId, {
+    page: 1,
+    pageSize: 20,
+    filter: {},
+    sort: { field: 'displayName', direction: 'asc' },
+  });
+  const byName = new Map(result.items.map((item) => [item.displayName, item]));
+  assert.equal(byName.get('session-gateway-host')?.gatewayId, 'gw-from-install-session');
+  assert.equal(byName.get('route-gateway-host')?.gatewayId, 'gw-from-route');
+});
+
+test('Agent 重装按 enrollmentToken 复用稳定身份并迁移或清理 Gateway 路由', async () => {
+  const database = new PgliteDatabase();
+  await runMigrations(database, 'src/database/migrations');
+  const repository = new PgAgentsRepository(database);
+  const agents = new AgentsApplicationService(repository);
+  const tenantId = 'tenant_agent_gateway_reinstall';
+  const stableAgent = await agents.register(tenantId, {
+    agentKey: 'stable-jackson-home',
+    machineId: 'machine-jackson-home',
+    hostname: 'jackson-home',
+    version: '0.1.2',
+    osType: 'windows',
+    osVersion: 'Windows Server',
+    arch: 'amd64',
+    ipAddress: '10.255.0.85',
+  }, 'request_reinstall_initial');
+
+  const gatewayEnrollment = await agents.createEnrollmentToken(tenantId, {
+    allowedRoles: ['full_agent'],
+    allowedZones: ['default'],
+    maxUses: 1,
+    createdBy: 'test',
+  }, 'request_reinstall_gateway_token');
+  await repository.createInstallSession({
+    id: 'aginst-reinstall-gateway',
+    tenantId,
+    platform: 'windows_go_service',
+    bootstrapTokenHash: 'bootstrap-reinstall-gateway',
+    bootstrapTokenPreview: 'bootstrap-reinstall-gateway',
+    enrollmentToken: gatewayEnrollment.token,
+    agentKey: 'temporary-reinstall-gateway',
+    controlPlaneUrl: 'http://control-plane.test',
+    zone: 'default',
+    role: 'full_agent',
+    startAfterInstall: true,
+    createdAt: '2026-09-11T01:00:00.000Z',
+    expiresAt: '2027-09-11T01:00:00.000Z',
+    serviceName: 'gcac-agent',
+    displayName: 'GCAC Windows Go Full Agent',
+    installRoot: 'C:\\Program Files\\GCAC\\Agent',
+    configDir: 'C:\\ProgramData\\GCAC\\Agent',
+    dataDir: 'C:\\ProgramData\\GCAC\\Agent\\data',
+    logDir: 'C:\\ProgramData\\GCAC\\Agent\\logs',
+    gatewayId: 'gw-reinstall',
+  });
+  await database.query(
+    `insert into pg_agent_gateway_routes (tenant_id, agent_key, gateway_id, token_hash, upstream_targets, install_expires_at)
+     values ($1, $2, $3, $4, $5::jsonb, $6::timestamptz)`,
+    [tenantId, 'temporary-reinstall-gateway', 'gw-reinstall', 'reinstall-route-token', '[]', '2027-09-11T01:00:00.000Z'],
+  );
+
+  const gatewayReinstalled = await agents.register(tenantId, {
+    agentKey: stableAgent.agentKey,
+    machineId: 'machine-jackson-home',
+    hostname: 'jackson-home',
+    version: '0.1.3',
+    osType: 'windows',
+    osVersion: 'Windows Server',
+    arch: 'amd64',
+    ipAddress: '10.255.0.85',
+    enrollmentToken: gatewayEnrollment.token,
+  }, 'request_reinstall_gateway_register');
+  assert.equal(gatewayReinstalled.id, stableAgent.id);
+  assert.equal(gatewayReinstalled.agentKey, stableAgent.agentKey);
+  assert.equal(gatewayReinstalled.descriptor.gatewayId, 'gw-reinstall');
+
+  // 安装器随后启动服务会再次注册；重复注册不得把已迁移的稳定路由删除。
+  const gatewayRestarted = await agents.register(tenantId, {
+    agentKey: stableAgent.agentKey,
+    machineId: 'machine-jackson-home',
+    hostname: 'jackson-home',
+    version: '0.1.3',
+    osType: 'windows',
+    osVersion: 'Windows Server',
+    arch: 'amd64',
+    ipAddress: '10.255.0.85',
+    enrollmentToken: gatewayEnrollment.token,
+  }, 'request_reinstall_gateway_restart');
+  assert.equal(gatewayRestarted.id, stableAgent.id);
+  assert.equal(gatewayRestarted.descriptor.gatewayId, 'gw-reinstall');
+
+  const routeAfterGateway = await database.query<{ agent_key: string; gateway_id: string }>(
+    `select agent_key, gateway_id from pg_agent_gateway_routes where tenant_id = $1`,
+    [tenantId],
+  );
+  assert.deepEqual(routeAfterGateway.rows, [{ agent_key: stableAgent.agentKey, gateway_id: 'gw-reinstall' }]);
+
+  const directEnrollment = await agents.createEnrollmentToken(tenantId, {
+    allowedRoles: ['full_agent'],
+    allowedZones: ['default'],
+    maxUses: 1,
+    createdBy: 'test',
+  }, 'request_reinstall_direct_token');
+  await repository.createInstallSession({
+    id: 'aginst-reinstall-direct',
+    tenantId,
+    platform: 'windows_go_service',
+    bootstrapTokenHash: 'bootstrap-reinstall-direct',
+    bootstrapTokenPreview: 'bootstrap-reinstall-direct',
+    enrollmentToken: directEnrollment.token,
+    agentKey: 'temporary-reinstall-direct',
+    controlPlaneUrl: 'http://control-plane.test',
+    zone: 'default',
+    role: 'full_agent',
+    startAfterInstall: true,
+    createdAt: '2026-09-11T02:00:00.000Z',
+    expiresAt: '2027-09-11T02:00:00.000Z',
+    serviceName: 'gcac-agent',
+    displayName: 'GCAC Windows Go Full Agent',
+    installRoot: 'C:\\Program Files\\GCAC\\Agent',
+    configDir: 'C:\\ProgramData\\GCAC\\Agent',
+    dataDir: 'C:\\ProgramData\\GCAC\\Agent\\data',
+    logDir: 'C:\\ProgramData\\GCAC\\Agent\\logs',
+  });
+  const directReinstalled = await agents.register(tenantId, {
+    agentKey: stableAgent.agentKey,
+    machineId: 'machine-jackson-home',
+    hostname: 'jackson-home',
+    version: '0.1.4',
+    osType: 'windows',
+    osVersion: 'Windows Server',
+    arch: 'amd64',
+    ipAddress: '10.255.0.86',
+    enrollmentToken: directEnrollment.token,
+  }, 'request_reinstall_direct_register');
+  assert.equal(directReinstalled.id, stableAgent.id);
+  assert.equal(directReinstalled.descriptor.gatewayId, undefined);
+
+  const routeAfterDirect = await database.query<{ count: number }>(
+    `select count(*)::int as count from pg_agent_gateway_routes where tenant_id = $1`,
+    [tenantId],
+  );
+  assert.equal(routeAfterDirect.rows[0]?.count, 0);
+  const devices = await new PgDevicesRepository(database).list(tenantId, {
+    page: 1,
+    pageSize: 20,
+    filter: {},
+    sort: { field: 'displayName', direction: 'asc' },
+  });
+  assert.equal(devices.items[0]?.gatewayId, undefined);
+});
+
 test('Windows AD CS Agent 与 Full Agent 同机注册时不接管 Host 且可修复历史污染', async () => {
   const database = new PgliteDatabase();
   await runMigrations(database, 'src/database/migrations');

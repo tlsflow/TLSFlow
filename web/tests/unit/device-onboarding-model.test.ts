@@ -77,6 +77,16 @@ describe('设备添加向导模型', () => {
     expect(validateDeviceOnboarding(windows, {})).toEqual([])
   })
 
+  it('Agent 安装选择 Gateway 时提交网关 ID', () => {
+    const windows: DeviceOnboardingPlatform = {
+      key: 'windows', displayNameKey: 'devices.platforms.windows', productFamily: 'Windows Server', managementMethod: 'AGENT',
+      onboardingKind: 'AGENT_INSTALL', supportStatus: 'SUPPORTED', formSchema: [],
+    }
+    expect(buildDeviceOnboardingPayload(windows, { gatewayId: 'agt_gateway_tlsflow' })).toEqual({
+      platformKey: 'windows', gatewayId: 'agt_gateway_tlsflow',
+    })
+  })
+
   it('Agent 安装结果只解析服务端生成的安装命令', () => {
     const linux: DeviceOnboardingPlatform = {
       key: 'linux', displayNameKey: 'devices.platforms.linux', productFamily: 'Linux Server', managementMethod: 'AGENT',

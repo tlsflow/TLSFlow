@@ -7,16 +7,19 @@ const deviceMocks = vi.hoisted(() => ({
   listDeviceOnboardingPlatforms: vi.fn(),
   onboardManagedDevice: vi.fn(),
 }))
+const gatewayMocks = vi.hoisted(() => ({
+  listGateways: vi.fn(),
+}))
+const onboardingMocks = vi.hoisted(() => ({
+  listOnboardingPlatforms: vi.fn(),
+}))
 const pluginMocks = vi.hoisted(() => ({
   getUnifiedPluginUiResources: vi.fn(),
-  listPluginCatalog: vi.fn(),
-}))
-const credentialMocks = vi.hoisted(() => ({
-  listCredentials: vi.fn(),
 }))
 vi.mock('@/api/modules/devices.api', () => deviceMocks)
+vi.mock('@/api/modules/gateways.api', () => gatewayMocks)
+vi.mock('@/api/modules/application-onboarding.api', () => onboardingMocks)
 vi.mock('@/api/modules/plugins.api', () => pluginMocks)
-vi.mock('@/api/modules/credentials.api', () => credentialMocks)
 
 import DeviceOnboardingWizard from '@/views/devices/DeviceOnboardingWizard.vue'
 
@@ -38,9 +41,9 @@ describe('DeviceOnboardingWizard', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     document.body.innerHTML = ''
-    pluginMocks.listPluginCatalog.mockResolvedValue(response({ items: [] }))
+    onboardingMocks.listOnboardingPlatforms.mockResolvedValue(response([]))
     pluginMocks.getUnifiedPluginUiResources.mockResolvedValue(response({ forms: {}, locale: { messages: {} } }))
-    credentialMocks.listCredentials.mockResolvedValue(response({ items: [] }))
+    gatewayMocks.listGateways.mockResolvedValue(response({ items: [] }))
   })
 
   afterEach(() => {
@@ -67,6 +70,10 @@ describe('DeviceOnboardingWizard', () => {
     })
     await flushPromises()
 
+    // 进入安装页不能抢先创建直连会话，必须等用户确认网关选择后再提交。
+    expect(deviceMocks.onboardManagedDevice).not.toHaveBeenCalled()
+    await wrapper.find('.gc-button--primary').trigger('click')
+    await flushPromises()
     expect(deviceMocks.onboardManagedDevice).toHaveBeenCalledWith({ platformKey: 'linux-red-hat' })
     wrapper.unmount()
   })
@@ -146,24 +153,23 @@ describe('DeviceOnboardingWizard', () => {
     expect(windowsButton).toBeDefined()
     await windowsButton!.trigger('click')
     await flushPromises()
+    await wrapper.find('.gc-button--primary').trigger('click')
+    await flushPromises()
     expect(deviceMocks.onboardManagedDevice).toHaveBeenCalledWith({ platformKey: 'windows-server-2016-plus' })
     wrapper.unmount()
   })
 
   it('按应用插件声明直接加载对应设备插件的表单', async () => {
     deviceMocks.listDeviceOnboardingPlatforms.mockResolvedValue(response([]))
-    pluginMocks.listPluginCatalog.mockResolvedValue(response({
-      items: [{
-        id: 'plugin-version-citrix',
-        pluginVersionId: 'plugin-version-citrix',
-        pluginId: 'device.citrix.netscaler-adc',
-        catalogType: 'UNIFIED_PLUGIN',
-        status: 'ENABLED',
-        runtime: 'WORKFLOW_DSL',
-        scope: 'BOTH',
-        capabilities: [{ key: 'device.connection.test' }, { key: 'device.discover' }],
-      }],
-    }))
+    onboardingMocks.listOnboardingPlatforms.mockResolvedValue(response([{
+      platformKey: 'citrix.adc',
+      source: 'PLUGIN',
+      pluginVersionId: 'plugin-version-citrix',
+      pluginId: 'device.citrix.netscaler-adc',
+      displayName: 'Citrix ADC',
+      displayNameKey: 'plugin.citrixAdc.name',
+      supportStatus: 'SUPPORTED',
+    }]))
     pluginMocks.getUnifiedPluginUiResources.mockResolvedValue(response({
       forms: { device: { sections: [{ fields: [] }] } },
       locale: { messages: { 'plugin.citrixAdc.name': 'Citrix ADC' } },
@@ -181,19 +187,15 @@ describe('DeviceOnboardingWizard', () => {
 
   it('云服务插件复用同一资产接入入口并加载凭据引用表单', async () => {
     deviceMocks.listDeviceOnboardingPlatforms.mockResolvedValue(response([]))
-    pluginMocks.listPluginCatalog.mockResolvedValue(response({
-      items: [{
-        id: 'plugin-version-aliyun',
-        pluginVersionId: 'plugin-version-aliyun',
-        pluginId: 'cloud.aliyun',
-        displayNameKey: 'plugin.cloud.aliyun.name',
-        catalogType: 'UNIFIED_PLUGIN',
-        status: 'ENABLED',
-        runtime: 'WORKFLOW_DSL',
-        scope: 'BOTH',
-        capabilities: [{ key: 'cloud.service.connection-test' }, { key: 'cloud.service.discover' }],
-      }],
-    }))
+    onboardingMocks.listOnboardingPlatforms.mockResolvedValue(response([{
+      platformKey: 'cloud.aliyun.cdn',
+      source: 'PLUGIN',
+      pluginVersionId: 'plugin-version-aliyun',
+      pluginId: 'cloud.aliyun',
+      displayNameKey: 'plugin.cloud.aliyun.name',
+      displayName: '阿里云 CDN',
+      supportStatus: 'SUPPORTED',
+    }]))
     pluginMocks.getUnifiedPluginUiResources.mockResolvedValue(response({
       forms: { cloud: { sections: [{ fields: [{ key: 'displayName' }, { key: 'credentialId', type: 'credential_ref', required: true }] }] } },
       locale: { messages: { 'plugin.cloud.aliyun.name': '阿里云 CDN' } },
@@ -214,6 +216,85 @@ describe('DeviceOnboardingWizard', () => {
     expect(wrapper.find('[data-field="credentialId"]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('Add cloud account')
     expect(wrapper.text()).not.toContain('添加云账号')
+    wrapper.unmount()
+  })
+
+  it('插件平台只有明确声明 SUPPORTED 时才允许提交', async () => {
+    deviceMocks.listDeviceOnboardingPlatforms.mockResolvedValue(response([]))
+    onboardingMocks.listOnboardingPlatforms.mockResolvedValue(response([
+      {
+        platformKey: 'cloud.tencent.cdn',
+        source: 'PLUGIN',
+        pluginVersionId: 'plugin-version-supported',
+        pluginId: 'cloud.tencent',
+        displayNameKey: 'plugin.cloud.tencent.name',
+        displayName: '腾讯云 CDN',
+        supportStatus: 'SUPPORTED',
+      },
+      {
+        platformKey: 'cloud.huawei.cdn',
+        source: 'PLUGIN',
+        pluginVersionId: 'plugin-version-review',
+        pluginId: 'cloud.huawei',
+        displayNameKey: 'plugin.cloud.huawei.name',
+        displayName: '华为云 CDN（审核中）',
+        supportStatus: 'IN_REVIEW',
+      },
+      {
+        platformKey: 'cloud.unknown',
+        source: 'PLUGIN',
+        pluginVersionId: 'plugin-version-missing-status',
+        pluginId: 'cloud.unknown',
+        displayNameKey: 'plugin.cloud.unknown.name',
+        displayName: '未声明状态的平台',
+      },
+    ]))
+    pluginMocks.getUnifiedPluginUiResources.mockResolvedValue(response({
+      forms: { cloud: { sections: [] } },
+      locale: { messages: {} },
+    }))
+    deviceMocks.onboardManagedDevice.mockResolvedValue(response({ onboardingKind: 'PLUGIN_MANAGED' }))
+
+    const wrapper = mount(DeviceOnboardingWizard, {
+      props: { open: true },
+      global: { plugins: [i18n], stubs: { Teleport: true, GcPluginForm: GcPluginFormStub } },
+    })
+    await flushPromises()
+
+    const platformButtons = () => wrapper.findAll<HTMLButtonElement>('.device-wizard__platform')
+    expect(platformButtons()).toHaveLength(3)
+
+    const supportedButton = platformButtons().find((button) => button.text().includes('腾讯云 CDN'))
+    expect(supportedButton).toBeDefined()
+    await supportedButton!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.gc-button--primary').attributes('disabled')).toBeUndefined()
+
+    const previousButton = wrapper.findAll<HTMLButtonElement>('.gc-button').find((button) => button.text().includes('上一步'))
+    expect(previousButton).toBeDefined()
+    await previousButton!.trigger('click')
+    await flushPromises()
+    const reviewButton = platformButtons().find((button) => button.text().includes('审核中'))
+    expect(reviewButton).toBeDefined()
+    await reviewButton!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.device-wizard__notice').text()).toContain('正在进行能力验证，暂不可接入')
+    expect(wrapper.find('.gc-button--primary').attributes('disabled')).toBeDefined()
+    await wrapper.find('.gc-button--primary').trigger('click')
+    expect(deviceMocks.onboardManagedDevice).not.toHaveBeenCalled()
+
+    const previousAfterReview = wrapper.findAll<HTMLButtonElement>('.gc-button').find((button) => button.text().includes('上一步'))
+    expect(previousAfterReview).toBeDefined()
+    await previousAfterReview!.trigger('click')
+    await flushPromises()
+    const missingStatusButton = platformButtons().find((button) => button.text().includes('未声明状态'))
+    expect(missingStatusButton).toBeDefined()
+    await missingStatusButton!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.device-wizard__notice').text()).toContain('该平台尚未支持，不能提交')
+    expect(wrapper.find('.gc-button--primary').attributes('disabled')).toBeDefined()
+    await wrapper.find('.gc-button--primary').trigger('click')
+    expect(deviceMocks.onboardManagedDevice).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

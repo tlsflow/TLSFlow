@@ -63,6 +63,7 @@ export function buildDeviceOnboardingPayload(
     return { platformKey: 'plugin', pluginVersionId: platform.pluginVersionId, formValues: values }
   }
   const payload: Record<string, unknown> = { platformKey: platform.key }
+  if (platform.onboardingKind === 'AGENT_INSTALL' && values.gatewayId) payload.gatewayId = values.gatewayId
   for (const field of platform.formSchema) {
     const value = values[field.key]
     if (value === undefined || value === '') continue

@@ -165,6 +165,7 @@ export class DevicesApplicationService {
       const installPlatform = resolveAgentInstallPlatform(platform.handlerKey);
       const installSession = await this.agents.createAgentInstallSession(tenantId, {
         platform: installPlatform,
+        gatewayId: input.gatewayId,
         ...(platform.platformFamily ? { platformFamily: platform.platformFamily } : {}),
         role: 'full_agent',
       }, requestId, installBaseUrl ?? 'http://localhost');
@@ -172,7 +173,7 @@ export class DevicesApplicationService {
         onboardingKind: 'AGENT_INSTALL' as const,
         installSession: {
           ...installSession,
-          installCommand: resolveDeviceInstallCommand(platform.installCommandProfile, installSession.bootstrapUrl, installSession.installCommand),
+          installCommand: input.gatewayId ? installSession.installCommand : resolveDeviceInstallCommand(platform.installCommandProfile, installSession.bootstrapUrl, installSession.installCommand),
         },
       };
     }

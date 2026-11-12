@@ -9,6 +9,7 @@ export interface ManagedDeviceSummaryDto {
   category: ManagedDeviceCategory;
   productFamily: string;
   managementMethod: string;
+  gatewayId?: string;
   managementAddress?: string;
   livenessStatus?: ManagedDeviceLivenessStatus;
   healthStatus?: ManagedDeviceHealth;
@@ -215,6 +216,7 @@ export interface DeviceOnboardingPlatformDescriptor {
 }
 
 export interface CreateManagedDeviceOnboardingDto {
+  gatewayId?: string;
   platformKey: string;
   pluginVersionId?: string;
   formValues?: Record<string, unknown>;

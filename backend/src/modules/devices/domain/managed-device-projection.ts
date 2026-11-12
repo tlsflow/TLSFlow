@@ -15,6 +15,7 @@ export interface ManagedDeviceProjectionSource {
   osName?: string;
   osVersion?: string;
   managementMode: string;
+  gatewayId?: string;
   hostStatus: string;
   lastDiscoveredAt?: string;
   applicationAssetCount: number;
@@ -78,6 +79,7 @@ export class AgentManagedDeviceProjectionAdapter implements ManagedDeviceProject
       category: 'SERVER',
       productFamily: SERVER_PRODUCT_FAMILY_BY_OS[osType] ?? source.osName ?? osType,
       managementMethod: source.managementMode,
+      gatewayId: source.gatewayId,
       managementAddress: source.primaryIp ?? source.hostname,
       ...liveness,
       livenessSignals: liveness.signals,
@@ -136,6 +138,7 @@ export class PluginManagedDeviceProjectionAdapter implements ManagedDeviceProjec
       category: isCloudService ? 'CLOUD' : 'NETWORK_APPLIANCE',
       productFamily: appliance.productName ?? appliance.deviceFamily,
       managementMethod: 'PLUGIN',
+      gatewayId: source.gatewayId,
       managementAddress: appliance.managementAddress ?? source.primaryIp ?? source.hostname,
       ...(liveness ?? {}),
       livenessSignals: liveness?.signals ?? [],
