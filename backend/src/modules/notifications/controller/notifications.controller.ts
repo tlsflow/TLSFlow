@@ -157,7 +157,7 @@ export class NotificationsController {
   private async listEventDefinitions(request: HttpRequest) {
     const security = requireRouteSecurity(request, this.security);
     await assertRouteAction(security, 'notification.route.read', 'notification_route');
-    return certificateNotificationEventDefinitions.map((definition) => ({ ...definition, source: 'certificate' }));
+    return certificateNotificationEventDefinitions.map(({ eventType, templateKey }) => ({ eventType, templateKey, source: 'certificate' }));
   }
 
   private async createRoute(request: HttpRequest) {

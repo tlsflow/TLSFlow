@@ -13,7 +13,7 @@ import type {
 } from '../dto/notifications.dto.js';
 import type { NotificationPort } from './notification.port.js';
 import type { CertificateNotificationEvent, CertificateNotificationPort } from './certificate-notification-event.js';
-import { CertificateNotificationEventRegistry } from './certificate-notification-event.js';
+import { CertificateNotificationEventRegistry, validateCertificateNotificationEvent } from './certificate-notification-event.js';
 import { NotificationRouteMatcher } from './notification-route-matcher.js';
 import { NotificationTemplateRenderer } from './notification-template-renderer.js';
 import type { NotificationsRepository } from '../repository/notifications.repository.js';
@@ -38,16 +38,14 @@ export class NotificationsApplicationService implements NotificationPort, Certif
 
   async publish(event: CertificateNotificationEvent): Promise<{ requestId: string; status: string }> {
     const registry = new CertificateNotificationEventRegistry();
-    if (!event.tenantId || !event.eventId || !event.idempotencyKey || !event.occurredAt || !registry.isRegistered(event.eventType)) {
-      throw new AppError(registry.isRegistered(event.eventType) ? 'VALIDATION_FAILED' : 'NOTIFICATION_EVENT_TYPE_INVALID', '证书通知事件字段或类型无效', { eventType: event.eventType });
-    }
+    validateCertificateNotificationEvent(event, registry);
     const result = await this.enqueue({
       tenantId: event.tenantId,
       eventId: event.eventId,
       eventType: event.eventType,
       occurredAt: event.occurredAt,
       payloadVersion: event.payloadVersion,
-      templateKey: event.templateKey ?? event.eventType,
+      templateKey: event.templateKey,
       eventKey: `${event.eventType}:${event.eventId}`,
       idempotencyKey: event.idempotencyKey,
       source: 'certificate',
@@ -65,7 +63,10 @@ export class NotificationsApplicationService implements NotificationPort, Certif
 
     const event = { ...input.context, source: input.source ?? 'system', eventKey: input.eventKey, eventType: input.eventType ?? input.eventKey };
     const selected = await this.selectTargets(input, event);
-    const templateKey = input.templateKey ?? selected[0]?.templateKey ?? input.eventType ?? input.eventKey;
+    const templateKey = selected.find((target) => target.templateKey)?.templateKey
+      ?? input.templateKey
+      ?? input.eventType
+      ?? input.eventKey;
     const requestInput = { ...input, templateKey };
     const locale = input.locale ?? 'zh-CN';
     const template = await this.getTemplate(input.tenantId, templateKey, locale);

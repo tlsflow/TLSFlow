@@ -10,7 +10,7 @@ import { NotificationsDomainService } from './domain/notifications.domain-servic
 import { NotificationsApplicationService } from './application/notifications.application-service.js';
 import { PgNotificationsRepository } from './repository/notifications.repository.js';
 import { NotificationRouteMatcher } from './application/notification-route-matcher.js';
-import { CertificateNotificationEventRegistry } from './application/certificate-notification-event.js';
+import { CertificateNotificationEventRegistry, validateCertificateNotificationEvent } from './application/certificate-notification-event.js';
 import { WebhookTargetPolicy, isBlockedAddress } from './security/webhook-target-policy.js';
 import { AutomationNotificationPort } from './application/notification.port.js';
 import { trustedPrivateOriginsForChannel } from './application/notification-worker.js';
@@ -33,6 +33,17 @@ describe('通知核心', () => {
     ]);
     assert.equal(registry.find('certificate.status')?.templateKey, 'certificate.status');
     assert.equal(registry.find('certificate.custom'), undefined);
+  });
+
+  it('事件合同校验必填模板键、版本和事件 payload 变量', () => {
+    assert.throws(() => validateCertificateNotificationEvent({
+      tenantId: 'tenant-1', eventId: 'status-1', eventType: 'certificate.status', occurredAt: '2026-08-28T00:00:00.000Z',
+      payloadVersion: 1, templateKey: 'certificate.status', idempotencyKey: 'status-1', payload: { status: 'active' },
+    }), /字段或类型无效/);
+    assert.throws(() => validateCertificateNotificationEvent({
+      tenantId: 'tenant-1', eventId: 'status-1', eventType: 'certificate.status', occurredAt: '2026-08-28T00:00:00.000Z',
+      payloadVersion: 0, templateKey: '', idempotencyKey: 'status-1', payload: { resourceId: 'resource-1', status: 'active' },
+    }), /字段或类型无效/);
   });
 
   it('迁移后 NotificationPort 持久化并保持幂等', async () => {
@@ -252,6 +263,40 @@ describe('通知核心', () => {
         matcher: { eventTypes: ['certificate.status'] }, channelTargets: [{ channelId: channel.id }],
       });
       assert.equal(route.templateKey, 'certificate.status');
+    } finally { await fixture.close(); }
+  });
+
+  it('事件路由模板覆盖事件入口的默认模板并写入投递快照', async () => {
+    const fixture = await createFixture();
+    try {
+      const repository = new PgNotificationsRepository(fixture.db);
+      const service = new NotificationsApplicationService(repository);
+      const channel = await repository.createChannel({ tenantId: 'tenant-1', name: 'Webhook', type: 'webhook', status: 'active' });
+      await repository.upsertTemplate({
+        tenantId: 'tenant-1', templateKey: 'certificate.status', locale: 'zh-CN',
+        titleTemplate: '默认标题 {{status}}', bodyTemplate: '默认正文', requiredVariables: ['status'],
+      });
+      await repository.upsertTemplate({
+        tenantId: 'tenant-1', templateKey: 'custom.certificate.status', locale: 'zh-CN',
+        titleTemplate: '自定义标题 {{status}}', bodyTemplate: '自定义正文', requiredVariables: ['status'],
+      });
+      await repository.createRoute({
+        tenantId: 'tenant-1', name: '自定义状态模板', priority: 10,
+        matcher: { sources: ['certificate'], eventTypes: ['certificate.status'] },
+        templateKey: 'custom.certificate.status', channelTargets: [{ channelId: channel.id }],
+      });
+
+      const result = await service.publish({
+        tenantId: 'tenant-1', eventId: 'status-override-1', eventType: 'certificate.status',
+        occurredAt: '2026-08-28T00:00:00.000Z', payloadVersion: 1,
+        templateKey: 'certificate.status', idempotencyKey: 'status-override-1',
+        payload: { resourceId: 'resource-1', status: 'active' },
+      });
+      const request = await repository.getRequest('tenant-1', result.requestId);
+      const delivery = (await repository.listDeliveries({ tenantId: 'tenant-1', requestId: result.requestId })).items[0];
+      assert.equal(request?.templateKey, 'custom.certificate.status');
+      assert.equal(delivery?.renderedTitle, '自定义标题 active');
+      assert.equal(delivery?.renderedBody, '自定义正文');
     } finally { await fixture.close(); }
   });
 

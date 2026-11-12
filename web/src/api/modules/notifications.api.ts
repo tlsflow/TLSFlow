@@ -52,7 +52,7 @@ export interface NotificationRoute {
   priority: number
   matcher: { sources?: string[]; eventTypes?: string[] }
   templateKey?: string
-  channelTargets: Array<{ channelId: string }>
+  channelTargets: Array<{ channelId: string; target?: Record<string, unknown> }>
   stopOnMatch: boolean
   version: number
 }
@@ -105,6 +105,16 @@ export interface NotificationDeliveryDetail {
 
 export interface NotificationPage<T> { items: T[]; page: number; pageSize: number; total: number }
 
+export interface NotificationPageQuery {
+  page?: number
+  pageSize?: number
+  status?: string
+  source?: string
+  eventType?: string
+  channelId?: string
+  requestId?: string
+}
+
 export function listNotificationChannels() { return apiClient.get<NotificationChannel[]>('/v1/notification-channels') }
 export function createNotificationChannel(input: Omit<NotificationChannel, 'id' | 'healthStatus' | 'lastSucceededAt' | 'lastFailedAt' | 'lastLatencyMs' | 'version'>) {
   return apiClient.post<NotificationChannel>('/v1/notification-channels', input)
@@ -115,8 +125,13 @@ export function updateNotificationChannel(id: string, input: Partial<Notificatio
 export function testNotificationChannel(id: string, target: Record<string, unknown>) {
   return apiClient.post(`/v1/notification-channels/${id}/actions/test`, { target })
 }
-export function listNotificationDeliveries() { return apiClient.get<NotificationPage<NotificationDelivery>>('/v1/notification-deliveries?pageSize=100') }
-export function listNotificationRequests() { return apiClient.get<NotificationPage<NotificationRequest>>('/v1/notification-requests?pageSize=100') }
+export function listNotificationDeliveries(query: NotificationPageQuery = {}) {
+  return apiClient.get<NotificationPage<NotificationDelivery>>(withNotificationQuery('/v1/notification-deliveries', { pageSize: 50, ...query }))
+}
+export function listNotificationRequests(query: NotificationPageQuery = {}) {
+  return apiClient.get<NotificationPage<NotificationRequest>>(withNotificationQuery('/v1/notification-requests', { pageSize: 200, ...query }))
+}
+export function getNotificationRequest(id: string) { return apiClient.get<NotificationRequest>(`/v1/notification-requests/${id}`) }
 export function getNotificationDelivery(id: string) { return apiClient.get<NotificationDeliveryDetail>(`/v1/notification-deliveries/${id}`) }
 export function retryNotificationDelivery(id: string) { return apiClient.post<{ deliveryId: string; dispatchGeneration: number; attemptNo: number; taskKey: string }>(`/v1/notification-deliveries/${id}/actions/retry`) }
 export function previewNotificationTemplate(input: Record<string, unknown>) { return apiClient.post<{ title: string; body: string; missingVariables: string[]; templateVersion: number }>('/v1/notification-templates/preview', input) }
@@ -129,3 +144,12 @@ export function updateNotificationRoute(id: string, input: Record<string, unknow
 export function saveNotificationTemplate(input: Record<string, unknown>) { return apiClient.post('/v1/notification-templates', input) }
 export function updateNotificationTemplate(id: string, input: Record<string, unknown>) { return apiClient.request(`/v1/notification-templates/${id}`, { method: 'PATCH', body: input }) }
 export function createNotificationSilence(input: Record<string, unknown>) { return apiClient.post('/v1/notification-silences', input) }
+
+function withNotificationQuery(path: string, query: NotificationPageQuery): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') params.set(key, String(value))
+  }
+  const suffix = params.toString()
+  return suffix ? `${path}?${suffix}` : path
+}

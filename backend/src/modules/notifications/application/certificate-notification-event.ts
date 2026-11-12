@@ -6,14 +6,14 @@ import type { NotificationsApplicationService } from './notifications.applicatio
  * 每项只描述稳定事件合同和默认模板键；租户只配置投递渠道、模板覆盖和启停状态。
  */
 export const certificateNotificationEventDefinitions = [
-  { eventType: 'certificate.renewal.result', templateKey: 'certificate.renewal.result' },
-  { eventType: 'certificate.status', templateKey: 'certificate.status' },
-  { eventType: 'certificate.report', templateKey: 'certificate.report' },
-  { eventType: 'certificate.expiry.warning', templateKey: 'certificate.expiry.warning' },
-  { eventType: 'certificate.expired', templateKey: 'certificate.expired' },
-  { eventType: 'certificate.revoked', templateKey: 'certificate.revoked' },
-  { eventType: 'certificate.binding.drift', templateKey: 'certificate.binding.drift' },
-  { eventType: 'certificate.report.failed', templateKey: 'certificate.report.failed' },
+  { eventType: 'certificate.renewal.result', templateKey: 'certificate.renewal.result', requiredPayloadVariables: ['status', 'domain', 'certificateVersionId'] },
+  { eventType: 'certificate.status', templateKey: 'certificate.status', requiredPayloadVariables: ['resourceId', 'status'] },
+  { eventType: 'certificate.report', templateKey: 'certificate.report', requiredPayloadVariables: ['reportId', 'reportType'] },
+  { eventType: 'certificate.expiry.warning', templateKey: 'certificate.expiry.warning', requiredPayloadVariables: ['domain', 'daysRemaining'] },
+  { eventType: 'certificate.expired', templateKey: 'certificate.expired', requiredPayloadVariables: ['domain'] },
+  { eventType: 'certificate.revoked', templateKey: 'certificate.revoked', requiredPayloadVariables: ['resourceId'] },
+  { eventType: 'certificate.binding.drift', templateKey: 'certificate.binding.drift', requiredPayloadVariables: ['resourceId'] },
+  { eventType: 'certificate.report.failed', templateKey: 'certificate.report.failed', requiredPayloadVariables: ['reportId', 'reportType', 'errorMessage'] },
 ] as const;
 
 export const certificateNotificationEventTypes = certificateNotificationEventDefinitions.map((item) => item.eventType);
@@ -27,11 +27,27 @@ export interface CertificateNotificationEvent {
   eventType: CertificateNotificationEventType;
   occurredAt: string;
   payloadVersion: number;
-  templateKey?: string;
+  templateKey: string;
   idempotencyKey: string;
   payload: Record<string, unknown>;
   sourceRefs?: Record<string, string>;
   locale?: string;
+}
+
+export function validateCertificateNotificationEvent(
+  event: CertificateNotificationEvent,
+  registry = new CertificateNotificationEventRegistry(),
+): void {
+  const validPayload = event.payload && typeof event.payload === 'object' && !Array.isArray(event.payload);
+  const validVersion = Number.isInteger(event.payloadVersion) && event.payloadVersion > 0;
+  const validTemplateKey = typeof event.templateKey === 'string' && event.templateKey.trim().length > 0;
+  const definition = registry.find(event.eventType);
+  const missingPayloadVariables = validPayload && definition
+    ? definition.requiredPayloadVariables.filter((variable) => readPath(event.payload, variable) === undefined)
+    : [];
+  if (!event.tenantId || !event.eventId || !event.idempotencyKey || !event.occurredAt || !validTemplateKey || !validVersion || !validPayload || !definition || missingPayloadVariables.length) {
+    throw new AppError(registry.isRegistered(event.eventType) ? 'VALIDATION_FAILED' : 'NOTIFICATION_EVENT_TYPE_INVALID', '证书通知事件字段或类型无效', { eventType: event.eventType });
+  }
 }
 
 export interface CertificateNotificationPort {
@@ -74,17 +90,14 @@ export class CertificateNotificationPublisher implements CertificateNotification
   ) {}
 
   async publish(event: CertificateNotificationEvent): Promise<{ requestId: string; status: string }> {
-    if (!event.tenantId || !event.eventId || !event.idempotencyKey || !event.occurredAt || !this.registry.isRegistered(event.eventType)) {
-      throw new AppError(this.registry.isRegistered(event.eventType) ? 'VALIDATION_FAILED' : 'NOTIFICATION_EVENT_TYPE_INVALID', '证书通知事件字段或类型无效', { eventType: event.eventType });
-    }
-    const templateKey = event.templateKey ?? event.eventType;
+    validateCertificateNotificationEvent(event, this.registry);
     const result = await this.notifications.enqueue({
       tenantId: event.tenantId,
       eventId: event.eventId,
       eventType: event.eventType,
       occurredAt: event.occurredAt,
       payloadVersion: event.payloadVersion,
-      templateKey,
+      templateKey: event.templateKey,
       eventKey: `${event.eventType}:${event.eventId}`,
       idempotencyKey: event.idempotencyKey,
       source: 'certificate',
@@ -95,4 +108,11 @@ export class CertificateNotificationPublisher implements CertificateNotification
     const request = await this.notifications.getRequest(event.tenantId, result.requestId);
     return { requestId: result.requestId, status: request?.status ?? 'queued' };
   }
+}
+
+function readPath(value: Record<string, unknown>, path: string): unknown {
+  return path.split('.').reduce<unknown>((current, part) => {
+    if (!current || typeof current !== 'object' || Array.isArray(current)) return undefined;
+    return (current as Record<string, unknown>)[part];
+  }, value);
 }

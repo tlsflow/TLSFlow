@@ -413,6 +413,7 @@ describe('NotificationsView', () => {
     const form = wrapper.get('#notification-route-form')
     const selects = form.findAll('select')
     await selects[0].setValue('channel-1')
+    await form.find('input[placeholder="多个邮箱地址请用逗号分隔"]').setValue('owner@example.com')
     await selects[1].setValue('certificate.status')
     await form.trigger('submit')
     await flushPromises()
@@ -420,7 +421,7 @@ describe('NotificationsView', () => {
     expect(apiMocks.createNotificationRoute).toHaveBeenCalledWith(expect.objectContaining({
       matcher: { sources: ['certificate'], eventTypes: ['certificate.status'] },
       templateKey: 'certificate.status',
-      channelTargets: [{ channelId: 'channel-1' }]
+      channelTargets: [{ channelId: 'channel-1', target: { to: ['owner@example.com'] } }]
     }))
   })
 
@@ -466,6 +467,30 @@ describe('NotificationsView', () => {
     expect(wrapper.text()).toContain('第 2 / 3 次')
     await wrapper.get('.notifications-page__filter select').setValue('failed')
     expect(wrapper.text()).toContain('重新投递')
+  })
+
+  it('投递记录使用后端分页并显示分页状态', async () => {
+    apiMocks.listNotificationDeliveries.mockResolvedValue({
+      data: { items: [{ id: 'delivery-1', requestId: 'request-1', channelNameSnapshot: '运维 Webhook', channelType: 'webhook', status: 'queued', attemptCount: 0, maxAttempts: 3, createdAt: '2026-08-28T00:00:00.000Z' }], page: 1, pageSize: 50, total: 101 }
+    })
+    apiMocks.listNotificationRequests.mockResolvedValue({
+      data: { items: [{ id: 'request-1', source: 'certificate', eventType: 'certificate.status', templateKey: 'certificate.status', status: 'queued', createdAt: '2026-08-28T00:00:00.000Z' }], page: 1, pageSize: 200, total: 1 }
+    })
+
+    const wrapper = mount(NotificationsView, {
+      global: {
+        plugins: [i18n],
+        stubs: {
+          GcTabs: { props: ['modelValue'], template: '<nav><button @click="$emit(\'update:modelValue\', \'deliveries\')">deliveries</button></nav>' },
+          GcStatusTag: { props: ['status'], template: '<span>{{ status }}</span>' }
+        }
+      }
+    })
+    await flushPromises()
+    await wrapper.get('nav button').trigger('click')
+
+    expect(wrapper.text()).toContain('第 1 / 3 页')
+    expect(apiMocks.listNotificationDeliveries).toHaveBeenCalledWith(expect.objectContaining({ page: 1, pageSize: 50 }))
   })
 
   it('模板预览在模态框内显示，不复用错误提示区域', async () => {

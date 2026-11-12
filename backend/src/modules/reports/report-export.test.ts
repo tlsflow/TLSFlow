@@ -12,6 +12,7 @@ import { ReportsApplicationService } from './application/reports.application-ser
 import type { IncidentCertificateFact } from './domain/report-calculations.js';
 import { ReportsRepository } from './repository/reports.repository.js';
 import type { ReportQuery } from './schema/reports.schema.js';
+import type { CertificateNotificationEvent } from '../notifications/application/certificate-notification-event.js';
 
 test('CSV 防止公式注入并明确输出时区和截止时间', () => {
   const csv = buildCsv([
@@ -56,7 +57,13 @@ test('大结果持久入队并由报表 worker 分页生成 Artifact', async () 
   };
   const reports = new ReportsApplicationService(data, repository);
   const artifactRoot = await mkdtemp(join(tmpdir(), 'gcac-report-export-'));
-  const exports = new ReportExportService(reports, repository, artifactRoot, db);
+  const published: CertificateNotificationEvent[] = [];
+  const exports = new ReportExportService(reports, repository, artifactRoot, db, undefined, undefined, {
+    async publish(event) {
+      published.push(event);
+      return { requestId: 'notification-report-1', status: 'queued' };
+    },
+  });
   const subject: SecuritySubject = { id: 'user_1', type: 'user', scope: { tenantId: 'tenant_1' } };
   const query: ReportQuery = {
     tenantId: 'tenant_1',
@@ -80,6 +87,53 @@ test('大结果持久入队并由报表 worker 分页生成 Artifact', async () 
     assert.ok(succeeded.artifactId);
     const download = await exports.download('tenant_1', queued.id);
     assert.match((await readFile(join(artifactRoot, download.artifact.storageKey), 'utf8')), /reportTimeZone/);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(published.map((event) => ({ eventType: event.eventType, templateKey: event.templateKey })), [
+      { eventType: 'certificate.report', templateKey: 'certificate.report' },
+    ]);
+  } finally {
+    await rm(artifactRoot, { recursive: true, force: true });
+  }
+});
+
+test('报表最终失败时发布 certificate.report.failed 通知', async () => {
+  const db = new PgliteDatabase();
+  await runMigrations(db);
+  const repository = new ReportsRepository(db);
+  const data: ReportDataPort = {
+    async listIncidentCertificates() { throw new Error('report export failed'); },
+    async listRiskResponseFacts() { return []; },
+    async listAutomationRuns() { return []; },
+    async listAutomationTargets() { return []; },
+  };
+  const reports = new ReportsApplicationService(data, repository);
+  const artifactRoot = await mkdtemp(join(tmpdir(), 'gcac-report-failed-'));
+  const published: CertificateNotificationEvent[] = [];
+  const exports = new ReportExportService(reports, repository, artifactRoot, db, undefined, undefined, {
+    async publish(event) {
+      published.push(event);
+      return { requestId: 'notification-report-failed-1', status: 'failed' };
+    },
+  });
+  const subject: SecuritySubject = { id: 'user_1', type: 'user', scope: { tenantId: 'tenant_1' } };
+  const query: ReportQuery = {
+    tenantId: 'tenant_1', dateFrom: '2026-07-01T00:00:00.000Z', dateTo: '2026-07-21T12:00:00.000Z',
+    asOf: '2026-07-21T12:00:00.000Z', page: 1, pageSize: 100,
+  };
+  await repository.createReportRun({
+    id: 'report-failed-1', tenantId: 'tenant_1', reportType: 'incident_window', status: 'queued',
+    filters: { ...query }, columns: [], metricVersions: {}, timeZone: 'Asia/Shanghai', dataAsOf: query.asOf,
+    createdBy: subject.id, createdAt: '2026-07-21T12:00:00.000Z',
+  });
+
+  try {
+    await assert.rejects(
+      () => exports.executeTask({ runId: 'report-failed-1', query, subject, total: 1 }),
+      /report export failed/,
+    );
+    assert.deepEqual(published.map((event) => ({ eventType: event.eventType, templateKey: event.templateKey })), [
+      { eventType: 'certificate.report.failed', templateKey: 'certificate.report.failed' },
+    ]);
   } finally {
     await rm(artifactRoot, { recursive: true, force: true });
   }

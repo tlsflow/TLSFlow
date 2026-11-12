@@ -14,6 +14,7 @@ import {
   listNotificationRoutes,
   listNotificationTemplates,
   getNotificationDelivery,
+  getNotificationRequest,
   previewNotificationTemplate,
   retryNotificationDelivery,
   saveNotificationTemplate,
@@ -48,6 +49,9 @@ const templatePreview = ref<{ title: string; body: string; missingVariables: str
 const channels = ref<NotificationChannel[]>([])
 const deliveries = ref<NotificationDelivery[]>([])
 const requests = ref<NotificationRequest[]>([])
+const deliveryTotal = ref(0)
+const deliveryPage = ref(1)
+const deliveryPageSize = 50
 const selectedDeliveryDetail = ref<NotificationDeliveryDetail | null>(null)
 const deliveryStatusFilter = ref('all')
 const routes = ref<NotificationRoute[]>([])
@@ -72,7 +76,7 @@ const channelForm = reactive({
   messageThreadId: '' as string | number
 })
 const testForm = reactive({ target: '' })
-const routeForm = reactive({ name: '', channelId: '', eventType: 'certificate.renewal.result', templateKey: '', priority: '100' })
+const routeForm = reactive({ name: '', channelId: '', emailRecipients: '', eventType: 'certificate.renewal.result', templateKey: '', priority: '100' })
 const templateForm = reactive({ templateKey: '', titleTemplate: '', bodyTemplate: '' })
 
 const tabs = computed(() => [
@@ -94,10 +98,16 @@ const certificateEventTypes = computed(() => [
 ])
 
 const templateOptions = computed(() => {
-  const options = new Map(templates.value.map((template) => [template.templateKey, template.templateKey]))
-  for (const definition of eventDefinitions.value) options.set(definition.templateKey, definition.templateKey)
+  const options = new Map(templates.value.filter((template) => template.status === 'active').map((template) => [template.templateKey, template.templateKey]))
+  const disabledKeys = new Set(templates.value.filter((template) => template.status === 'disabled').map((template) => template.templateKey))
+  for (const definition of eventDefinitions.value) {
+    if (!disabledKeys.has(definition.templateKey)) options.set(definition.templateKey, definition.templateKey)
+  }
   return [...options.values()]
 })
+
+const selectedRouteChannel = computed(() => channels.value.find((channel) => channel.id === routeForm.channelId))
+const deliveryPageCount = computed(() => Math.max(1, Math.ceil(deliveryTotal.value / deliveryPageSize)))
 
 function eventDefinitionLabel(eventType: string) {
   return certificateEventTypes.value.find((item) => item.value === eventType)?.label ?? eventType
@@ -119,7 +129,9 @@ function routeForEvent(eventType: string) {
   return routes.value.find((route) => {
     const eventTypes = route.matcher.eventTypes ?? []
     const sources = route.matcher.sources ?? []
-    const matchesEvent = eventTypes.includes(eventType) || (!eventTypes.length && sources.includes(eventType))
+    const matchesEvent = eventTypes.length
+      ? eventTypes.includes(eventType)
+      : sources.includes('certificate') || sources.includes(eventType)
     const matchesSource = !sources.length || sources.includes('certificate') || sources.includes(eventType)
     return matchesEvent && matchesSource
   })
@@ -195,11 +207,27 @@ async function refresh() {
   errorMessage.value = ''
   try {
     const [channelResult, deliveryResult, requestResult, eventDefinitionResult, routeResult, templateResult] = await Promise.all([
-      listNotificationChannels(), listNotificationDeliveries(), listNotificationRequests(), listNotificationEventDefinitions(), listNotificationRoutes(), listNotificationTemplates()
+      listNotificationChannels(),
+      listNotificationDeliveries({ page: deliveryPage.value, pageSize: deliveryPageSize, status: deliveryStatusFilter.value === 'all' ? undefined : deliveryStatusFilter.value }),
+      listNotificationRequests(),
+      listNotificationEventDefinitions(),
+      listNotificationRoutes(),
+      listNotificationTemplates()
     ])
     channels.value = channelResult.data ?? []
     deliveries.value = deliveryResult.data?.items ?? []
-    requests.value = requestResult.data?.items ?? []
+    deliveryTotal.value = deliveryResult.data?.total ?? 0
+    const listedRequests = requestResult.data?.items ?? []
+    const listedRequestIds = new Set(listedRequests.map((request) => request.id))
+    const missingRequestIds = [...new Set(deliveries.value.map((delivery) => delivery.requestId).filter((id) => !listedRequestIds.has(id)))]
+    const missingRequests = await Promise.all(missingRequestIds.map(async (id) => {
+      try {
+        return (await getNotificationRequest(id)).data
+      } catch {
+        return undefined
+      }
+    }))
+    requests.value = [...listedRequests, ...missingRequests.filter((request): request is NotificationRequest => Boolean(request))]
     eventDefinitions.value = eventDefinitionResult.data ?? []
     routes.value = routeResult.data ?? []
     templates.value = templateResult.data ?? []
@@ -208,6 +236,18 @@ async function refresh() {
   } finally {
     loading.value = false
   }
+}
+
+async function changeDeliveryStatus() {
+  deliveryPage.value = 1
+  await refresh()
+}
+
+async function changeDeliveryPage(delta: number) {
+  const nextPage = deliveryPage.value + delta
+  if (nextPage < 1 || nextPage > deliveryPageCount.value) return
+  deliveryPage.value = nextPage
+  await refresh()
 }
 
 function openDialog(dialog: Exclude<DialogType, 'test' | 'preview' | null>) {
@@ -230,9 +270,12 @@ function openDialog(dialog: Exclude<DialogType, 'test' | 'preview' | null>) {
 function openEventConfig(definition: NotificationEventDefinition) {
   const existing = routeForEvent(definition.eventType)
   editingRoute.value = existing ?? null
+  const target = existing?.channelTargets[0]?.target
+  const recipients = target?.to ?? target?.recipients
   Object.assign(routeForm, {
     name: existing?.name ?? `${eventDefinitionLabel(definition.eventType)}通知`,
     channelId: existing?.channelTargets[0]?.channelId ?? '',
+    emailRecipients: Array.isArray(recipients) ? recipients.filter((item): item is string => typeof item === 'string').join(', ') : typeof recipients === 'string' ? recipients : '',
     eventType: definition.eventType,
     templateKey: existing?.templateKey ?? definition.templateKey,
     priority: String(existing?.priority ?? 100)
@@ -518,7 +561,7 @@ async function openDeliveryDetail(delivery: NotificationDelivery) {
 }
 
 function resetRouteForm() {
-  Object.assign(routeForm, { name: '', channelId: '', eventType: 'certificate.renewal.result', templateKey: '', priority: '100' })
+  Object.assign(routeForm, { name: '', channelId: '', emailRecipients: '', eventType: 'certificate.renewal.result', templateKey: '', priority: '100' })
 }
 
 async function toggleRoute(route: NotificationRoute) {
@@ -588,12 +631,19 @@ async function previewTemplate(template: NotificationTemplate) {
 
 async function createRoute() {
   await submit(async () => {
+    const channel = selectedRouteChannel.value
+    const emailRecipients = channel?.type === 'email'
+      ? routeForm.emailRecipients.split(',').map((item) => item.trim()).filter(Boolean)
+      : []
+    if (channel?.type === 'email' && !emailRecipients.length) {
+      throw new Error(t('notifications.routeMessages.emailRecipientsRequired'))
+    }
     const input = {
       name: routeForm.name,
       priority: Number(routeForm.priority),
       matcher: { sources: ['certificate'], eventTypes: [routeForm.eventType] },
       templateKey: routeForm.templateKey,
-      channelTargets: [{ channelId: routeForm.channelId }],
+      channelTargets: [{ channelId: routeForm.channelId, ...(channel?.type === 'email' ? { target: { to: emailRecipients } } : {}) }],
       stopOnMatch: false
     }
     if (editingRoute.value) {
@@ -723,7 +773,7 @@ onMounted(refresh)
           <h2>{{ t('notifications.sections.deliveries') }}</h2>
           <p>{{ t('notifications.summary.recordCount', { count: filteredDeliveries.length }) }}</p>
         </div>
-        <label class="notifications-page__filter"><span>{{ t('notifications.fields.deliveryStatus') }}</span><select v-model="deliveryStatusFilter"><option v-for="filter in deliveryStatusFilters" :key="filter.value" :value="filter.value">{{ filter.label }}</option></select></label>
+         <label class="notifications-page__filter"><span>{{ t('notifications.fields.deliveryStatus') }}</span><select v-model="deliveryStatusFilter" @change="changeDeliveryStatus"><option v-for="filter in deliveryStatusFilters" :key="filter.value" :value="filter.value">{{ filter.label }}</option></select></label>
       </header>
       <div v-if="filteredDeliveries.length" class="notifications-page__list">
         <article v-for="delivery in filteredDeliveries" :key="delivery.id" class="gc-card notifications-page__item">
@@ -766,8 +816,13 @@ onMounted(refresh)
             </section>
           </div>
         </article>
-      </div>
-      <p v-else class="gc-card notifications-page__empty">{{ t('notifications.empty.deliveries') }}</p>
+       </div>
+       <p v-else class="gc-card notifications-page__empty">{{ t('notifications.empty.deliveries') }}</p>
+       <nav v-if="deliveryTotal > deliveryPageSize" class="notifications-page__pagination" :aria-label="t('notifications.pagination.label')">
+         <button class="gc-button" type="button" :disabled="deliveryPage <= 1 || loading" @click="changeDeliveryPage(-1)">{{ t('notifications.pagination.previous') }}</button>
+         <span>{{ t('notifications.pagination.page', { current: deliveryPage, total: deliveryPageCount }) }}</span>
+         <button class="gc-button" type="button" :disabled="deliveryPage >= deliveryPageCount || loading" @click="changeDeliveryPage(1)">{{ t('notifications.pagination.next') }}</button>
+       </nav>
     </section>
 
     <GcModal :open="activeDialog !== null" :title="dialogTitle" size="lg" @update:open="(value) => { if (!value) closeDialog() }">
@@ -817,12 +872,13 @@ onMounted(refresh)
         <label v-if="testingChannel?.type === 'email'"><span>{{ t('notifications.fields.testTarget') }}</span><input v-model="testForm.target" :placeholder="t('notifications.fields.testTargetPlaceholder')" required /></label>
         <p v-else class="notifications-page__form-hint">{{ t('notifications.messages.testUsesChannelTarget') }}</p>
       </form>
-      <form v-else-if="activeDialog === 'route'" id="notification-route-form" class="notifications-page__form" @submit.prevent="createRoute">
-        <label><span>{{ t('notifications.fields.source') }}</span><input :value="t('notifications.values.certificateSource')" disabled /></label>
-        <label><span>{{ t('notifications.fields.eventType') }}</span><input :value="eventDefinitionLabel(routeForm.eventType)" disabled /></label>
-        <label><span>{{ t('notifications.fields.channel') }}</span><select v-model="routeForm.channelId" required><option disabled value="">{{ t('notifications.fields.selectChannel') }}</option><option v-for="channel in channels" :key="channel.id" :value="channel.id">{{ channel.name }}</option></select></label>
-        <label><span>{{ t('notifications.fields.templateKey') }}</span><select v-model="routeForm.templateKey" required><option disabled value="">{{ t('notifications.fields.selectTemplate') }}</option><option v-for="templateKey in templateOptions" :key="templateKey" :value="templateKey">{{ templateKey }}</option></select></label>
-      </form>
+       <form v-else-if="activeDialog === 'route'" id="notification-route-form" class="notifications-page__form" @submit.prevent="createRoute">
+         <label><span>{{ t('notifications.fields.source') }}</span><input :value="t('notifications.values.certificateSource')" disabled /></label>
+         <label><span>{{ t('notifications.fields.eventType') }}</span><input :value="eventDefinitionLabel(routeForm.eventType)" disabled /></label>
+         <label><span>{{ t('notifications.fields.channel') }}</span><select v-model="routeForm.channelId" required><option disabled value="">{{ t('notifications.fields.selectChannel') }}</option><option v-for="channel in channels" :key="channel.id" :value="channel.id">{{ channel.name }}</option></select></label>
+         <label v-if="selectedRouteChannel?.type === 'email'"><span>{{ t('notifications.routeFields.emailRecipients') }}</span><input v-model="routeForm.emailRecipients" :placeholder="t('notifications.routeFields.emailRecipientsPlaceholder')" required /></label>
+         <label><span>{{ t('notifications.fields.templateKey') }}</span><select v-model="routeForm.templateKey" required><option disabled value="">{{ t('notifications.fields.selectTemplate') }}</option><option v-for="templateKey in templateOptions" :key="templateKey" :value="templateKey">{{ templateKey }}</option></select></label>
+       </form>
       <form v-else-if="activeDialog === 'template'" id="notification-template-form" class="notifications-page__form" @submit.prevent="saveTemplate">
         <label><span>{{ t('notifications.fields.templateKey') }}</span><input v-model="templateForm.templateKey" :disabled="editingTemplate !== null" required /></label>
         <label><span>{{ t('notifications.fields.titleTemplate') }}</span><input v-model="templateForm.titleTemplate" required /></label>
@@ -874,6 +930,8 @@ onMounted(refresh)
 .notifications-page__actions { grid-column: 1 / -1; }
 .notifications-page__filter { display: grid; gap: var(--gc-space-1); color: var(--gc-color-text-muted); font-size: var(--gc-font-size-sm); }
 .notifications-page__filter select { min-inline-size: calc(var(--gc-space-10) * 2); padding: var(--gc-space-2) var(--gc-space-3); border: var(--gc-space-hairline) solid var(--gc-color-border); border-radius: var(--gc-radius-sm); background: var(--gc-color-surface); color: var(--gc-color-text); }
+.notifications-page__pagination { display: flex; align-items: center; justify-content: center; gap: var(--gc-space-3); }
+.notifications-page__pagination span { color: var(--gc-color-text-muted); font-size: var(--gc-font-size-sm); }
 .notifications-page__detail { grid-column: 1 / -1; display: grid; gap: var(--gc-space-4); padding: var(--gc-space-4); border-top: var(--gc-space-hairline) solid var(--gc-color-border); background: var(--gc-color-surface-muted); }
 .notifications-page__detail h4, .notifications-page__detail p, .notifications-page__preview h4, .notifications-page__preview p { margin: 0; }
 .notifications-page__detail section { display: grid; gap: var(--gc-space-2); }

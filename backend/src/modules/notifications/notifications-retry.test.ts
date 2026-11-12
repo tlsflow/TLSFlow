@@ -24,6 +24,7 @@ describe('通知五段流水线连接', () => {
       const event = {
         tenantId: 'tenant-1', eventId: 'version-1', eventType: 'certificate.status' as const,
         occurredAt: '2026-08-28T00:00:00.000Z', payloadVersion: 1, idempotencyKey: 'certificate.status:version-1:active',
+        templateKey: 'certificate.status',
         payload: { resourceId: 'version-1', status: 'active' }, sourceRefs: { certificateVersionId: 'version-1' },
       };
       const first = await service.publish(event);
