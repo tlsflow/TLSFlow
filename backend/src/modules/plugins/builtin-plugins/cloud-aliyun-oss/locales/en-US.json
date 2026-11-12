@@ -1,0 +1,14 @@
+{
+  "plugin.cloud.aliyun.oss.name": "Alibaba Cloud OSS",
+  "plugin.cloud.aliyun.oss.description": "Alibaba Cloud OSS control-plane plugin",
+  "plugin.cloud.aliyun.oss.cloudService": "OSS service object",
+  "plugin.cloud.aliyun.oss.credential": "Alibaba Cloud account credential",
+  "plugin.cloud.aliyun.oss.region": "OSS region",
+  "plugin.cloud.aliyun.oss.accessKeyId": "AccessKey ID",
+  "plugin.cloud.aliyun.oss.accessKeySecret": "AccessKey Secret",
+  "plugin.cloud.aliyun.oss.accountSection": "Cloud account",
+  "plugin.cloud.aliyun.oss.onboarding.compatibility": "Alibaba Cloud OSS domain services",
+  "plugin.cloud.aliyun.oss.onboarding.requiredCredential": "A saved Alibaba Cloud account credential",
+  "plugin.cloud.aliyun.oss.resourceSection": "Resource connection",
+  "plugin.cloud.aliyun.oss.displayName": "Asset name"
+}

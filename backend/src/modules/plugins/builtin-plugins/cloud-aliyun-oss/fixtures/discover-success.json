@@ -1,0 +1,1 @@
+{ "statusCode": 200, "body": { "resources": [{ "id": "oss-fixture-aliyun", "type": "oss.bucket", "region": "cn-hangzhou", "provider": "cloud.aliyun.oss", "frameworkKey": "aliyun.oss", "frameworkDisplayName": "阿里云 OSS" }] } }

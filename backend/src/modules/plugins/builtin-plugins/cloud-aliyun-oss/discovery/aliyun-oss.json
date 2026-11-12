@@ -1,0 +1,8 @@
+{
+  "provider": "cloud.aliyun.oss",
+  "productFamily": "cloud.aliyun.oss",
+  "readOnly": false,
+  "standardObject": "CloudResource",
+  "identityFields": ["resourceId", "resourceType", "region"],
+  "responseFields": { "resources": "resources", "resourceId": "id", "resourceType": "oss.bucket", "region": "region" }
+}

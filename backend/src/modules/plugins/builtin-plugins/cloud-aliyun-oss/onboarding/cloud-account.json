@@ -1,0 +1,34 @@
+{
+  "protocol": "gcac.cloud-account-onboarding/v2",
+  "assetKind": "CLOUD_ACCOUNT",
+  "providerKey": "cloud.aliyun.oss",
+  "display": {
+    "nameKey": "plugin.cloud.aliyun.oss.name",
+    "descriptionKey": "plugin.cloud.aliyun.oss.description",
+    "logoResource": "logos/logo-square.svg"
+  },
+  "platformMetadata": {
+    "capabilityVersion": "v1",
+    "compatibilityKeys": ["plugin.cloud.aliyun.oss.onboarding.compatibility"],
+    "requiredInformationKeys": ["plugin.cloud.aliyun.oss.onboarding.requiredCredential"]
+  },
+  "credentialContractResource": "credential-contracts/cloud-account.json",
+  "capabilities": {
+    "connectionTest": "cloud.service.connection-test",
+    "discover": "cloud.service.discover"
+  },
+  "submit": {
+    "target": "CLOUD_ACCOUNT_ASSET",
+    "scopeSchema": "cloud.aliyun.oss"
+  },
+  "projection": {
+    "apiVersion": "gcac.cloud-service/v1",
+    "resourceMapping": "aliyun.oss"
+  },
+  "defaults": {
+    "request": {
+      "uri": "/",
+      "method": "GET"
+    }
+  }
+}

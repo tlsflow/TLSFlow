@@ -1,0 +1,6 @@
+{
+  "provider": "cloud.aliyun.oss",
+  "algorithm": "ALIYUN-OSS-HMAC-SHA1",
+  "timestamp": "2026-08-11T00:00:00Z",
+    "expected": "由批次 Runner Fixture 使用开发信任材料校验"
+}

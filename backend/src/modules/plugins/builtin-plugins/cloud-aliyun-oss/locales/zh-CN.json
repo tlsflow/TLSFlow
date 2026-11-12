@@ -1,0 +1,14 @@
+{
+  "plugin.cloud.aliyun.oss.name": "阿里云 OSS",
+  "plugin.cloud.aliyun.oss.description": "阿里云 OSS 控制面插件",
+  "plugin.cloud.aliyun.oss.cloudService": "OSS 云服务对象",
+  "plugin.cloud.aliyun.oss.credential": "阿里云账号凭据",
+  "plugin.cloud.aliyun.oss.region": "OSS 地域",
+  "plugin.cloud.aliyun.oss.accessKeyId": "AccessKey ID",
+  "plugin.cloud.aliyun.oss.accessKeySecret": "AccessKey Secret",
+  "plugin.cloud.aliyun.oss.onboarding.compatibility": "阿里云 OSS 域名服务",
+  "plugin.cloud.aliyun.oss.onboarding.requiredCredential": "已保存的阿里云账号凭据",
+  "plugin.cloud.aliyun.oss.accountSection": "云账号配置",
+  "plugin.cloud.aliyun.oss.resourceSection": "资源接入",
+  "plugin.cloud.aliyun.oss.displayName": "资产名称"
+}
