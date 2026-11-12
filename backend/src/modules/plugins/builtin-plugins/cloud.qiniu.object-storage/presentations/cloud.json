@@ -1,0 +1,7 @@
+{
+  "apiVersion": "gcac.plugin-presentation/v1",
+  "pluginId": "cloud.qiniu.object-storage",
+  "standardObject": "CloudResource",
+  "columns": ["resourceId", "resourceType", "region", "status", "bucket", "domainName"],
+  "secretFields": ["secretRef", "accessKey", "secretKey"]
+}

@@ -1,0 +1,15 @@
+{
+  "apiVersion": "gcac.agent-discovery-mapping/v1",
+  "provider": "cloud.qiniu.object-storage",
+  "productFamily": "cloud.qiniu.object-storage",
+  "readOnly": true,
+  "standardObject": "CloudServiceResource",
+  "identityFields": ["resourceId", "resourceType", "region"],
+  "responseFields": {
+    "buckets": "GET /buckets response[]",
+    "domains": "GET /v2/domains?tbl=<bucket> response[]",
+    "resourceId": "bucket|domain",
+    "resourceType": "object-storage.bucket|object-storage.domain",
+    "region": "region"
+  }
+}

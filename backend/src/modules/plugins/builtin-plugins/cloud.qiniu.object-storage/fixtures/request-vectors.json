@@ -1,0 +1,29 @@
+{
+  "provider": "cloud.qiniu.object-storage",
+  "algorithm": "QINIU-HMAC-SHA1",
+  "source": "https://developer.qiniu.com/kodo/api/get-service",
+  "sourceDescription": "七牛云 Kodo Service API：列举 Bucket；域名接口见 get-the-bucket-space-domain",
+  "requests": [
+    {
+      "input": { "service": "uc", "method": "GET", "path": "/buckets", "contentType": "application/x-www-form-urlencoded", "timestamp": "20260913T010203Z" },
+      "expected": {
+        "endpoint": "https://uc.qiniuapi.com/buckets",
+        "signingData": "GET /buckets\\nHost: uc.qiniuapi.com\\nContent-Type: application/x-www-form-urlencoded\\nX-Qiniu-Date: 20260913T010203Z\\n\\n",
+        "authorizationPrefix": "Qiniu <AccessKey>:<URLSafeBase64(HMAC-SHA1)>"
+      }
+    },
+    {
+      "input": { "service": "uc", "method": "GET", "path": "/v2/domains", "query": { "tbl": "demo-bucket" }, "contentType": "application/x-www-form-urlencoded", "timestamp": "20260913T010203Z" },
+      "expected": {
+        "endpoint": "https://uc.qiniuapi.com/v2/domains?tbl=demo-bucket",
+        "signingData": "GET /v2/domains?tbl=demo-bucket\\nHost: uc.qiniuapi.com\\nContent-Type: application/x-www-form-urlencoded\\nX-Qiniu-Date: 20260913T010203Z\\n\\n",
+        "authorizationPrefix": "Qiniu <AccessKey>:<URLSafeBase64(HMAC-SHA1)>"
+      }
+    }
+  ],
+  "notes": [
+    "两个接口均使用 uc.qiniuapi.com、Qiniu 管理凭证和 X-Qiniu-Date。",
+    "Kodo 响应是字符串数组；插件只生成 object-storage.bucket 与 object-storage.domain，不生成 ssl.certificate。",
+    "域名请求的 tbl 必须是已发现的 Bucket，插件不会接受外部 authOverride。"
+  ]
+}

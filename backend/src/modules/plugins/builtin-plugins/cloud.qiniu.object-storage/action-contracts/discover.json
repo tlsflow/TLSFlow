@@ -1,0 +1,32 @@
+{
+  "apiVersion": "gcac.plugin-action-contract/v1",
+  "actionId": "cloud.service.discover.v1",
+  "capability": "cloud.service.discover",
+  "actionContractVersion": "v1",
+  "inputSchema": {
+    "type": "object",
+    "required": ["cloudServiceRef", "credential", "request"],
+    "properties": {
+      "cloudServiceRef": { "type": "string", "minLength": 1, "maxLength": 512 },
+      "credential": { "$ref": "#/definitions/qiniuCredential" },
+      "request": { "$ref": "#/definitions/qiniuRequest" }
+    },
+    "definitions": {
+      "qiniuCredential": {
+        "type": "object",
+        "required": ["secretRefs"],
+        "properties": { "secretRefs": { "type": "object", "required": ["accessKey", "secretKey"], "properties": { "accessKey": { "type": "string", "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$" }, "secretKey": { "type": "string", "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$" } }, "additionalProperties": false } },
+        "additionalProperties": false
+      },
+      "qiniuRequest": {
+        "type": "object",
+        "properties": { "service": { "type": "string", "enum": ["uc"] }, "path": { "type": "string", "pattern": "^/[^\\s]*$" }, "method": { "type": "string", "enum": ["GET"] }, "query": { "type": "object" }, "contentType": { "type": "string" }, "timestamp": { "type": "string", "minLength": 1, "maxLength": 64 }, "body": { "type": "object" }, "bodyText": { "type": "string", "maxLength": 1048576 }, "requests": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/definitions/qiniuRequest" } } },
+        "additionalProperties": false
+      }
+    },
+    "additionalProperties": false
+  },
+  "outputSchema": { "type": "object", "required": ["provider", "operation", "signatureAlgorithm", "signatureVerified", "status", "resources"], "properties": { "provider": { "const": "cloud.qiniu.object-storage" }, "operation": { "const": "discover" }, "signatureAlgorithm": { "const": "QINIU-HMAC-SHA1" }, "signatureVerified": { "type": "boolean" }, "status": { "const": "SUCCEEDED" }, "resources": { "type": "array", "items": { "type": "object" } } }, "additionalProperties": false },
+  "writeEffect": false,
+  "hostPermissions": ["crypto.hmac", "crypto.public-identifier", "network.http", "cloud.service.get"]
+}

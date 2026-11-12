@@ -1,0 +1,13 @@
+{
+  "responses": [
+    {
+      "request": { "service": "uc", "path": "/buckets", "method": "GET" },
+      "response": { "statusCode": 200, "body": ["demo-bucket"] }
+    },
+    {
+      "request": { "service": "uc", "path": "/v2/domains", "method": "GET", "query": { "tbl": "demo-bucket" } },
+      "response": { "statusCode": 200, "body": ["demo-bucket.example.com"] }
+    }
+  ],
+  "expectedResourceTypes": ["object-storage.bucket", "object-storage.domain"]
+}

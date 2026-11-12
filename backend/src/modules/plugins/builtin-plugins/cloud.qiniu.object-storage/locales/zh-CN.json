@@ -1,0 +1,17 @@
+{
+  "plugin.object-storage.name": "七牛云对象存储",
+  "plugin.object-storage.description": "七牛云 Kodo Bucket 与自定义域名只读发现插件",
+  "plugin.cloud.qiniu.object-storage.name": "七牛云对象存储",
+  "plugin.cloud.qiniu.object-storage.description": "七牛云 Kodo Bucket 与自定义域名只读发现插件",
+  "plugin.object-storage.cloudService": "七牛云 Kodo 对象存储服务",
+  "plugin.object-storage.credential": "七牛云账号凭据",
+  "plugin.object-storage.region": "区域",
+  "plugin.object-storage.accessKey": "AccessKey",
+  "plugin.object-storage.secretKey": "SecretKey",
+  "plugin.object-storage.onboarding.compatibility": "七牛云 Kodo 对象存储域名服务",
+  "plugin.object-storage.onboarding.requiredCredential": "已保存的七牛云账号凭据",
+  "plugin.cloud.qiniu.object-storage.onboarding.compatibility": "七牛云 Kodo 对象存储域名服务",
+  "plugin.cloud.qiniu.object-storage.onboarding.requiredCredential": "已保存的七牛云账号凭据",
+  "plugin.object-storage.resourceSection": "资源接入",
+  "plugin.object-storage.displayName": "资产名称"
+}

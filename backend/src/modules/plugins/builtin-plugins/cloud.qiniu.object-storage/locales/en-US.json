@@ -1,0 +1,17 @@
+{
+  "plugin.object-storage.name": "Qiniu Object Storage",
+  "plugin.object-storage.description": "Read-only discovery of Qiniu Kodo Buckets and custom domains",
+  "plugin.cloud.qiniu.object-storage.name": "Qiniu Object Storage",
+  "plugin.cloud.qiniu.object-storage.description": "Read-only discovery of Qiniu Kodo Buckets and custom domains",
+  "plugin.object-storage.cloudService": "Qiniu Kodo Object Storage service",
+  "plugin.object-storage.credential": "Qiniu Cloud credential",
+  "plugin.object-storage.region": "Region",
+  "plugin.object-storage.accessKey": "AccessKey",
+  "plugin.object-storage.secretKey": "SecretKey",
+  "plugin.object-storage.onboarding.compatibility": "Qiniu Kodo Object Storage domain service",
+  "plugin.object-storage.onboarding.requiredCredential": "Saved Qiniu Cloud credential",
+  "plugin.object-storage.resourceSection": "Resource onboarding",
+  "plugin.object-storage.displayName": "Asset name",
+  "plugin.cloud.qiniu.object-storage.onboarding.compatibility": "Qiniu Kodo Object Storage domain service",
+  "plugin.cloud.qiniu.object-storage.onboarding.requiredCredential": "Saved Qiniu Cloud credential"
+}
