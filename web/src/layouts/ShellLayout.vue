@@ -12,6 +12,7 @@ import { localeLabels, supportedLocales, type SupportedLocale } from '@/i18n'
 import { useAppStore } from '@/stores/app.store'
 import { useAuthStore } from '@/stores/auth.store'
 import { usePermissionStore } from '@/stores/permission.store'
+import { useSystemCapabilitiesStore } from '@/stores/system-capabilities.store'
 import { TENANT_CONTEXT_CHANGED_EVENT } from '@/stores/tenant-context.events'
 import { useTenantStore, type TenantOption } from '@/stores/tenant.store'
 import type { MenuItem } from '@/types/router'
@@ -42,6 +43,7 @@ const router = useRouter()
 const appStore = useAppStore()
 const authStore = useAuthStore()
 const permissionStore = usePermissionStore()
+const systemCapabilities = useSystemCapabilitiesStore()
 const tenantStore = useTenantStore()
 const { t } = useI18n()
 
@@ -134,6 +136,7 @@ const hasValidLicense = computed(() => {
   return status.state === 'active' || status.state === 'upgrade_grace' || status.state === 'grace'
 })
 const showAuthorizationWarning = computed(() => Boolean(licensingStatus.value) && !hasValidLicense.value && !authorizationWarningDismissed.value)
+const currentVersion = computed(() => systemCapabilities.currentVersion ?? gcacVersion)
 let disposeTaskActivity: (() => void) | undefined
 let disposeTaskRealtime: (() => void) | undefined
 let toastSequence = 0
@@ -476,6 +479,7 @@ watch(activeChildren, (children) => {
 
 onMounted(() => {
   void loadLicensingStatus()
+  void systemCapabilities.load().catch(() => undefined)
   if (typeof window.matchMedia === 'function') {
     mobileViewportQuery = window.matchMedia('(max-width: 60rem)')
     mobileViewportQuery.addEventListener('change', updateMobileViewport)
@@ -663,7 +667,7 @@ function removeToastNotice(id: number): void {
           <span v-if="isMenuItemActive(settingsMenuItem) && !sidebarCollapsed" class="gc-workbench__nav-active-mark" aria-hidden="true" />
         </RouterLink>
         <div class="gc-workbench__sidebar-meta">
-          <span class="gc-workbench__version">{{ t('app.versionLabel', { version: gcacVersion }) }}</span>
+          <span class="gc-workbench__version">{{ t('app.versionLabel', { version: currentVersion }) }}</span>
           <button
             class="gc-workbench__icon-button gc-workbench__sidebar-toggle"
             type="button"
@@ -875,7 +879,7 @@ function removeToastNotice(id: number): void {
             </button>
 
             <div class="gc-shell__user-menu-version">
-              {{ t('app.versionLabel', { version: gcacVersion }) }}
+              {{ t('app.versionLabel', { version: currentVersion }) }}
             </div>
               </div>
             </div>
