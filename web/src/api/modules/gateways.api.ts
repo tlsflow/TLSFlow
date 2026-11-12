@@ -1,5 +1,5 @@
 import { apiClient } from '@/api/client'
-import { listRecords, postAction, type ApiBody, type BusinessListQuery } from './common'
+import { listRecords, postAction, type ApiBody, type ApiRecord, type BusinessListQuery } from './common'
 
 const GATEWAYS_PATH = '/api/v1/gateways'
 
@@ -49,6 +49,14 @@ export function updateGatewayStatus(payload: GatewayStatusPayload) {
 
 export function getGatewayPolicy(gatewayId: string) {
   return apiClient.get<Record<string, unknown>>(`/v1/gateways/policy?gatewayId=${encodeURIComponent(gatewayId)}`)
+}
+
+export function getGatewayDetail(gatewayId: string) {
+  return apiClient.get<Record<string, unknown>>(`/v1/gateways/detail?id=${encodeURIComponent(gatewayId)}`)
+}
+
+export function listGatewayTargetHistory(gatewayId: string, limit = 20) {
+  return apiClient.get<{ gatewayId: string; items: readonly ApiRecord[] }>(`/v1/gateways/target-history?gatewayId=${encodeURIComponent(gatewayId)}&limit=${limit}`)
 }
 
 export function bindGatewayTarget(gatewayId: string, targetId: string, enabled: boolean) {

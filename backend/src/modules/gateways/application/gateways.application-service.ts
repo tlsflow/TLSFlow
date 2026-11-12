@@ -73,4 +73,11 @@ export class GatewaysApplicationService {
       items: await this.targetHistoryRepository.listByTarget(delegatedTargetId, tenantId),
     };
   }
+
+  async gatewayTargetHistory(tenantId: string, gatewayId: string, limit = 20) {
+    return {
+      gatewayId,
+      items: await this.targetHistoryRepository.listByGateway(gatewayId, tenantId, limit),
+    };
+  }
 }

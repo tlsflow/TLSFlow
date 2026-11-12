@@ -70,6 +70,11 @@ export class GatewaysController {
   }
 
   private async targetHistory(request: HttpRequest) {
+    const gatewayId = readOptionalQuery(request, 'gatewayId');
+    if (gatewayId) {
+      await this.security?.objectPermissions.assertCan(this.subjectFromRequest(request), 'read', { objectType: 'gateway', objectId: gatewayId, tenantId: tenantId(request) });
+      return this.service.gatewayTargetHistory(tenantId(request), gatewayId, readLimit(request));
+    }
     const delegatedTargetId = readQuery(request, 'delegatedTargetId');
     return this.service.targetHistory(tenantId(request), delegatedTargetId);
   }
@@ -207,6 +212,18 @@ function readQuery(request: HttpRequest, key: string, fallback?: string): string
   if (!normalized && fallback !== undefined) return fallback;
   if (!normalized) throw new AppError('VALIDATION_FAILED', `${key} 不能为空`, { key });
   return normalized;
+}
+
+function readOptionalQuery(request: HttpRequest, key: string): string | undefined {
+  const value = request.query[key];
+  const normalized = Array.isArray(value) ? value[0] : value;
+  return normalized?.trim() || undefined;
+}
+
+function readLimit(request: HttpRequest): number {
+  const value = Number(readOptionalQuery(request, 'limit') ?? 20);
+  if (!Number.isInteger(value) || value < 1 || value > 100) throw new AppError('VALIDATION_FAILED', 'limit 必须是 1-100 的整数', { key: 'limit' });
+  return value;
 }
 
 function normalizeStatusInput(body: Record<string, unknown>): UpdateGatewayStatusInput {

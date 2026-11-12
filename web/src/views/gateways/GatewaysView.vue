@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
 import BusinessResourcePage from '@/views/BusinessResourcePage.vue'
 import type { BusinessPageConfig } from '@/views/business-page.types'
-import { createGatewayInstallSession, listGateways, getGatewayPolicy, deleteGateway } from '@/api/modules/gateways.api'
+import { createGatewayInstallSession, listGateways, getGatewayDetail, getGatewayPolicy, listGatewayTargetHistory, deleteGateway } from '@/api/modules/gateways.api'
 import { readNumber, readPath, readString, type ViewRow } from '@/composables/useBusinessPage'
 import type { ApiRecord } from '@/api/modules/common'
 import { GcModal, GcStatusTag } from '@/design-system/components'
@@ -34,6 +34,8 @@ interface GatewayInstallSession {
 const pageRef = ref<InstanceType<typeof BusinessResourcePage> | null>(null)
 const selectedGateway = ref<ViewRow | null>(null)
 const detailModalOpen = ref(false)
+const detailData = ref<Record<string, unknown>>({})
+const detailError = ref('')
 const installModalOpen = ref(false)
 const installPending = ref(false)
 const installError = ref('')
@@ -90,12 +92,31 @@ const gatewayAbilities = computed(() => {
   }
   return abilities
 })
-
 const policy = ref<Record<string, unknown>>({})
 const policyError = ref('')
-const policyBindings = computed(() => Array.isArray(policy.value.bindings) ? policy.value.bindings as Array<{ targetId: string; name?: string }> : [])
+const policyBindings = computed(() => Array.isArray(policy.value.bindings) ? policy.value.bindings as GatewayPolicyBinding[] : [])
 const policyRules = computed(() => Array.isArray(policy.value.rules) ? policy.value.rules as Array<{ host: string; port: number; sources: string[] }> : [])
+const recentSessions = ref<GatewayTargetHistoryRecord[]>([])
+const historyError = ref('')
 let policyTimer: ReturnType<typeof setInterval> | undefined
+
+interface GatewayPolicyBinding {
+  targetId: string
+  name?: string
+  host?: string
+  port?: number
+  kind?: string
+}
+
+interface GatewayTargetHistoryRecord {
+  id: string
+  delegatedTargetId: string
+  adapter?: string
+  action?: string
+  result?: string
+  summary?: string
+  createdAt?: string
+}
 
 async function refreshPolicy() {
   const id = selectedGateway.value?.id
@@ -106,11 +127,38 @@ async function refreshPolicy() {
   } catch (cause) { policyError.value = cause instanceof Error ? cause.message : t('api.errors.requestFailed') }
 }
 
+async function refreshHistory() {
+  const id = selectedGateway.value?.id
+  if (!id) return
+  try {
+    const result = await listGatewayTargetHistory(String(id), 20)
+    if (selectedGateway.value?.id === id) { recentSessions.value = normalizeHistory(result.data?.items); historyError.value = '' }
+  } catch (cause) { historyError.value = cause instanceof Error ? cause.message : t('api.errors.requestFailed') }
+}
+
+function normalizeHistory(items: readonly ApiRecord[] | undefined): GatewayTargetHistoryRecord[] {
+  return (items ?? []).filter(isRecord).map((item) => ({
+    id: readString(item, ['id']) || `${readString(item, ['delegatedTargetId'])}-${readString(item, ['createdAt'])}`,
+    delegatedTargetId: readString(item, ['delegatedTargetId']) || '-',
+    adapter: readString(item, ['adapter']),
+    action: readString(item, ['action']),
+    result: readString(item, ['result']),
+    summary: readString(item, ['summary']),
+    createdAt: readString(item, ['createdAt']),
+  }))
+}
+
 watch(detailModalOpen, open => {
   if (policyTimer) clearInterval(policyTimer)
   if (open) {
+    detailData.value = {}
+    detailError.value = ''
     policy.value = {}
+    recentSessions.value = []
+    policyError.value = ''
+    historyError.value = ''
     void refreshPolicy()
+    void refreshHistory()
     policyTimer = setInterval(() => { void refreshPolicy() }, 10000)
   }
 })
@@ -183,7 +231,16 @@ function handleGatewaySelection(row: ViewRow | null) {
 
 async function openDetailModal(row: ViewRow) {
   selectedGateway.value = row
+  detailData.value = {}
+  detailError.value = ''
   detailModalOpen.value = true
+  try {
+    const result = await getGatewayDetail(String(row.id))
+    if (selectedGateway.value?.id === row.id) detailData.value = result.data ?? {}
+  } catch (cause) {
+    if (selectedGateway.value?.id === row.id) detailError.value = cause instanceof Error ? cause.message : t('api.errors.requestFailed')
+    detailData.value = {}
+  }
 }
 
 function firstDisplayValue(record: ApiRecord | null, paths: readonly string[]): string {
@@ -265,6 +322,34 @@ function linkTarget(link: NonNullable<BusinessPageConfig['contextLinks']>[number
 
 function platformLabel(platform: GatewayPlatform): string {
   return t(gatewayPlatformProfiles[platform].labelKey)
+}
+
+function policyBindingLabel(binding: GatewayPolicyBinding): string {
+  return binding.name || binding.targetId
+}
+
+function policyBindingEndpoint(binding: GatewayPolicyBinding): string {
+  if (!binding.host || !binding.port) return '-'
+  return `${binding.host}:${binding.port}`
+}
+
+function policyBindingKind(kind?: string): string {
+  return kind?.trim().toLowerCase() === 'application'
+    ? t('gateways.policy.application')
+    : t('gateways.policy.asset')
+}
+
+function historyResultLabel(value?: string): string {
+  const normalized = value?.trim().toLowerCase()
+  if (normalized === 'success' || normalized === 'succeeded') return t('gateways.history.result.success')
+  if (normalized === 'failed' || normalized === 'failure') return t('gateways.history.result.failed')
+  if (normalized === 'cancelled' || normalized === 'canceled') return t('gateways.history.result.cancelled')
+  if (normalized === 'timeout') return t('gateways.history.result.timeout')
+  return value || '-'
+}
+
+function historyTargetLabel(targetId: string): string {
+  return policyBindings.value.find((binding) => binding.targetId === targetId)?.name || targetId
 }
 
 const config = computed<BusinessPageConfig>(() => ({
@@ -416,17 +501,34 @@ const config = computed<BusinessPageConfig>(() => ({
           </div>
         </header>
 
+        <p v-if="detailError" class="gateway-command-modal__error" role="alert">{{ detailError }}</p>
+
         <section class="gateway-detail-modal__sections">
           <article class="gateway-detail-modal__section">
-            <h3>{{ t('gateways.policy.title') }}</h3>
-            <p>{{ t(policy.status === 'applied' ? 'gateways.policy.applied' : 'gateways.policy.pending') }}</p>
-            <p v-if="policyError" class="gateway-command-modal__error">{{ policyError }}</p>
-            <p>{{ t('gateways.policy.assetManaged') }}</p>
-            <p v-if="!policyBindings.length">{{ t('gateways.policy.empty') }}</p>
-            <div v-for="binding in policyBindings" :key="binding.targetId">
-              <span>{{ binding.name || binding.targetId }}</span>
+            <div class="gateway-detail-modal__section-head">
+              <div>
+                <h3>{{ t('gateways.policy.title') }}</h3>
+                <p class="gateway-detail-modal__section-note">{{ t(policy.status === 'applied' ? 'gateways.policy.applied' : 'gateways.policy.pending') }}</p>
+              </div>
+              <span class="gateway-detail-modal__count">{{ t('gateways.policy.bindingCount', { count: policyBindings.length }) }}</span>
             </div>
-            <p v-for="rule in policyRules" :key="`${rule.host}:${rule.port}`">{{ rule.host }}:{{ rule.port }}</p>
+            <p v-if="policyError" class="gateway-command-modal__error">{{ policyError }}</p>
+            <p v-if="!policyError && !policyBindings.length" class="gateway-detail-modal__empty">{{ t('gateways.policy.empty') }}</p>
+            <ul v-else class="gateway-detail-modal__bindings">
+              <li v-for="binding in policyBindings" :key="binding.targetId">
+                <div>
+                  <strong>{{ policyBindingLabel(binding) }}</strong>
+                  <span>{{ binding.targetId }}</span>
+                </div>
+                <div class="gateway-detail-modal__binding-meta">
+                  <span>{{ policyBindingKind(binding.kind) }}</span>
+                  <span>{{ policyBindingEndpoint(binding) }}</span>
+                </div>
+              </li>
+            </ul>
+            <div v-if="policyRules.length" class="gateway-detail-modal__rules">
+              <span v-for="rule in policyRules" :key="`${rule.host}:${rule.port}`">{{ rule.host }}:{{ rule.port }}</span>
+            </div>
           </article>
 
           <article class="gateway-detail-modal__section">
@@ -446,17 +548,43 @@ const config = computed<BusinessPageConfig>(() => ({
             </dl>
           </article>
 
-          <article class="gateway-detail-modal__section">
-            <div class="gateway-detail-modal__section-head">
-              <h3>{{ t('gateways.detail.sections.services') }}</h3>
-            </div>
+           <article class="gateway-detail-modal__section">
+             <div class="gateway-detail-modal__section-head">
+               <h3>{{ t('gateways.detail.sections.services') }}</h3>
+             </div>
             <ul v-if="gatewayAbilities.length" class="gateway-detail-modal__abilities">
               <li v-for="ability in gatewayAbilities" :key="ability.key">
                 <strong>{{ ability.title }}</strong>
                 <span>{{ ability.description }}</span>
               </li>
             </ul>
-            <p v-else class="gateway-detail-modal__empty">-</p>
+             <p v-else class="gateway-detail-modal__empty">-</p>
+           </article>
+
+            <article class="gateway-detail-modal__section">
+            <div class="gateway-detail-modal__section-head">
+              <div>
+                <h3>{{ t('gateways.history.title') }}</h3>
+                <p class="gateway-detail-modal__section-note">{{ t('gateways.history.description') }}</p>
+              </div>
+              <span class="gateway-detail-modal__count">{{ t('gateways.history.count', { count: recentSessions.length }) }}</span>
+            </div>
+            <p v-if="historyError" class="gateway-command-modal__error">{{ historyError }}</p>
+            <p v-else-if="!recentSessions.length" class="gateway-detail-modal__empty">{{ t('gateways.history.empty') }}</p>
+            <ul v-else class="gateway-detail-modal__history">
+              <li v-for="session in recentSessions" :key="session.id">
+                <div class="gateway-detail-modal__history-main">
+                  <strong>{{ historyTargetLabel(session.delegatedTargetId) }}</strong>
+                  <span>{{ session.summary || t('gateways.history.noSummary') }}</span>
+                </div>
+                <div class="gateway-detail-modal__history-meta">
+                  <span>{{ session.adapter || '-' }}</span>
+                  <span>{{ session.action || '-' }}</span>
+                  <span :data-result="session.result">{{ historyResultLabel(session.result) }}</span>
+                  <time>{{ formatBrowserLocalTime(session.createdAt) || '-' }}</time>
+                </div>
+              </li>
+            </ul>
           </article>
 
           <nav class="gateway-detail-modal__links">
@@ -531,7 +659,10 @@ const config = computed<BusinessPageConfig>(() => ({
 .gateway-detail-modal__hero-side { justify-content: flex-end; }
 .gateway-detail-modal__sections { display: grid; gap: var(--gc-space-3); }
 .gateway-detail-modal__section { display: grid; gap: var(--gc-space-2); border: var(--gc-border-width-default) solid var(--gc-color-border-soft); border-radius: var(--gc-radius-md); padding: var(--gc-space-4); background: var(--gc-color-surface-glass); box-shadow: var(--gc-shadow-sm); }
+.gateway-detail-modal__section-head { display: flex; justify-content: space-between; align-items: start; gap: var(--gc-space-3); }
 .gateway-detail-modal__section-head h3 { margin: 0; color: var(--gc-color-text-strong); font-size: var(--gc-font-size-md); }
+.gateway-detail-modal__section-note { margin: var(--gc-space-1) 0 0; color: var(--gc-color-text-muted); font-size: var(--gc-font-size-xs); }
+.gateway-detail-modal__count { flex: 0 0 auto; color: var(--gc-color-text-muted); font-size: var(--gc-font-size-xs); font-weight: 800; }
 .gateway-detail-modal__summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gc-space-2); margin: 0; }
 .gateway-detail-modal__summary-item { min-height: calc(var(--gc-space-10) * 2); border: var(--gc-border-width-default) solid var(--gc-color-border); border-radius: var(--gc-radius-control); padding: var(--gc-space-2) var(--gc-space-3); background: var(--gc-color-surface-solid); }
 .gateway-detail-modal__summary-item[data-tone='good'] { border-color: var(--gc-color-success-border); background: var(--gc-color-success-soft); }
@@ -545,6 +676,29 @@ const config = computed<BusinessPageConfig>(() => ({
 .gateway-detail-modal__abilities span { display: block; }
 .gateway-detail-modal__abilities strong { margin-bottom: var(--gc-space-1); font-size: var(--gc-font-size-sm); font-weight: 800; }
 .gateway-detail-modal__abilities span { color: var(--gc-color-text-muted); font-size: var(--gc-font-size-xs); line-height: var(--gc-line-height-relaxed); font-weight: 700; }
+.gateway-detail-modal__bindings,
+.gateway-detail-modal__history { display: grid; gap: var(--gc-space-2); margin: 0; padding: 0; list-style: none; }
+.gateway-detail-modal__bindings li,
+.gateway-detail-modal__history li { display: flex; justify-content: space-between; gap: var(--gc-space-3); border: var(--gc-border-width-default) solid var(--gc-color-border); border-radius: var(--gc-radius-control); padding: var(--gc-space-2) var(--gc-space-3); background: var(--gc-color-surface-solid); }
+.gateway-detail-modal__bindings strong,
+.gateway-detail-modal__bindings span,
+.gateway-detail-modal__history-main strong,
+.gateway-detail-modal__history-main span { display: block; }
+.gateway-detail-modal__bindings span,
+.gateway-detail-modal__history-main span,
+.gateway-detail-modal__binding-meta,
+.gateway-detail-modal__history-meta { color: var(--gc-color-text-muted); font-size: var(--gc-font-size-xs); }
+.gateway-detail-modal__binding-meta,
+.gateway-detail-modal__history-meta { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--gc-space-2); text-align: right; }
+.gateway-detail-modal__rules { display: flex; flex-wrap: wrap; gap: var(--gc-space-1); }
+.gateway-detail-modal__rules span,
+.gateway-detail-modal__history-meta span { border-radius: var(--gc-radius-sm); padding: var(--gc-space-1) var(--gc-space-2); background: var(--gc-color-surface-soft); font-family: var(--gc-font-family-mono); }
+.gateway-detail-modal__history-main { min-width: 0; }
+.gateway-detail-modal__history-main span { overflow-wrap: anywhere; }
+.gateway-detail-modal__history-meta [data-result='success'],
+.gateway-detail-modal__history-meta [data-result='succeeded'] { color: var(--gc-color-success); }
+.gateway-detail-modal__history-meta [data-result='failed'],
+.gateway-detail-modal__history-meta [data-result='failure'] { color: var(--gc-color-danger); }
 .gateway-detail-modal__empty { margin: 0; color: var(--gc-color-text-muted); font-weight: 750; }
 @media (max-width: 56.25rem) {
   .gateway-command-modal__platforms,
@@ -552,5 +706,9 @@ const config = computed<BusinessPageConfig>(() => ({
   .gateway-detail-modal__summary,
   .gateway-detail-modal__abilities { grid-template-columns: 1fr; }
   .gateway-detail-modal__hero { display: grid; }
+  .gateway-detail-modal__bindings li,
+  .gateway-detail-modal__history li { display: grid; }
+  .gateway-detail-modal__binding-meta,
+  .gateway-detail-modal__history-meta { justify-content: flex-start; text-align: left; }
 }
 </style>

@@ -7,6 +7,7 @@ import { usePermissionStore } from '@/stores/permission.store'
 
 const apiMocks = vi.hoisted(() => ({
   getGatewayPolicy: vi.fn(),
+  listGatewayTargetHistory: vi.fn(),
   bindGatewayTarget: vi.fn(),
   listGatewayTargets: vi.fn(),
   listGateways: vi.fn(),
@@ -18,6 +19,7 @@ const apiMocks = vi.hoisted(() => ({
 vi.mock('@/api/modules/gateways.api', () => ({
   createGatewayInstallSession: apiMocks.createGatewayInstallSession,
   getGatewayPolicy: apiMocks.getGatewayPolicy,
+  listGatewayTargetHistory: apiMocks.listGatewayTargetHistory,
   bindGatewayTarget: apiMocks.bindGatewayTarget,
   listGatewayTargets: apiMocks.listGatewayTargets,
   listGateways: apiMocks.listGateways,
@@ -55,6 +57,7 @@ describe('GatewaysView', () => {
 
   beforeEach(() => {
     apiMocks.getGatewayPolicy.mockResolvedValue({ data: { status: 'pending', bindings: [], rules: [] } })
+    apiMocks.listGatewayTargetHistory.mockResolvedValue({ data: { gatewayId: 'gw-1', items: [] } })
     apiMocks.bindGatewayTarget.mockResolvedValue({ data: {} })
     apiMocks.listGatewayTargets.mockResolvedValue(okPage([{ id: 'asset-1', name: '目标应用' }]))
     setActivePinia(createPinia())
@@ -134,8 +137,34 @@ describe('GatewaysView', () => {
     expect(document.body.textContent).toContain('自动访问授权')
     expect(document.body.textContent).toContain('待同步')
     expect(apiMocks.getGatewayPolicy).toHaveBeenCalledWith('gw-1')
+    expect(apiMocks.listGatewayTargetHistory).toHaveBeenCalledWith('gw-1', 20)
     expect(document.body.textContent).toContain('TLSFlow')
     expect(document.body.textContent).toContain('DataCenter')
+    wrapper.unmount()
+  })
+
+  it('Gateway 详情展示授权目标和最近中转会话', async () => {
+    apiMocks.getGatewayPolicy.mockResolvedValue({ data: {
+      status: 'applied',
+      bindings: [{ targetId: 'asset-1', name: '生产应用', kind: 'asset', host: 'app.internal', port: 443 }],
+      rules: [{ host: 'app.internal', port: 443, sources: ['asset-1'] }],
+    } })
+    apiMocks.listGatewayTargetHistory.mockResolvedValue({ data: { gatewayId: 'gw-1', items: [{
+      id: 'history-1', delegatedTargetId: 'asset-1', adapter: 'relay.tcp', action: 'connect', result: 'success', summary: 'TCP relay completed', createdAt: '2026-06-09T08:00:00.000Z'
+    }] } })
+    const router = createRouterForGateway()
+    const wrapper = mount(GatewaysView, { global: { plugins: [router] } })
+    await flushPromises()
+    await wrapper.findAll('button').find((button) => button.text() === '详情')?.trigger('click')
+    await flushPromises()
+
+    expect(document.body.textContent).toContain('生产应用')
+    expect(document.body.textContent).toContain('app.internal:443')
+    expect(document.body.textContent).toContain('最近中转会话')
+    expect(document.body.textContent).toContain('TCP relay completed')
+    expect(document.body.textContent).toContain('成功')
+    expect(document.body.textContent).not.toContain('2026-06-09T08:00:00.000Z')
+    wrapper.unmount()
   })
 
   it('从仪表盘进入时将在线状态带入网关列表请求', async () => {

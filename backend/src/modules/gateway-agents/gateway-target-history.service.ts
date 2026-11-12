@@ -34,6 +34,7 @@ export interface GatewayTargetHistoryRecord {
 export interface GatewayTargetHistoryRepositoryPort {
   append(record: GatewayTargetHistoryRecord): Promise<GatewayTargetHistoryRecord>;
   listByTarget(delegatedTargetId: string, tenantId?: string): Promise<GatewayTargetHistoryRecord[]>;
+  listByGateway(gatewayId: string, tenantId: string, limit?: number): Promise<GatewayTargetHistoryRecord[]>;
   listByTask(taskId: string): Promise<GatewayTargetHistoryRecord[]>;
 }
 
@@ -66,6 +67,19 @@ export class PgGatewayTargetHistoryRepository implements GatewayTargetHistoryRep
          and payload->>'delegatedTargetId' = $1
          ${tenantCondition}
        order by payload->>'createdAt' asc, updated_at asc`, params);
+  }
+
+  async listByGateway(gatewayId: string, tenantId: string, limit = 20): Promise<GatewayTargetHistoryRecord[]> {
+    await this.ensureStorage();
+    const boundedLimit = Math.min(Math.max(Math.trunc(limit), 1), 100);
+    return this.listDocuments(`
+      select document_id, payload
+        from pg_documents
+       where namespace = 'gateway-target-history'
+         and payload->>'gatewayId' = $1
+         and payload->>'tenantId' = $2
+       order by payload->>'createdAt' desc, updated_at desc
+       limit $3`, [gatewayId, tenantId, boundedLimit]);
   }
 
   async listByTask(taskId: string): Promise<GatewayTargetHistoryRecord[]> {
@@ -107,6 +121,13 @@ export class RepositoryGatewayTargetHistoryRepository implements GatewayTargetHi
 
   async listByTarget(delegatedTargetId: string, tenantId?: string): Promise<GatewayTargetHistoryRecord[]> {
     return this.repository.list((record) => record.delegatedTargetId === delegatedTargetId && (!tenantId || record.tenantId === tenantId)).then((rows) => rows.sort(sortByCreatedAt));
+  }
+
+  async listByGateway(gatewayId: string, tenantId: string, limit = 20): Promise<GatewayTargetHistoryRecord[]> {
+    const boundedLimit = Math.min(Math.max(Math.trunc(limit), 1), 100);
+    return this.repository
+      .list((record) => record.gatewayId === gatewayId && record.tenantId === tenantId)
+      .then((rows) => rows.sort((left, right) => right.createdAt.localeCompare(left.createdAt)).slice(0, boundedLimit));
   }
 
   async listByTask(taskId: string): Promise<GatewayTargetHistoryRecord[]> {

@@ -67,6 +67,7 @@ export const gatewayTargetHistorySchema: OpenApiSchema = {
   type: 'object',
   additionalProperties: true,
   properties: {
+    gatewayId: { type: 'string' },
     delegatedTargetId: { type: 'string' },
     items: { type: 'array', items: { type: 'object', additionalProperties: true } },
   },
