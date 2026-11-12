@@ -30,6 +30,8 @@
   --gc-color-text-inverse-muted: rgb(255 255 255 / 72%);
   --gc-color-text-muted: #64748b;
   --gc-color-text-soft: #94a3b8;
+  --gc-color-terminal-background: #0b0f14;
+  --gc-color-terminal-text: #d5e7d9;
   --gc-color-border: #e2e8f0;
   --gc-color-border-subtle: #f1f5f9;
   --gc-color-border-soft: #e2e8f0;
@@ -258,6 +260,8 @@
   --gc-color-text-inverse-muted: rgb(255 255 255 / 72%);
   --gc-color-text-muted: #94a3b8;
   --gc-color-text-soft: #64748b;
+  --gc-color-terminal-background: #050708;
+  --gc-color-terminal-text: #d5e7d9;
   --gc-color-border: rgb(226 232 240 / 16%);
   --gc-color-border-subtle: rgb(226 232 240 / 8%);
   --gc-color-border-soft: rgb(226 232 240 / 12%);
