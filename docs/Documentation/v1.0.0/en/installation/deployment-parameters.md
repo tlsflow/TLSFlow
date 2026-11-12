@@ -123,7 +123,7 @@ A reverse proxy should forward user requests to the Web port. Browser Runtime an
 
 | Parameter | Default behavior | Use it when |
 | --- | --- | --- |
-| `AUTH_COOKIE_SECURE` | Enabled automatically in production | Only temporary HTTP internal testing; do not disable for HTTPS |
+| `AUTH_COOKIE_SECURE` | Follows the protocol in `GCAC_PUBLIC_BASE_URL`; production defaults to secure when the URL is absent or invalid | Override only when the public URL cannot describe the browser-facing protocol; keep `true` for HTTPS and use `false` for HTTP |
 | `AUTH_BROWSER_SESSION_TTL_SECONDS` | `28800` (8 hours) | You need a different browser-session lifetime, in seconds |
 | `GCAC_TENANT_MODE` | `single` | You choose a tenant mode during initialization; review the existing data before switching |
 | `GCAC_TOKEN_SECRET_FILE` | Small default `/app/data/runtime/token-secret` | You need a different writable and persistent path for the generated Token key |

@@ -123,7 +123,7 @@ small 版只需要 `GCAC_PUBLIC_BASE_URL` 和 `GCAC_SECRET_KEK` 两个应用参�
 
 | 参数 | 默认行为 | 使用说明 |
 | --- | --- | --- |
-| `AUTH_COOKIE_SECURE` | 生产环境自动开启 | 仅在 HTTP 内网测试时临时设为 `false`；HTTPS 部署不要关闭 |
+| `AUTH_COOKIE_SECURE` | 跟随 `GCAC_PUBLIC_BASE_URL` 的协议；未配置或配置无效时生产环境默认开启 | 仅当公共地址无法反映浏览器实际访问协议时覆盖；HTTPS 保持 `true`，HTTP 使用 `false` |
 | `AUTH_BROWSER_SESSION_TTL_SECONDS` | `28800`（8 小时） | 浏览器会话有效期，单位为秒 |
 | `GCAC_TENANT_MODE` | `single` | 初始化时选择租户模式；已有数据切换前先在控制台核对现状 |
 | `GCAC_TOKEN_SECRET_FILE` | small 默认 `/app/data/runtime/token-secret` | 自定义自动生成 Token 密钥的持久化路径，必须位于可写且持久化的目录 |

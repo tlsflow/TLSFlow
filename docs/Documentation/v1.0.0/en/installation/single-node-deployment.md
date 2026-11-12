@@ -131,7 +131,7 @@ Pass any of the following variables with an additional `-e name=value` option. S
 | `GCAC_PGLITE_DATA_DIR` | `/app/data/pglite` | You need a custom PGlite directory; adjust the bind mount as well |
 | `GCAC_WORKFLOW_DATA_DIR` | `/app/data/workflows` | You need a custom workflow directory; adjust the bind mount as well |
 | `GCAC_RUNTIME_SECRETS_FILE` | `/app/data/runtime/runtime-secrets.enc` | You need a custom path for encrypted runtime materials; it must be persistent and writable |
-| `AUTH_COOKIE_SECURE` | Enabled automatically in production | Only for temporary HTTP-only internal testing; do not disable it for HTTPS |
+| `AUTH_COOKIE_SECURE` | Follows the protocol in `GCAC_PUBLIC_BASE_URL`; production defaults to secure when the URL is absent or invalid | Override only when the public URL cannot describe the browser-facing protocol; keep `true` for HTTPS and use `false` for HTTP |
 | `AUTH_BROWSER_SESSION_TTL_SECONDS` | `28800` (8 hours) | You need a different browser-session lifetime, in seconds |
 | `GCAC_TENANT_MODE` | `single` | You choose the tenant mode during initialization; review the existing data before switching |
 | `LOG_LEVEL` | `info` | You need `debug`, `info`, `warn`, or `error` logging |

@@ -132,7 +132,7 @@ docker run -d --name tlsflow-small --restart unless-stopped -p 8085:3003 -e GCAC
 | `GCAC_PGLITE_DATA_DIR` | `/app/data/pglite` | 自定义 PGlite 数据目录；必须同步调整绑定挂载 |
 | `GCAC_WORKFLOW_DATA_DIR` | `/app/data/workflows` | 自定义工作流目录；必须同步调整绑定挂载 |
 | `GCAC_RUNTIME_SECRETS_FILE` | `/app/data/runtime/runtime-secrets.enc` | 自定义加密运行时材料路径；必须位于持久化且可写的目录 |
-| `AUTH_COOKIE_SECURE` | 生产环境自动开启 | 仅可在 HTTP 内网测试时临时设为 `false`；HTTPS 部署不要关闭 |
+| `AUTH_COOKIE_SECURE` | 跟随 `GCAC_PUBLIC_BASE_URL` 的协议；未配置或配置无效时生产环境默认开启 | 仅当公共地址无法反映浏览器实际访问协议时覆盖；HTTPS 保持 `true`，HTTP 使用 `false` |
 | `AUTH_BROWSER_SESSION_TTL_SECONDS` | `28800`（8 小时） | 浏览器会话有效期，单位为秒 |
 | `GCAC_TENANT_MODE` | `single` | 初始化时选择租户模式；已有数据切换前先在控制台核对现状 |
 | `LOG_LEVEL` | `info` | 日志级别，可设为 `debug`、`info`、`warn` 或 `error` |
