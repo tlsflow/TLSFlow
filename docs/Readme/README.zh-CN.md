@@ -234,7 +234,7 @@ docker compose ps
 docker compose logs --tail=200 db backend web
 ```
 
-确认 `db` 状态为 `healthy`,访问 `http://<主机地址>:8085/` 完成初始化向导。
+确认 `db` 状态为 `healthy`，访问 `https://<主机地址>:8085/` 完成初始化向导。标准版使用自签名证书，首次访问时请确认浏览器证书警告。
 
 **Browser Runtime**（可选）：需要浏览器登录凭据时,在 `.env` 中设置 `BROWSER_RUNTIME_ENABLED=true` 并填写 `BROWSER_RUNTIME_SHARED_SECRET`,再执行 `docker compose up -d`。
 

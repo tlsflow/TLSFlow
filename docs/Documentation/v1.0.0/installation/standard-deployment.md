@@ -50,7 +50,7 @@ lastVerified: 2026-09-02
 - 已安装 Docker Engine 和 Docker Compose v2，可执行 `docker compose version` 检查。
 - Docker daemon 正在运行，主机可以访问 Docker 镜像仓库。
 - 主机可以访问后续要接入的设备、证书服务和厂商 API。
-- 已确定用户和 Agent 可以访问的 TLSFlow 地址，例如 `http://192.168.1.20:8085` 或 `https://tlsflow.example.com`。
+- 已确定用户和 Agent 可以访问的 TLSFlow 地址，例如 `https://192.168.1.20:8085` 或 `https://tlsflow.example.com`。标准版 Web 默认使用 HTTPS 和自签名证书。
 - 已准备持久化磁盘空间，并确认容器用户 UID/GID `10001:10001` 对数据目录具有读写权限。
 - 已准备随机的 `POSTGRES_PASSWORD`、`GCAC_TOKEN_SECRET` 和 `GCAC_SECRET_KEK`。建议使用密码管理器生成和保存；初始化后不要更换。
 
@@ -86,9 +86,11 @@ cp docker/.env.example docker/.env
 默认数据目录是 `docker/data/`。在仓库根目录执行：
 
 ```bash
-mkdir -p docker/data/{postgres,workflows,runtime,tls-inspector,plugins}
+mkdir -p docker/data/{postgres,workflows,runtime,tls-inspector,plugins,nginx-certs}
 sudo chown -R 10001:10001 docker/data
 ```
+
+Web 容器首次启动时会在 `docker/data/nginx-certs/` 自动生成 `tlsflow.crt` 和 `tlsflow.key`，后续重启和升级会复用这对证书。自签名证书未经过公共 CA 签发，浏览器首次访问时需要手动信任证书。
 
 如果使用其他位置，在 `.env` 中将 `GCAC_DATA_ROOT` 设置为绝对路径，并对实际目录执行相同的权限设置。不要把生产数据目录放在临时目录或容器可写层中。
 
@@ -104,11 +106,11 @@ docker compose up -d
 
 Compose 会自动读取同目录下的 `.env`。默认只启动 `db`、`backend` 和 `web`；Browser Runtime 不会被下载或启动。
 
-Web 默认映射到主机的 `8085` 端口。如需更换端口，在 `.env` 中设置 `GCAC_PORT=8103`，然后重新执行 `docker compose up -d`。Backend 不发布主机端口，Browser Runtime 只在 Compose 内部提供 `8787`，不要为它增加公网端口映射。
+Web 默认以 HTTPS 映射到主机的 `8085` 端口（主机 `8085` -> 容器 `443`）。新版 Web 同时保留容器 `80` 监听，以兼容尚未更新的旧 Compose 文件；新部署和升级后的官方 Compose 仍应使用 HTTPS。如需更换端口，在 `.env` 中设置 `GCAC_PORT=8103`，然后重新执行 `docker compose up -d`，并同步修改 `GCAC_PUBLIC_BASE_URL`。Backend 不发布主机端口，Browser Runtime 只在 Compose 内部提供 `8787`，不要为它增加公网端口映射。
 
 ### 4. 打开控制台并完成初始化
 
-打开 `http://<主机地址>:<GCAC_PORT>/`。首次访问会进入系统初始化向导，按页面提示创建管理员账号和密码，然后登录控制台。
+打开 `https://<主机地址>:<GCAC_PORT>/`。由于使用自签名证书，浏览器可能先显示证书警告；确认信任后继续。首次访问会进入系统初始化向导，按页面提示创建管理员账号和密码，然后登录控制台。
 
 
 ## 验证部署
@@ -159,6 +161,7 @@ Compose 默认将以下目录保存到 `GCAC_DATA_ROOT`（默认是 `docker/data
 | `runtime/` | 加密运行时密钥、CA 确认密钥和策略状态 |
 | `tls-inspector/` | TLS Inspector 数据 |
 | `plugins/` | 用户插件包，以只读方式挂载到 Backend |
+| `nginx-certs/` | Web Nginx 自签名 TLS 证书和私钥 |
 
 `runtime/` 必须纳入备份。删除该目录会生成新的策略信任根和 CA 确认密钥；更换 `GCAC_SECRET_KEK` 会导致 Backend 无法解密已有运行时材料。标准版不会创建 `pglite/` 目录。
 
@@ -181,6 +184,8 @@ docker compose down
 docker compose pull
 docker compose up -d
 ```
+
+从旧版 HTTP 标准部署升级时，官方安装器会自动将 Web 映射迁移到容器 `443`、补充 `nginx-certs` 持久化卷，并将旧的 `GCAC_PUBLIC_BASE_URL=http://...` 更新为 `https://...`。首次启动新版 Web 时会生成证书；已有证书会继续复用。
 
 生产环境升级时只替换 `GCAC_RELEASE_VERSION` 的镜像标签，不要删除数据目录、重新生成 `POSTGRES_PASSWORD`、`GCAC_TOKEN_SECRET` 或 `GCAC_SECRET_KEK`。
 

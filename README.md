@@ -232,7 +232,7 @@ docker compose ps
 docker compose logs --tail=200 db backend web
 ```
 
-Confirm `db` status is `healthy`, access `http://<host-address>:8085/` to complete initialization wizard.
+Confirm `db` status is `healthy`, access `https://<host-address>:8085/` to complete initialization wizard. Standard deployment uses a self-signed certificate; accept the browser warning on first access.
 
 **Browser Runtime** (optional): When browser login credentials are needed, set `BROWSER_RUNTIME_ENABLED=true` in `.env` and fill in `BROWSER_RUNTIME_SHARED_SECRET`, then execute `docker compose up -d`.
 

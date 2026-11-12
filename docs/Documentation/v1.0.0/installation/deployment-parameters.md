@@ -45,7 +45,7 @@ lastVerified: 2026-09-02
 
 | 参数 | 用途 | 示例或默认行为 |
 | --- | --- | --- |
-| `GCAC_PUBLIC_BASE_URL` | 用户和 Agent 实际访问 TLSFlow 的公开地址 | `https://tlsflow.example.com` 或 `http://192.168.1.20:8085` |
+| `GCAC_PUBLIC_BASE_URL` | 用户和 Agent 实际访问 TLSFlow 的公开地址 | `https://tlsflow.example.com` 或 `https://192.168.1.20:8085`（标准版） |
 | `GCAC_SECRET_KEK` | Secret、许可证敏感材料和运行时安全材料的加密密钥 | 必须使用随机值；初始化后保持不变 |
 
 `GCAC_PUBLIC_BASE_URL` 必须包含实际使用的协议、主机名和端口。使用 HTTPS 反向代理时填写代理地址，不要填写容器内部地址。
@@ -109,11 +109,13 @@ small 版只需要 `GCAC_PUBLIC_BASE_URL` 和 `GCAC_SECRET_KEK` 两个应用参�
 
 | 参数或端口 | 作用 | 使用规则 |
 | --- | --- | --- |
-| `GCAC_PORT` | standard Web 主机端口 | 默认 `8085`；修改后同步修改公开 URL |
+| `GCAC_PORT` | standard Web 主机端口 | 默认 `8085`，通过 HTTPS 映射到容器 `443`；修改后同步修改公开 URL |
 | `8085:3003` | small 主机到容器的端口映射 | 左侧是主机端口，右侧 `3003` 固定；端口冲突时只改左侧 |
 | `3003` | Backend 或 small 容器内部 Web/API 端口 | 不要将 standard Backend 的 `3003` 直接暴露给用户 |
 | `8787` | Browser Runtime 内部服务端口 | 不映射到主机；通过 Web 的 `/vnc/` 代理访问 |
 | `8788` | small 容器内 TLS Inspector 端口 | 不要暴露到公网 |
+
+标准版 Web 使用 Nginx 自签名证书。证书和私钥由 Web 容器首次启动时生成，并保存在 `${GCAC_DATA_ROOT}/nginx-certs/tlsflow.crt` 与 `${GCAC_DATA_ROOT}/nginx-certs/tlsflow.key`；请将该目录纳入备份，不要删除或提交私钥。
 
 反向代理应将用户请求转发到 Web 对外端口。Browser Runtime 和 TLS Inspector 只供内部服务使用，不应增加公网端口映射。
 

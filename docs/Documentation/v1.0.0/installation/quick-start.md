@@ -56,7 +56,7 @@ curl -fsSL https://www.tlsflow.com/install.sh | bash
 1. **语言**：输入 `1` 使用 English，输入 `2` 使用简体中文（默认）。
 2. **安装方式**：输入 `1` 选择单机安装，输入 `2` 选择标准安装（默认单机）。
 3. **公开监听端口**：默认 `8085`。如果端口冲突，请输入一个未被占用的端口。
-4. **公开访问 URL**：例如 `http://192.168.1.20:8085` 或 `https://tlsflow.example.com`。该地址必须是 Agent 和浏览器实际能够访问的地址。
+4. **公开访问 URL**：标准安装默认使用 `https://192.168.1.20:8085` 或 `https://tlsflow.example.com`；单机安装仍使用 `http://192.168.1.20:8085`。该地址必须是 Agent 和浏览器实际能够访问的地址。
 5. **加密 KEK**：可以手动输入，也可以选择自动安全生成（推荐）。KEK 至少 16 个字符，不能包含空格、引号、`#` 或 `=`。
 6. **标准安装专属配置**：输入 PostgreSQL `tlsflow` 用户密码，或按回车让脚本生成；然后选择是否启用 Browser Runtime。
 7. **镜像源**：选择 Docker Hub，或探测并选择可用的国内镜像源。Docker Hub 不可达时，脚本会自动回退到可用镜像。
@@ -94,7 +94,7 @@ docker logs --tail 200 tlsflow-small
 - `web`：TLSFlow Web 控制台；
 - `browser-runtime`：可选的隔离 Chromium 服务，仅在启用 Browser Runtime 时启动。
 ![image-20260903T163943.webp](img/image-20260903T163943.webp)
-脚本会自动创建 `data/postgres`、`data/workflows`、`data/runtime`、`data/tls-inspector` 和 `data/plugins` 目录，并在启动前检查 Compose 配置、拉取镜像和初始化目录权限。Browser Runtime 默认关闭；只有明确需要浏览器类工作流时才启用。
+脚本会自动创建 `data/postgres`、`data/workflows`、`data/runtime`、`data/tls-inspector`、`data/plugins` 和 `data/nginx-certs` 目录，并在启动前检查 Compose 配置、拉取镜像和初始化目录权限。Web 容器首次启动时会在 `data/nginx-certs/` 生成并持久化自签名证书，标准安装访问地址使用 HTTPS。Browser Runtime 默认关闭；只有明确需要浏览器类工作流时才启用。
 
 安装完成后，使用脚本输出的 Compose 文件路径验证服务：
 ![image-20260903T164129.webp](img/image-20260903T164129.webp)

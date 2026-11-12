@@ -50,7 +50,7 @@ On the deployment host, confirm that:
 - Docker Engine and Docker Compose v2 are installed. Check with `docker compose version`.
 - The Docker daemon is running and the host can reach the Docker registry.
 - The host can reach the devices, certificate services, and vendor APIs that TLSFlow will use.
-- You know the URL users and Agents will use to reach TLSFlow, such as `http://192.168.1.20:8085` or `https://tlsflow.example.com`.
+- You know the URL users and Agents will use to reach TLSFlow, such as `https://192.168.1.20:8085` or `https://tlsflow.example.com`. Standard Web uses HTTPS with a self-signed certificate by default.
 - Persistent disk space is available and UID/GID `10001:10001` can read and write the data directory.
 - You have random values for `POSTGRES_PASSWORD`, `GCAC_TOKEN_SECRET`, and `GCAC_SECRET_KEK`. Generate and store them in a password manager; do not change them after initialization.
 
@@ -86,9 +86,11 @@ The administrator password is set by the system initialization wizard on first a
 The default data root is `docker/data/`. From the repository root, run:
 
 ```bash
-mkdir -p docker/data/{postgres,workflows,runtime,tls-inspector,plugins}
+mkdir -p docker/data/{postgres,workflows,runtime,tls-inspector,plugins,nginx-certs}
 sudo chown -R 10001:10001 docker/data
 ```
+
+On first startup, Web generates `tlsflow.crt` and `tlsflow.key` in `docker/data/nginx-certs/` and reuses them across restarts and upgrades. Because the certificate is self-signed, browsers require manual trust on first access.
 
 To use another location, set `GCAC_DATA_ROOT` to an absolute path in `.env` and apply the same permission settings to that directory. Do not place production data in a temporary directory or the container writable layer.
 
@@ -104,11 +106,11 @@ docker compose up -d
 
 Compose automatically reads the `.env` in the same directory. By default, only `db`, `backend`, and `web` start; Browser Runtime is not downloaded or started.
 
-Web maps to host port `8085` by default. To change it, set `GCAC_PORT=8103` in `.env` and run `docker compose up -d` again. Backend does not publish a host port. Browser Runtime provides `8787` only inside the Compose network; do not add a public port mapping.
+Web uses HTTPS and maps host port `8085` to container port `443` by default. The new Web image also keeps a container `80` listener so an older Compose file that still maps to port `80` remains reachable; new deployments and official upgrades should use HTTPS. To change it, set `GCAC_PORT=8103` in `.env`, update `GCAC_PUBLIC_BASE_URL`, and run `docker compose up -d` again. Backend does not publish a host port. Browser Runtime provides `8787` only inside the Compose network; do not add a public port mapping.
 
 ### 4. Open the console and initialize TLSFlow
 
-Open `http://<host-address>:<GCAC_PORT>/`. The first visit opens the system initialization wizard. Follow the prompts to create the administrator account and password, then sign in.
+Open `https://<host-address>:<GCAC_PORT>/`. Accept the self-signed certificate warning on first access. The first visit opens the system initialization wizard. Follow the prompts to create the administrator account and password, then sign in.
 
 
 ## Verify the deployment
@@ -159,6 +161,7 @@ Compose stores the following directories under `GCAC_DATA_ROOT` (default: `docke
 | `runtime/` | Encrypted runtime keys, CA confirmation key, and policy state |
 | `tls-inspector/` | TLS Inspector data |
 | `plugins/` | User plugin packages, mounted read-only to Backend |
+| `nginx-certs/` | Web Nginx self-signed TLS certificate and private key |
 
 Always back up `runtime/`. Deleting it creates a new policy trust root and CA confirmation key; changing `GCAC_SECRET_KEK` prevents Backend from decrypting existing runtime materials. Standard does not create a `pglite/` directory.
 
@@ -181,6 +184,8 @@ Back up `GCAC_DATA_ROOT` and `.env` first, then run from the `docker` directory:
 docker compose pull
 docker compose up -d
 ```
+
+When upgrading an older HTTP standard deployment with the official installer, the Web mapping is migrated to container port `443`, the persistent `nginx-certs` volume is added, and an old `GCAC_PUBLIC_BASE_URL=http://...` value is updated to `https://...`. The new Web container then generates the certificate on first startup, or reuses an existing pair.
 
 For production upgrades, change only the image tag in `GCAC_RELEASE_VERSION`. Do not delete data directories or regenerate `POSTGRES_PASSWORD`, `GCAC_TOKEN_SECRET`, or `GCAC_SECRET_KEK`.
 

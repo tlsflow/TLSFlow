@@ -45,7 +45,7 @@ Standard and small cannot run at the same time or share ports or data directorie
 
 | Parameter | Purpose | Example or default |
 | --- | --- | --- |
-| `GCAC_PUBLIC_BASE_URL` | Public URL users and Agents use to reach TLSFlow | `https://tlsflow.example.com` or `http://192.168.1.20:8085` |
+| `GCAC_PUBLIC_BASE_URL` | Public URL users and Agents use to reach TLSFlow | `https://tlsflow.example.com` or `https://192.168.1.20:8085` for standard |
 | `GCAC_SECRET_KEK` | Encryption key for Secrets, license-sensitive materials, and runtime security materials | Use a random value and keep it unchanged after initialization |
 
 `GCAC_PUBLIC_BASE_URL` must include the protocol, hostname, and port users actually use. With an HTTPS reverse proxy, enter the proxy URL, not an internal container address.
@@ -109,11 +109,13 @@ The standard Compose file separately mounts `postgres/`, `workflows/`, `runtime/
 
 | Parameter or port | Purpose | Rule |
 | --- | --- | --- |
-| `GCAC_PORT` | Standard Web host port | Default `8085`; update the public URL when changing it |
+| `GCAC_PORT` | Standard Web host port | Default `8085`, mapped over HTTPS to container `443`; update the public URL when changing it |
 | `8085:3003` | Small host-to-container mapping | Left side is the host port; right side `3003` is fixed |
 | `3003` | Backend or small internal Web/API port | Do not expose standard Backend `3003` directly to users |
 | `8787` | Browser Runtime internal service port | Not mapped to the host; access through Web's `/vnc/` proxy |
 | `8788` | Small TLS Inspector container port | Do not expose it to the public internet |
+
+Standard Web uses an Nginx self-signed certificate. Web generates the certificate and private key on first startup and stores them at `${GCAC_DATA_ROOT}/nginx-certs/tlsflow.crt` and `${GCAC_DATA_ROOT}/nginx-certs/tlsflow.key`; back up this directory and never commit the private key.
 
 A reverse proxy should forward user requests to the Web port. Browser Runtime and TLS Inspector are internal services; do not add public port mappings for them.
 

@@ -24,7 +24,7 @@ This page describes the first use of a new instance. If you see the regular logi
 
 ## Open the Console
 
-- Standard deployment: open `http://<host-address>:<GCAC_PORT>/`; the default port is `8085`.
+- Standard deployment: open `https://<host-address>:<GCAC_PORT>/`; the default port is `8085`. Standard Web uses a self-signed certificate; accept the browser warning on first access.
 - Single-node deployment: open `http://<host-address>:8085/`. If you changed the host port with `docker run -p`, use the actual mapped port.
 
 Make sure the containers are running and the Web page is reachable. On a new instance, the application redirects you to initialization automatically; you do not need to construct an initialization URL yourself.
