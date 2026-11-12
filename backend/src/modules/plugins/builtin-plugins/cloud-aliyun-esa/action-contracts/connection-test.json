@@ -56,7 +56,7 @@
         "properties": {
           "method": {
             "type": "string",
-            "const": "POST"
+            "const": "GET"
           },
           "uri": {
             "type": "string",
@@ -64,7 +64,7 @@
           },
           "endpoint": {
             "type": "string",
-            "const": "https://esa.ap-southeast-1.aliyuncs.com"
+            "const": "https://esa.cn-hangzhou.aliyuncs.com"
           },
           "action": {
             "type": "string",
@@ -76,7 +76,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 64,
-            "const": "esa-20240910"
+            "const": "2024-09-10"
           },
           "timestamp": {
             "type": "string",
@@ -104,7 +104,7 @@
               "properties": {
                 "method": {
                   "type": "string",
-                  "const": "POST"
+                  "const": "GET"
                 },
                 "uri": {
                   "type": "string",
@@ -112,7 +112,7 @@
                 },
                 "endpoint": {
                   "type": "string",
-                  "const": "https://esa.ap-southeast-1.aliyuncs.com"
+                  "const": "https://esa.cn-hangzhou.aliyuncs.com"
                 },
                 "action": {
                   "type": "string",
@@ -124,7 +124,7 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 64,
-                  "const": "esa-20240910"
+                  "const": "2024-09-10"
                 },
                 "timestamp": {
                   "type": "string",

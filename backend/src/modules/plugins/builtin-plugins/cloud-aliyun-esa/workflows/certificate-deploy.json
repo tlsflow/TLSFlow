@@ -1,0 +1,61 @@
+{
+  "apiVersion": "gcac.workflow/v1",
+  "kind": "CurlSshWorkflow",
+  "metadata": {
+    "name": "cloud-aliyun-esa-certificate-deploy",
+    "category": "certificate",
+    "version": "2.0.0",
+    "platforms": ["cloud"],
+    "updateMethods": ["curl"],
+    "maintainer": "GCAC"
+  },
+  "inputContract": {
+    "apiVersion": "gcac.deployment-input/v1",
+    "variables": {
+      "target": { "type": "string", "required": true, "configurationMode": "runtime", "source": { "kind": "asset", "path": "target.metadata.siteId" }, "lifecycle": "pre_execution", "bindingPolicy": "fixed" },
+      "certificateName": { "type": "string", "required": true, "configurationMode": "runtime", "source": { "kind": "derived", "resolver": "certificate_resource_name" }, "lifecycle": "pre_execution", "bindingPolicy": "fixed" }
+    },
+    "connections": {},
+    "credentials": { "cloud": { "allowedKinds": ["CLOUD_PROVIDER"], "required": true, "configurationMode": "required", "lifecycle": "pre_execution" } },
+    "artifacts": {
+      "certificate": {
+        "kind": "certificate",
+        "required": true,
+        "configurationMode": "required",
+        "lifecycle": "runtime_injected",
+        "artifactContract": {
+          "outputs": {
+            "leafPem": { "role": "public_certificate", "required": true, "format": "PEM", "encoding": "UTF-8" },
+            "privateKeyPem": { "role": "private_key", "required": true, "format": "PEM", "encoding": "UTF-8", "sensitive": true },
+            "orderedChainPem": { "role": "certificate_chain", "required": false, "format": "PEM", "encoding": "UTF-8" },
+            "fingerprintSha256": { "role": "fingerprint_sha256", "required": true }
+          }
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "name": "deployCertificate",
+      "type": "plugin.action",
+      "stage": "install",
+      "pluginId": "cloud.aliyun.esa",
+      "capability": "cloud.service.execute",
+      "actionId": "cloud.service.execute.v1",
+      "actionContractVersion": "v1",
+      "input": {
+        "target": "{{variables.target}}",
+        "certificateName": "{{variables.certificateName}}",
+        "credential": { "secretRefs": { "accessKeyId": "{{credentials.cloud.secretRefs.accessKeyId}}", "accessKeySecret": "{{credentials.cloud.secretRefs.accessKeySecret}}" } },
+        "leafPem": "{{artifacts.certificate.outputs.leafPem}}",
+        "privateKeyPem": "{{artifacts.certificate.outputs.privateKeyPem}}",
+        "orderedChainPem": "{{artifacts.certificate.outputs.orderedChainPem}}"
+      },
+      "inputSchemaSha256": "sha256:fe4c2bc443c7b66e55b87a250bc60984098187d72e172bf4bb82e4e7ffbf1074",
+      "outputSchemaSha256": "sha256:5e343acfd2b48437720878b30963f400d3b396ed4a24183c51c82849c6c72302",
+      "timeoutSeconds": 60,
+      "writeEffect": true,
+      "idempotencyKeyRef": "{{artifacts.certificate.outputs.fingerprintSha256}}"
+    }
+  ]
+}

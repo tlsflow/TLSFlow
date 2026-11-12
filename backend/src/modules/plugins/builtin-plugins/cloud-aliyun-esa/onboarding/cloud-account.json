@@ -28,10 +28,10 @@
   "defaults": {
     "request": {
       "uri": "/",
-      "method": "POST",
+      "method": "GET",
       "action": "ListSites",
-      "apiVersion": "esa-20240910",
-      "endpoint": "https://esa.ap-southeast-1.aliyuncs.com"
+      "apiVersion": "2024-09-10",
+      "endpoint": "https://esa.cn-hangzhou.aliyuncs.com"
     }
   }
 }

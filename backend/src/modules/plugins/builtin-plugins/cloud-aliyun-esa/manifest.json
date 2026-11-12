@@ -2,7 +2,7 @@
   "apiVersion": "gcac.plugin-manifest/v1",
   "kind": "GcacPlugin",
   "pluginId": "cloud.aliyun.esa",
-  "version": "1.0.7",
+  "version": "2.0.0",
   "displayNameKey": "plugin.cloud.aliyun.esa.name",
   "descriptionKey": "plugin.cloud.aliyun.esa.description",
   "productCategory": "CLOUD_PLATFORM",
@@ -33,6 +33,24 @@
         "CONTROL_PLANE",
         "GATEWAY"
       ]
+    },
+    {
+      "key": "cloud.service.execute",
+      "contractVersion": "v1",
+      "actionContractId": "cloud.service.execute.v1",
+      "riskLevel": "HIGH",
+      "executionLocations": [
+        "CONTROL_PLANE"
+      ]
+    },
+    {
+      "key": "certificate.deploy",
+      "contractVersion": "v1",
+      "actionContractId": "certificate.deploy.v1",
+      "riskLevel": "HIGH",
+      "executionLocations": [
+        "CONTROL_PLANE"
+      ]
     }
   ],
   "permissions": [
@@ -44,16 +62,22 @@
   ],
   "compatibility": {
     "serviceEndpoints": [
-      "https://esa.ap-southeast-1.aliyuncs.com"
+      "https://esa.cn-hangzhou.aliyuncs.com"
     ],
     "executionLocations": [
       "CONTROL_PLANE",
       "GATEWAY"
     ],
     "productFamilies": [
-      "cloud.aliyun.esa"
+      "cloud.aliyun.esa",
+      "cloud.aliyun"
     ],
-    "artifactContracts": []
+    "targetTypes": [
+      "cloud.aliyun.esa.certificate"
+    ],
+    "artifactContracts": [
+      "certificate.deploy.v1"
+    ]
   },
   "resources": {
     "logos": {
@@ -63,11 +87,14 @@
     "runtimeEntrypoint": "runtime/index.js",
     "workflows": {
       "cloud.service.connection-test": "workflows/connection-test.json",
-      "cloud.service.discover": "workflows/discover.json"
+      "cloud.service.discover": "workflows/discover.json",
+      "cloud.service.execute": "workflows/certificate-deploy.json",
+      "certificate.deploy": "workflows/certificate-deploy.json"
     },
     "actionContracts": {
       "cloud.service.connection-test.v1": "action-contracts/connection-test.json",
-      "cloud.service.discover.v1": "action-contracts/discover.json"
+      "cloud.service.discover.v1": "action-contracts/discover.json",
+      "cloud.service.execute.v1": "action-contracts/cloud-service-execute.json"
     },
     "credentialContracts": {
       "cloudAccount": "credential-contracts/cloud-account.json"

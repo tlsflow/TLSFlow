@@ -15,7 +15,9 @@ const PERMISSIONS = Object.freeze([...packageManifest.permissions]);
 const OPERATION_BY_CAPABILITY = Object.freeze({
   'cloud.service.connection-test': 'connection-test',
   'cloud.service.discover': 'discover',
+  'cloud.service.execute': 'certificate.deploy',
 });
+const WRITE_CAPABILITIES = new Set(['cloud.service.execute']);
 const HASH_PATTERN = /^sha256:[0-9a-f]{64}$/;
 
 function readPackageResource(resourcePath) {
@@ -64,6 +66,9 @@ async function execute(context, hostApi, descriptor) {
     const grantId = requiredGrantRef(grantRefs[0]);
     const idempotencyKey = requiredIdempotencyKey(context.idempotencyKey);
     const credential = resolveCredential(input.credential);
+    if (context.capability === 'cloud.service.execute') {
+      return await deployEsaCertificate(hostApi, credential, input, idempotencyKey, grantId, grantRefs);
+    }
     const service = await hostCloudServiceGet(hostApi, { cloudServiceRef: requiredIdentifier(input.cloudServiceRef, 'cloudServiceRef') }, grantRefs);
     const requestInput = record(input.request, 'input.request');
     const responses = [];
@@ -87,7 +92,7 @@ function assertContext(context, descriptor, operation) {
   if (!operation) throw contractError('CLOUD_CONTRACT_DENIED', 'Capability 未绑定到 Cloud 插件');
   if (!Array.isArray(context.grantRefs) || context.grantRefs.length === 0) throw contractError('CLOUD_CONTRACT_DENIED', 'Cloud 插件执行缺少 Grant');
   if (context.actionId !== `${context.capability}.v1` || context.actionContractVersion !== 'v1') throw contractError('CLOUD_CONTRACT_DENIED', 'Cloud Action 身份未绑定到固定合同');
-  if (context.writeEffect !== false) throw contractError('CLOUD_CONTRACT_DENIED', 'Cloud 识别 Action 必须为只读');
+  if (WRITE_CAPABILITIES.has(context.capability) ? context.writeEffect !== true : context.writeEffect !== false) throw contractError('CLOUD_CONTRACT_DENIED', WRITE_CAPABILITIES.has(context.capability) ? 'Cloud 证书部署 Action 必须声明写入效果' : 'Cloud 识别 Action 必须为只读');
   for (const key of ['packageHash', 'manifestHash', 'resourceHash']) if (context[key] !== descriptor[key]) throw contractError('CLOUD_CONTRACT_DENIED', '执行绑定摘要与固定 PluginVersion 不一致');
 }
 
@@ -229,10 +234,9 @@ function declaredCertificateEndpoints(resource, shape, resourceId, metadata, cer
     return [{
       endpointKey: metadata.siteName ?? resourceId,
       targetType: 'cloud.aliyun.esa.certificate',
-      targetKey: metadata.siteName ?? resourceId,
+      targetKey: resourceId,
       bindingKey: metadata.siteId,
-      // 统一证书工作流仍未声明 siteId；先只暴露发现能力，避免选择后必然触发写入阻断。
-      supportedCapabilities: ['cloud.service.discover'],
+      supportedCapabilities: ['cloud.service.discover', 'certificate.deploy'],
       executionLocations: ['CONTROL_PLANE'],
       metadata: { siteId: metadata.siteId, ...(certificate?.providerCertificateId ? { providerCertificateId: certificate.providerCertificateId } : {}) },
     }];
@@ -341,20 +345,21 @@ function compactMetadata(value) {
   return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined && item !== null && item !== ''));
 }
 
-const DEFAULT_ENDPOINT = 'https://esa.ap-southeast-1.aliyuncs.com';
+const DEFAULT_ENDPOINT = 'https://esa.cn-hangzhou.aliyuncs.com';
 const READ_ACTION = 'ListSites';
+const WRITE_ACTION = 'SetCertificate';
 
-async function signRequest(hostApi, service, secretRefs, requestInput, body, idempotencyKey, operation, grantId, grantRefs) {
+async function signRequest(hostApi, service, secretRefs, requestInput, body, idempotencyKey, operation, grantId, grantRefs, internal = false) {
   const { endpoint: serviceEndpoint } = cloudServiceScope(service);
   const endpoint = requestInput.endpoint === undefined ? serviceEndpoint : requiredEndpoint(requestInput.endpoint);
   if (endpoint !== serviceEndpoint || endpoint !== DEFAULT_ENDPOINT) throw contractError('CLOUD_SERVICE_INVALID', '阿里云 ESA 请求端点必须为固定官方端点');
   const path = requiredPath(requestInput.uri);
   if (path !== '/') throw contractError('CLOUD_INPUT_INVALID', '阿里云 ESA RPC 请求路径必须为 /');
   const url = new URL(path, endpoint);
-  const method = requiredMethod(requestInput.method ?? 'POST');
-  if (method !== 'POST') throw contractError('CLOUD_INPUT_INVALID', '阿里云 ESA RPC 只允许 POST');
+  const method = requiredMethod(requestInput.method ?? (internal ? 'POST' : 'GET'));
+  if (internal ? method !== 'POST' : method !== 'GET') throw contractError('CLOUD_INPUT_INVALID', internal ? '阿里云 ESA 写入 RPC 只允许 POST' : '阿里云 ESA 只读 RPC 只允许 GET');
   const action = requiredIdentifier(requestInput.action ?? READ_ACTION, 'request.action');
-  if ((operation !== 'connection-test' && operation !== 'discover') || action !== READ_ACTION) throw contractError('CLOUD_INPUT_INVALID', '阿里云 ESA Action 不在插件声明的只读白名单');
+  if ((internal && action !== WRITE_ACTION) || (!internal && (operation !== 'connection-test' && operation !== 'discover' || action !== READ_ACTION))) throw contractError('CLOUD_INPUT_INVALID', '阿里云 ESA Action 不在插件声明的白名单');
   const timestamp = aliTimestamp(requestInput.timestamp ?? new Date().toISOString());
   const query = sanitizeQuery(requestInput.query);
   const form = requestInput.form === undefined ? undefined : sanitizeForm(requestInput.form);
@@ -374,7 +379,7 @@ async function signRequest(hostApi, service, secretRefs, requestInput, body, ide
     SignatureVersion: '1.0',
     // 中文说明：阿里云 RPC 公共参数名称是 Timestamp，不能使用签名算法自定义字段。
     Timestamp: timestamp,
-    Version: requiredIdentifier(requestInput.apiVersion ?? 'esa-20240910', 'request.apiVersion'),
+    Version: requiredIdentifier(requestInput.apiVersion ?? '2024-09-10', 'request.apiVersion'),
     ...query,
     ...(form ?? {}),
   };
@@ -399,7 +404,30 @@ async function signRequest(hostApi, service, secretRefs, requestInput, body, ide
   const requestUrl = form
     ? `${endpoint.replace(/\/$/, '')}/`
     : `${endpoint.replace(/\/$/, '')}/?${canonicalQuery(params)}`;
-  return { provider: PLUGIN_ID, algorithm: SIGNATURE_ALGORITHM, method, url: requestUrl, path: '/', operationPath: url.pathname, query: params, headers: { host: url.host, 'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json', 'x-gcac-request-nonce': idempotencyKey }, signedHeaders: ['content-type', 'host'], body: form ? canonicalQuery(params) : bodyText };
+  return { provider: PLUGIN_ID, algorithm: SIGNATURE_ALGORITHM, method, url: requestUrl, path: '/', operationPath: url.pathname, query: params, headers: { host: url.host, 'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json', 'x-gcac-request-nonce': idempotencyKey }, signedHeaders: ['content-type', 'host'], ...(form ? { body: canonicalQuery(params) } : {}) };
+}
+
+async function deployEsaCertificate(hostApi, secretRefs, input, idempotencyKey, grantId, grantRefs) {
+  const siteId = requiredSiteId(input.target ?? input.siteId);
+  const certificateName = versionedCertificateName(requiredCertificateName(input.certificateName), idempotencyKey);
+  const certificate = requiredPem(input.leafPem, 'leafPem', 'CERTIFICATE');
+  const orderedChainPem = input.orderedChainPem === undefined ? '' : requiredPem(input.orderedChainPem, 'orderedChainPem', 'CERTIFICATE');
+  const request = await signRequest(hostApi, { scope: { endpoint: DEFAULT_ENDPOINT } }, secretRefs, {
+    uri: '/', method: 'POST', action: WRITE_ACTION, apiVersion: '2024-09-10',
+    // 中文说明：证书和私钥不能进入 URL；阿里云 RPC 写请求必须把业务参数与签名放在表单正文中，避免触发 Host API URL 长度限制。
+    form: { SiteId: siteId, Type: 'upload', Name: certificateName, Certificate: `${certificate}${orderedChainPem ? `\n${orderedChainPem}` : ''}`, PrivateKey: requiredPem(input.privateKeyPem, 'privateKeyPem', 'PRIVATE KEY') },
+  }, {}, idempotencyKey, 'certificate.deploy', grantId, grantRefs, true);
+  const response = await hostWriteHttpRequest(hostApi, request, grantRefs);
+  const body = responseBody(response);
+  const status = statusCode(response);
+  const vendorCode = typeof body.Code === 'string' ? body.Code : typeof body.code === 'string' ? body.code : '';
+  if (status < 200 || status >= 300 || vendorCode) {
+    const requestId = typeof body.RequestId === 'string' ? body.RequestId : typeof body.requestId === 'string' ? body.requestId : '';
+    throw contractError('CLOUD_WRITE_FAILED', `阿里云 ESA 证书部署失败${vendorCode ? `：${vendorCode}` : ''}${requestId ? `，RequestId=${requestId}` : ''}`);
+  }
+  const requestId = typeof body.RequestId === 'string' ? body.RequestId : typeof body.requestId === 'string' ? body.requestId : '';
+  if (!requestId) throw contractError('CLOUD_WRITE_FAILED', '阿里云 ESA 证书部署响应缺少 RequestId');
+  return successResult({ provider: PROVIDER, operation: 'certificate.deploy', status: 'ACCEPTED', siteId, certificateName, requestId });
 }
 
 function sanitizeForm(value) { const form = record(value, 'request.form'); const result = {}; for (const [key, item] of Object.entries(form)) { if (!/^[A-Za-z0-9_.-]{1,128}$/.test(key) || typeof item !== 'string' || item.length > 1024 * 1024) throw contractError('CLOUD_INPUT_INVALID', '请求表单参数无效'); result[key] = item; } return result; }
@@ -430,6 +458,10 @@ function hostHttpRequest(hostApi, input, grantRefs) {
   };
   return hostData(hostApi, () => hostApi.call('http.request', request, grantRefs));
 }
+function hostWriteHttpRequest(hostApi, input, grantRefs) {
+  const request = { url: input.url, method: input.method, headers: input.headers, ...(input.body !== undefined ? { body: input.body } : {}) };
+  return hostData(hostApi, () => hostApi.call('http.request', request, grantRefs));
+}
 
 function resolveCredential(value) {
   const credential = record(value, 'input.credential');
@@ -458,6 +490,10 @@ function requiredIdempotencyKey(value) { if (typeof value !== 'string' || value.
 function requiredSecretRef(value) { if (typeof value !== 'string' || !/^secret:\/\/[A-Za-z0-9._:/#-]{1,512}$/.test(value)) throw contractError('CLOUD_INPUT_INVALID', 'SecretRef 格式无效'); return value; }
 function requiredCredential(value, path) { if (typeof value !== 'string' || value.length === 0 || value.length > 512) throw contractError('CLOUD_CREDENTIAL_INVALID', `${path} 缺失`); return value; }
 function requiredEndpoint(value) { if (typeof value !== 'string' || !/^https:\/\/[^/\s]+$/i.test(value)) throw contractError('CLOUD_SERVICE_INVALID', 'Cloud Service Endpoint 无效'); return value; }
+function requiredSiteId(value) { const normalized = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : ''; if (!/^\d{1,32}$/.test(normalized)) throw contractError('CLOUD_INPUT_INVALID', 'ESA SiteId 必须是数字'); return normalized; }
+function requiredPem(value, name, marker) { if (typeof value !== 'string' || !(value.includes(`-----BEGIN ${marker}`) || (marker === 'PRIVATE KEY' && value.includes('-----BEGIN RSA PRIVATE KEY')))) throw contractError('CLOUD_ARTIFACT_INVALID', `证书 Artifact 的 ${name} 缺失或格式无效`); return value.trim(); }
+function requiredCertificateName(value) { if (typeof value !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(value)) throw contractError('CLOUD_INPUT_INVALID', '证书名称无效'); return value; }
+function versionedCertificateName(baseName, idempotencyKey) { const normalizedKey = String(idempotencyKey).trim().replace(/^sha256:/i, ''); const suffix = /^[a-f0-9]{64}$/i.test(normalizedKey) ? normalizedKey.slice(0, 12).toLowerCase() : createHash('sha256').update(normalizedKey).digest('hex').slice(0, 12); const prefix = baseName.slice(0, 128 - suffix.length - 1).replace(/[-_.]+$/, ''); return `${prefix || 'certificate'}-${suffix}`; }
 function requiredPath(value) { if (typeof value !== 'string' || !value.startsWith('/') || value.includes('..') || value.length > 2048) throw contractError('CLOUD_INPUT_INVALID', '请求路径无效'); return value; }
 function requiredMethod(value) { if (typeof value !== 'string' || !['GET', 'POST'].includes(value.toUpperCase())) throw contractError('CLOUD_INPUT_INVALID', '请求方法不在固定集合'); return value.toUpperCase(); }
 function sanitizeQuery(value) { if (value === undefined) return {}; const query = record(value, 'request.query'); const result = {}; for (const [key, item] of Object.entries(query)) { if (!/^[A-Za-z0-9_.-]{1,128}$/.test(key) || !['string', 'number', 'boolean'].includes(typeof item)) throw contractError('CLOUD_INPUT_INVALID', '请求查询参数无效'); result[key] = String(item); } return result; }

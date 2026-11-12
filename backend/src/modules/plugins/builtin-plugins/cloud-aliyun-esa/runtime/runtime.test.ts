@@ -11,15 +11,20 @@ const hashes = {
   resourceHash: `sha256:${'3'.repeat(64)}`,
 };
 
-test('ESA Runner 描述符只暴露清单中的只读能力', () => {
+test('ESA Runner 描述符暴露发现和证书部署能力', () => {
   const previous = snapshotEnv();
   try {
-    Object.assign(process.env, { GCAC_PLUGIN_VERSION_ID: pluginVersionId, ...hashes });
+    Object.assign(process.env, {
+      GCAC_PLUGIN_VERSION_ID: pluginVersionId,
+      GCAC_PLUGIN_PACKAGE_HASH: hashes.packageHash,
+      GCAC_PLUGIN_MANIFEST_HASH: hashes.manifestHash,
+      GCAC_PLUGIN_RESOURCE_HASH: hashes.resourceHash,
+    });
     const executor = createPluginRunnerExecutor();
     assert.equal(executor.descriptor.pluginId, manifest.pluginId);
     assert.equal(executor.descriptor.pluginVersion, manifest.version);
-    assert.deepEqual(executor.descriptor.capabilities, ['cloud.service.connection-test', 'cloud.service.discover']);
-    assert.deepEqual((executor.descriptor.actions as Array<{ capability: string }>).map((item) => item.capability), ['cloud.service.connection-test', 'cloud.service.discover']);
+    assert.deepEqual(executor.descriptor.capabilities, ['cloud.service.connection-test', 'cloud.service.discover', 'cloud.service.execute', 'certificate.deploy']);
+    assert.deepEqual((executor.descriptor.actions as Array<{ capability: string }>).map((item) => item.capability), ['cloud.service.connection-test', 'cloud.service.discover', 'cloud.service.execute']);
   } finally {
     restoreEnv(previous);
   }
