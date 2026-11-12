@@ -2,7 +2,7 @@
   "apiVersion": "gcac.plugin-manifest/v1",
   "kind": "GcacPlugin",
   "pluginId": "cloud.aliyun",
-  "version": "2.0.36",
+  "version": "2.0.54",
   "displayNameKey": "plugin.cloud.aliyun.name",
   "descriptionKey": "plugin.cloud.aliyun.description",
   "productCategory": "CLOUD_PLATFORM",
@@ -16,19 +16,17 @@
   "capabilities": [
     { "key": "cloud.service.connection-test", "contractVersion": "v1", "actionContractId": "cloud.service.connection-test.v1", "riskLevel": "LOW", "executionLocations": ["CONTROL_PLANE"] },
     { "key": "cloud.service.discover", "contractVersion": "v1", "actionContractId": "cloud.service.discover.v1", "riskLevel": "LOW", "executionLocations": ["CONTROL_PLANE"] },
+    { "key": "cloud.service.execute", "contractVersion": "v1", "actionContractId": "cloud.service.execute.v1", "riskLevel": "HIGH", "executionLocations": ["CONTROL_PLANE"] },
     { "key": "certificate.deploy", "contractVersion": "v1", "actionContractId": "certificate.deploy.v1", "riskLevel": "HIGH", "executionLocations": ["CONTROL_PLANE"] }
   ],
   "permissions": [
     "crypto.hmac",
-    "artifact.read",
     "network.http",
     "cloud.service.get",
     "audit.append"
   ],
   "compatibility": {
-    "productFamilies": ["cloud.aliyun.cdn"],
     "serviceEndpoints": ["https://cdn.aliyuncs.com"],
-    "managementMethods": ["PLUGIN"],
     "executionLocations": ["CONTROL_PLANE"],
     "targetTypes": ["cloud.aliyun.cdn.certificate"],
     "artifactContracts": ["certificate.deploy.v1"]
@@ -42,12 +40,13 @@
     "workflows": {
       "cloud.service.connection-test": "workflows/connection-test.json",
       "cloud.service.discover": "workflows/discover.json",
+      "cloud.service.execute": "workflows/certificate-deploy.json",
       "certificate.deploy": "workflows/certificate-deploy.json"
     },
     "actionContracts": {
       "cloud.service.connection-test.v1": "action-contracts/connection-test.json",
       "cloud.service.discover.v1": "action-contracts/discover.json",
-      "certificate.deploy.v1": "action-contracts/certificate-deploy.json"
+      "cloud.service.execute.v1": "action-contracts/cloud-service-execute.json"
     },
     "credentialContracts": { "cloudAccount": "credential-contracts/cloud-account.json" },
     "forms": { "cloud": "forms/cloud.json" },

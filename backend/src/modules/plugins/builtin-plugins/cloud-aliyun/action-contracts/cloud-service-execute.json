@@ -1,0 +1,52 @@
+{
+  "apiVersion": "gcac.plugin-action-contract/v1",
+  "actionId": "cloud.service.execute.v1",
+  "capability": "cloud.service.execute",
+  "actionContractVersion": "v1",
+  "inputSchema": {
+    "type": "object",
+    "required": ["target", "certificateName", "credential", "leafPem", "privateKeyPem"],
+    "properties": {
+      "target": { "type": "string", "pattern": "^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,63}$" },
+      "certificateName": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$" },
+      "credential": { "$ref": "#/definitions/aliyunCredential" },
+      "leafPem": { "type": "string", "minLength": 1, "maxLength": 1048576 },
+      "privateKeyPem": { "type": "string", "minLength": 1, "maxLength": 1048576 },
+      "orderedChainPem": { "type": "string", "minLength": 1, "maxLength": 1048576 }
+    },
+    "definitions": {
+      "aliyunCredential": {
+        "type": "object",
+        "properties": {
+          "secretRefs": {
+            "type": "object",
+            "properties": {
+              "accessKeyId": { "type": "string", "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$" },
+              "accessKeySecret": { "type": "string", "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$" }
+            },
+            "required": ["accessKeyId", "accessKeySecret"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["secretRefs"],
+        "additionalProperties": false
+      }
+    },
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": ["provider", "operation", "status", "domainName", "certificateName", "requestId"],
+    "properties": {
+      "provider": { "const": "cloud.aliyun" },
+      "operation": { "const": "certificate.deploy" },
+      "status": { "const": "ACCEPTED" },
+      "domainName": { "type": "string" },
+      "certificateName": { "type": "string" },
+      "requestId": { "type": "string", "minLength": 1 }
+    },
+    "additionalProperties": false
+  },
+  "writeEffect": true,
+  "hostPermissions": ["crypto.hmac", "network.http"]
+}

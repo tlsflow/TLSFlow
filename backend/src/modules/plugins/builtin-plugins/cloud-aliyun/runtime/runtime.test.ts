@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createPluginRunnerExecutor, normalizeDiscoveryResponse } from './index.js';
 
-const descriptor = { pluginId: 'cloud.aliyun', pluginVersionId: 'cloud.aliyun:2.0.35' };
+// 测试上下文必须与包内 Manifest 的不可变版本一致，不能在升级插件后继续伪造旧版本。
+const pluginVersion = (JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8')) as { version: string }).version;
+const pluginVersionId = `cloud.aliyun:${pluginVersion}`;
+const descriptor = { pluginId: 'cloud.aliyun', pluginVersionId };
 
 test('阿里云签名请求使用 RPC 要求的 Timestamp 公共参数', async () => {
   const envKeys = ['GCAC_PLUGIN_VERSION_ID', 'GCAC_PLUGIN_PACKAGE_HASH', 'GCAC_PLUGIN_MANIFEST_HASH', 'GCAC_PLUGIN_RESOURCE_HASH'];
   const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
   Object.assign(process.env, {
-    GCAC_PLUGIN_VERSION_ID: 'cloud.aliyun:2.0.35',
+    GCAC_PLUGIN_VERSION_ID: pluginVersionId,
     GCAC_PLUGIN_PACKAGE_HASH: `sha256:${'1'.repeat(64)}`,
     GCAC_PLUGIN_MANIFEST_HASH: `sha256:${'2'.repeat(64)}`,
     GCAC_PLUGIN_RESOURCE_HASH: `sha256:${'3'.repeat(64)}`,
@@ -17,9 +21,9 @@ test('阿里云签名请求使用 RPC 要求的 Timestamp 公共参数', async (
   try {
     const executor = createPluginRunnerExecutor();
     const result = await executor.execute({
-      pluginVersionId: 'cloud.aliyun:2.0.35',
+      pluginVersionId,
       pluginId: 'cloud.aliyun',
-      pluginVersion: '2.0.35',
+      pluginVersion,
       capability: 'cloud.service.connection-test',
       actionId: 'cloud.service.connection-test.v1',
       actionContractVersion: 'v1',
@@ -35,7 +39,7 @@ test('阿里云签名请求使用 RPC 要求的 Timestamp 公共参数', async (
       input: {
         cloudServiceRef: 'caa-fixture',
         credential: { secretRefs: { accessKeyId: 'secret://cloud/access-key-id#current', accessKeySecret: 'secret://cloud/access-key-secret#current' } },
-        request: { method: 'POST', uri: '/', action: 'DescribeUserDomains', apiVersion: '2018-05-10', timestamp: '2026-08-11T00:00:00Z', body: {} },
+        request: { method: 'POST', uri: '/', action: 'DescribeUserDomains', apiVersion: '2018-05-10', timestamp: '2026-08-11T00:00:00.123Z', body: {} },
       },
     }, {
       async call(method, input) {
@@ -65,55 +69,165 @@ test('阿里云 CDN 证书更新使用表单正文传递 PEM，且不将私钥�
   const envKeys = ['GCAC_PLUGIN_VERSION_ID', 'GCAC_PLUGIN_PACKAGE_HASH', 'GCAC_PLUGIN_MANIFEST_HASH', 'GCAC_PLUGIN_RESOURCE_HASH'];
   const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
   Object.assign(process.env, {
-    GCAC_PLUGIN_VERSION_ID: 'cloud.aliyun:2.0.35',
+    GCAC_PLUGIN_VERSION_ID: pluginVersionId,
     GCAC_PLUGIN_PACKAGE_HASH: `sha256:${'1'.repeat(64)}`,
     GCAC_PLUGIN_MANIFEST_HASH: `sha256:${'2'.repeat(64)}`,
     GCAC_PLUGIN_RESOURCE_HASH: `sha256:${'3'.repeat(64)}`,
   });
   let outboundRequest: Record<string, unknown> | undefined;
+  let hmacInput: Record<string, unknown> | undefined;
   try {
     const executor = createPluginRunnerExecutor();
     const result = await executor.execute({
-      pluginVersionId: 'cloud.aliyun:2.0.35', pluginId: 'cloud.aliyun', pluginVersion: '2.0.35', capability: 'certificate.deploy', actionId: 'certificate.deploy.v1', actionContractVersion: 'v1',
+      pluginVersionId, pluginId: 'cloud.aliyun', pluginVersion, capability: 'cloud.service.execute', actionId: 'cloud.service.execute.v1', actionContractVersion: 'v1',
       packageHash: `sha256:${'1'.repeat(64)}`, manifestHash: `sha256:${'2'.repeat(64)}`, resourceHash: `sha256:${'3'.repeat(64)}`,
-      planDigest: 'd'.repeat(64), idempotencyKey: 'aliyun-deploy-fixture', deadlineAt: new Date(Date.now() + 10_000).toISOString(), signal: new AbortController().signal, grantRefs: ['grant-cloud'], writeEffect: true,
+      planDigest: 'd'.repeat(64), idempotencyKey: 'a'.repeat(64), deadlineAt: new Date(Date.now() + 10_000).toISOString(), signal: new AbortController().signal, grantRefs: ['grant-cloud'], writeEffect: true,
       input: {
-        cloudServiceRef: 'caa-fixture', target: 'nas-cdn.jacksonz.cn', certificateName: 'GCAC-jacksonz',
+        target: 'nas-cdn.jacksonz.cn', certificateName: 'GCAC-jacksonz',
         credential: { secretRefs: { accessKeyId: 'secret://cloud/access-key-id#current', accessKeySecret: 'secret://cloud/access-key-secret#current' } },
-        artifact: {
-          artifactRef: 'artifact://certificate-version-4',
-          outputs: {
-            leafPem: '-----BEGIN CERTIFICATE-----\nLEAF\n-----END CERTIFICATE-----',
-            privateKeyPem: '-----BEGIN PRIVATE KEY-----\nPRIVATE-KEY-MATERIAL\n-----END PRIVATE KEY-----',
-            orderedChainPem: '-----BEGIN CERTIFICATE-----\nCHAIN\n-----END CERTIFICATE-----',
-            fingerprintSha256: 'sha256:abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890',
-          },
-        },
+        leafPem: '-----BEGIN CERTIFICATE-----\nLEAF\n-----END CERTIFICATE-----',
+        privateKeyPem: '-----BEGIN PRIVATE KEY-----\nPRIVATE-KEY-MATERIAL\n-----END PRIVATE KEY-----',
+        orderedChainPem: '-----BEGIN CERTIFICATE-----\nCHAIN\n-----END CERTIFICATE-----',
       },
     }, {
       async call(method, input) {
-        if (method === 'cloudService.get') return { ok: true, data: { providerKey: 'cloud.aliyun', scope: { endpoint: 'https://cdn.aliyuncs.com' }, status: 'ACTIVE' } };
-        if (method === 'artifact.grant.read') return { ok: true, data: { artifactRef: input.artifactRef, sha256: `sha256:${'e'.repeat(64)}`, contentBase64: '' } };
-        if (method === 'crypto.hmac') return { ok: true, data: { signatureBase64: 'fixture-signature', publicValue: 'fixture-access-key-id' } };
+        if (method === 'crypto.hmac') { hmacInput = input; return { ok: true, data: { signatureBase64: 'fixture-signature', publicValue: 'fixture-access-key-id' } }; }
         if (method === 'http.request') { outboundRequest = input; return { ok: true, data: { statusCode: 200, body: { RequestId: 'request-fixture' } } }; }
         throw new Error(`unexpected host method ${method}`);
       },
     });
     assert.equal(result.success, true);
     assert.deepEqual(result.output, {
-      provider: 'cloud.aliyun', operation: 'certificate.deploy', signatureAlgorithm: 'ALIYUN-RPC-HMAC-SHA1', signatureVerified: false, status: 'ACCEPTED', domainName: 'nas-cdn.jacksonz.cn', certificateName: 'GCAC-jacksonz', requestId: 'request-fixture',
+      provider: 'cloud.aliyun', operation: 'certificate.deploy', status: 'ACCEPTED', domainName: 'nas-cdn.jacksonz.cn', certificateName: 'GCAC-jacksonz-aaaaaaaaaaaa', requestId: 'request-fixture',
     });
+    assert.deepEqual(result.externalReceipt, { provider: 'cloud.aliyun', operation: 'SetCdnDomainSSLCertificate', requestId: 'request-fixture', domainName: 'nas-cdn.jacksonz.cn' });
     assert.ok(outboundRequest);
     const url = String(outboundRequest.url);
+    assert.equal(new URL(url).search, '');
     assert.equal(url.includes('PRIVATE-KEY-MATERIAL'), false);
     assert.equal(url.includes('-----BEGIN'), false);
     assert.equal((outboundRequest.headers as Record<string, string>)['content-type'], 'application/x-www-form-urlencoded');
     const form = new URLSearchParams(String(outboundRequest.body));
     assert.equal(form.get('DomainName'), 'nas-cdn.jacksonz.cn');
+    assert.equal(form.get('CertName'), 'GCAC-jacksonz-aaaaaaaaaaaa');
     assert.equal(form.get('CertType'), 'upload');
     assert.equal(form.get('SSLProtocol'), 'on');
+    assert.equal(form.get('Action'), 'SetCdnDomainSSLCertificate');
+    assert.equal(form.get('AccessKeyId'), 'fixture-access-key-id');
+    assert.equal(form.get('SignatureMethod'), 'HMAC-SHA1');
+    assert.equal(form.get('SignatureVersion'), '1.0');
+    assert.match(String(form.get('SignatureNonce')), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    assert.notEqual(form.get('SignatureNonce'), 'a'.repeat(64));
+    assert.equal(form.get('Version'), '2018-05-10');
+    assert.equal(form.get('Signature'), 'fixture-signature');
     assert.match(String(form.get('SSLPub')), /LEAF[\s\S]*CHAIN/);
     assert.match(String(form.get('SSLPri')), /PRIVATE-KEY-MATERIAL/);
+    assert.ok(hmacInput);
+    assert.match(String(hmacInput.data), /^POST&%2F&/);
+    assert.match(String(hmacInput.data), /__GCAC_ALIYUN_ACCESS_KEY_ID__/);
+    assert.match(String(hmacInput.data), /SSLPri/);
+  } finally {
+    for (const key of envKeys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
+});
+
+test('阿里云 CDN 重试同一证书时复用已有 CertId', async () => {
+  const envKeys = ['GCAC_PLUGIN_VERSION_ID', 'GCAC_PLUGIN_PACKAGE_HASH', 'GCAC_PLUGIN_MANIFEST_HASH', 'GCAC_PLUGIN_RESOURCE_HASH'];
+  const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  Object.assign(process.env, {
+    GCAC_PLUGIN_VERSION_ID: pluginVersionId,
+    GCAC_PLUGIN_PACKAGE_HASH: `sha256:${'1'.repeat(64)}`,
+    GCAC_PLUGIN_MANIFEST_HASH: `sha256:${'2'.repeat(64)}`,
+    GCAC_PLUGIN_RESOURCE_HASH: `sha256:${'3'.repeat(64)}`,
+  });
+  const requests: Array<{ url: string; parameters: URLSearchParams }> = [];
+  try {
+    const executor = createPluginRunnerExecutor();
+    const result = await executor.execute({
+      pluginVersionId, pluginId: 'cloud.aliyun', pluginVersion, capability: 'cloud.service.execute', actionId: 'cloud.service.execute.v1', actionContractVersion: 'v1',
+      packageHash: `sha256:${'1'.repeat(64)}`, manifestHash: `sha256:${'2'.repeat(64)}`, resourceHash: `sha256:${'3'.repeat(64)}`,
+      planDigest: 'd'.repeat(64), idempotencyKey: 'b'.repeat(64), deadlineAt: new Date(Date.now() + 10_000).toISOString(), signal: new AbortController().signal, grantRefs: ['grant-cloud'], writeEffect: true,
+      input: {
+        target: 'nas-cdn.jacksonz.cn', certificateName: 'GCAC-existing',
+        credential: { secretRefs: { accessKeyId: 'secret://cloud/access-key-id#current', accessKeySecret: 'secret://cloud/access-key-secret#current' } },
+        leafPem: '-----BEGIN CERTIFICATE-----\nSAME-LEAF\n-----END CERTIFICATE-----',
+        privateKeyPem: '-----BEGIN PRIVATE KEY-----\nPRIVATE-KEY-MATERIAL\n-----END PRIVATE KEY-----',
+      },
+    }, {
+      async call(method, input) {
+        if (method === 'crypto.hmac') return { ok: true, data: { signatureBase64: 'fixture-signature', publicValue: 'fixture-access-key-id' } };
+        if (method !== 'http.request') throw new Error(`unexpected host method ${method}`);
+        const url = String(input.url);
+        const signedUrl = new URL(url);
+        const parameters = signedUrl.search ? signedUrl.searchParams : new URLSearchParams(String(input.body));
+        requests.push({ url, parameters });
+        if (requests.length === 1) return { ok: true, data: { statusCode: 400, body: { Code: 'CertNameAlreadyExists', RequestId: 'request-upload-conflict' } } };
+        if (requests.length === 2) return { ok: true, data: { statusCode: 200, body: { CertName: 'GCAC-existing-bbbbbbbbbbbb', CertId: 8089870, Cert: '-----BEGIN CERTIFICATE-----\r\nSAME-LEAF\r\n-----END CERTIFICATE-----', RequestId: 'request-certificate-detail' } } };
+        return { ok: true, data: { statusCode: 200, body: { RequestId: 'request-reuse-success' } } };
+      },
+    });
+
+    assert.equal(result.success, true);
+    assert.equal(requests.length, 3);
+    assert.equal(requests[0]?.parameters.get('CertType'), 'upload');
+    assert.equal(requests[0]?.parameters.get('CertName'), 'GCAC-existing-bbbbbbbbbbbb');
+    assert.equal(new URL(requests[0]!.url).search, '');
+    assert.equal(requests[1]?.parameters.get('Action'), 'DescribeCdnCertificateDetail');
+    assert.equal(requests[1]?.parameters.get('CertName'), 'GCAC-existing-bbbbbbbbbbbb');
+    assert.equal(requests[2]?.parameters.get('Action'), 'SetCdnDomainSSLCertificate');
+    assert.equal(requests[2]?.parameters.get('CertType'), 'cas');
+    assert.equal(requests[2]?.parameters.get('CertId'), '8089870');
+    assert.equal(requests[2]?.parameters.get('SSLPri'), null);
+    assert.notEqual(requests[0]?.url, requests[1]?.url);
+    assert.notEqual(requests[1]?.url, requests[2]?.url);
+    assert.equal((result.output as Record<string, unknown>).requestId, 'request-reuse-success');
+  } finally {
+    for (const key of envKeys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
+});
+
+test('阿里云 CDN 不复用同名但内容不同的证书', async () => {
+  const envKeys = ['GCAC_PLUGIN_VERSION_ID', 'GCAC_PLUGIN_PACKAGE_HASH', 'GCAC_PLUGIN_MANIFEST_HASH', 'GCAC_PLUGIN_RESOURCE_HASH'];
+  const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  Object.assign(process.env, {
+    GCAC_PLUGIN_VERSION_ID: pluginVersionId,
+    GCAC_PLUGIN_PACKAGE_HASH: `sha256:${'1'.repeat(64)}`,
+    GCAC_PLUGIN_MANIFEST_HASH: `sha256:${'2'.repeat(64)}`,
+    GCAC_PLUGIN_RESOURCE_HASH: `sha256:${'3'.repeat(64)}`,
+  });
+  let httpCallCount = 0;
+  try {
+    const executor = createPluginRunnerExecutor();
+    const result = await executor.execute({
+      pluginVersionId, pluginId: 'cloud.aliyun', pluginVersion, capability: 'cloud.service.execute', actionId: 'cloud.service.execute.v1', actionContractVersion: 'v1',
+      packageHash: `sha256:${'1'.repeat(64)}`, manifestHash: `sha256:${'2'.repeat(64)}`, resourceHash: `sha256:${'3'.repeat(64)}`,
+      planDigest: 'd'.repeat(64), idempotencyKey: 'aliyun-deploy-name-collision', deadlineAt: new Date(Date.now() + 10_000).toISOString(), signal: new AbortController().signal, grantRefs: ['grant-cloud'], writeEffect: true,
+      input: {
+        target: 'nas-cdn.jacksonz.cn', certificateName: 'GCAC-collision',
+        credential: { secretRefs: { accessKeyId: 'secret://cloud/access-key-id#current', accessKeySecret: 'secret://cloud/access-key-secret#current' } },
+        leafPem: '-----BEGIN CERTIFICATE-----\nEXPECTED-LEAF\n-----END CERTIFICATE-----',
+        privateKeyPem: '-----BEGIN PRIVATE KEY-----\nPRIVATE-KEY-MATERIAL\n-----END PRIVATE KEY-----',
+      },
+    }, {
+      async call(method) {
+        if (method === 'crypto.hmac') return { ok: true, data: { signatureBase64: 'fixture-signature', publicValue: 'fixture-access-key-id' } };
+        if (method !== 'http.request') throw new Error(`unexpected host method ${method}`);
+        httpCallCount += 1;
+        if (httpCallCount === 1) return { ok: true, data: { statusCode: 400, body: { Code: 'CertNameAlreadyExists', RequestId: 'request-upload-conflict' } } };
+        return { ok: true, data: { statusCode: 200, body: { CertId: 8089870, Cert: '-----BEGIN CERTIFICATE-----\nDIFFERENT-LEAF\n-----END CERTIFICATE-----', RequestId: 'request-certificate-detail' } } };
+      },
+    });
+
+    assert.equal(result.success, false);
+    assert.equal(httpCallCount, 2);
+    assert.equal((result.error as Record<string, unknown>).code, 'CLOUD_WRITE_FAILED');
+    assert.match(String((result.error as Record<string, unknown>).message), /同名但内容不同/);
   } finally {
     for (const key of envKeys) {
       if (previous[key] === undefined) delete process.env[key];
@@ -126,17 +240,16 @@ test('阿里云 CDN 证书更新在私钥缺失时失败关闭', async () => {
   const envKeys = ['GCAC_PLUGIN_VERSION_ID', 'GCAC_PLUGIN_PACKAGE_HASH', 'GCAC_PLUGIN_MANIFEST_HASH', 'GCAC_PLUGIN_RESOURCE_HASH'];
   const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
   Object.assign(process.env, {
-    GCAC_PLUGIN_VERSION_ID: 'cloud.aliyun:2.0.35', GCAC_PLUGIN_PACKAGE_HASH: `sha256:${'1'.repeat(64)}`, GCAC_PLUGIN_MANIFEST_HASH: `sha256:${'2'.repeat(64)}`, GCAC_PLUGIN_RESOURCE_HASH: `sha256:${'3'.repeat(64)}`,
+    GCAC_PLUGIN_VERSION_ID: pluginVersionId, GCAC_PLUGIN_PACKAGE_HASH: `sha256:${'1'.repeat(64)}`, GCAC_PLUGIN_MANIFEST_HASH: `sha256:${'2'.repeat(64)}`, GCAC_PLUGIN_RESOURCE_HASH: `sha256:${'3'.repeat(64)}`,
   });
   try {
     const executor = createPluginRunnerExecutor();
     const result = await executor.execute({
-      pluginVersionId: 'cloud.aliyun:2.0.35', pluginId: 'cloud.aliyun', pluginVersion: '2.0.35', capability: 'certificate.deploy', actionId: 'certificate.deploy.v1', actionContractVersion: 'v1', packageHash: `sha256:${'1'.repeat(64)}`, manifestHash: `sha256:${'2'.repeat(64)}`, resourceHash: `sha256:${'3'.repeat(64)}`,
+      pluginVersionId, pluginId: 'cloud.aliyun', pluginVersion, capability: 'cloud.service.execute', actionId: 'cloud.service.execute.v1', actionContractVersion: 'v1', packageHash: `sha256:${'1'.repeat(64)}`, manifestHash: `sha256:${'2'.repeat(64)}`, resourceHash: `sha256:${'3'.repeat(64)}`,
       planDigest: 'd'.repeat(64), idempotencyKey: 'aliyun-deploy-missing-key', deadlineAt: new Date(Date.now() + 10_000).toISOString(), signal: new AbortController().signal, grantRefs: ['grant-cloud'], writeEffect: true,
-      input: { cloudServiceRef: 'caa-fixture', target: 'nas-cdn.jacksonz.cn', credential: { secretRefs: { accessKeyId: 'secret://cloud/access-key-id#current', accessKeySecret: 'secret://cloud/access-key-secret#current' } }, artifact: { outputs: { leafPem: '-----BEGIN CERTIFICATE-----\nLEAF\n-----END CERTIFICATE-----' } } },
+      input: { target: 'nas-cdn.jacksonz.cn', certificateName: 'GCAC-jacksonz', credential: { secretRefs: { accessKeyId: 'secret://cloud/access-key-id#current', accessKeySecret: 'secret://cloud/access-key-secret#current' } }, leafPem: '-----BEGIN CERTIFICATE-----\nLEAF\n-----END CERTIFICATE-----' },
     }, {
       async call(method) {
-        if (method === 'cloudService.get') return { ok: true, data: { providerKey: 'cloud.aliyun', scope: { endpoint: 'https://cdn.aliyuncs.com' }, status: 'ACTIVE' } };
         throw new Error(`unexpected host method ${method}`);
       },
     });
@@ -156,19 +269,18 @@ test('阿里云 CDN 写入错误不会回显私钥', async () => {
   const envKeys = ['GCAC_PLUGIN_VERSION_ID', 'GCAC_PLUGIN_PACKAGE_HASH', 'GCAC_PLUGIN_MANIFEST_HASH', 'GCAC_PLUGIN_RESOURCE_HASH'];
   const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
   Object.assign(process.env, {
-    GCAC_PLUGIN_VERSION_ID: 'cloud.aliyun:2.0.35', GCAC_PLUGIN_PACKAGE_HASH: `sha256:${'1'.repeat(64)}`, GCAC_PLUGIN_MANIFEST_HASH: `sha256:${'2'.repeat(64)}`, GCAC_PLUGIN_RESOURCE_HASH: `sha256:${'3'.repeat(64)}`,
+    GCAC_PLUGIN_VERSION_ID: pluginVersionId, GCAC_PLUGIN_PACKAGE_HASH: `sha256:${'1'.repeat(64)}`, GCAC_PLUGIN_MANIFEST_HASH: `sha256:${'2'.repeat(64)}`, GCAC_PLUGIN_RESOURCE_HASH: `sha256:${'3'.repeat(64)}`,
   });
   try {
     const executor = createPluginRunnerExecutor();
     const result = await executor.execute({
-      pluginVersionId: 'cloud.aliyun:2.0.35', pluginId: 'cloud.aliyun', pluginVersion: '2.0.35', capability: 'certificate.deploy', actionId: 'certificate.deploy.v1', actionContractVersion: 'v1', packageHash: `sha256:${'1'.repeat(64)}`, manifestHash: `sha256:${'2'.repeat(64)}`, resourceHash: `sha256:${'3'.repeat(64)}`,
+      pluginVersionId, pluginId: 'cloud.aliyun', pluginVersion, capability: 'cloud.service.execute', actionId: 'cloud.service.execute.v1', actionContractVersion: 'v1', packageHash: `sha256:${'1'.repeat(64)}`, manifestHash: `sha256:${'2'.repeat(64)}`, resourceHash: `sha256:${'3'.repeat(64)}`,
       planDigest: 'd'.repeat(64), idempotencyKey: 'aliyun-deploy-vendor-error', deadlineAt: new Date(Date.now() + 10_000).toISOString(), signal: new AbortController().signal, grantRefs: ['grant-cloud'], writeEffect: true,
-      input: { cloudServiceRef: 'caa-fixture', target: 'nas-cdn.jacksonz.cn', credential: { secretRefs: { accessKeyId: 'secret://cloud/access-key-id#current', accessKeySecret: 'secret://cloud/access-key-secret#current' } }, artifact: { outputs: { leafPem: '-----BEGIN CERTIFICATE-----\nLEAF\n-----END CERTIFICATE-----', privateKeyPem: '-----BEGIN PRIVATE KEY-----\nPRIVATE-KEY-MATERIAL\n-----END PRIVATE KEY-----' } } },
+      input: { target: 'nas-cdn.jacksonz.cn', certificateName: 'GCAC-jacksonz', credential: { secretRefs: { accessKeyId: 'secret://cloud/access-key-id#current', accessKeySecret: 'secret://cloud/access-key-secret#current' } }, leafPem: '-----BEGIN CERTIFICATE-----\nLEAF\n-----END CERTIFICATE-----', privateKeyPem: '-----BEGIN PRIVATE KEY-----\nPRIVATE-KEY-MATERIAL\n-----END PRIVATE KEY-----' },
     }, {
       async call(method) {
-        if (method === 'cloudService.get') return { ok: true, data: { providerKey: 'cloud.aliyun', scope: { endpoint: 'https://cdn.aliyuncs.com' }, status: 'ACTIVE' } };
         if (method === 'crypto.hmac') return { ok: true, data: { signatureBase64: 'fixture-signature', publicValue: 'fixture-access-key-id' } };
-        if (method === 'http.request') return { ok: true, data: { statusCode: 400, body: { Code: 'InvalidCertificate', Message: 'certificate rejected' } } };
+        if (method === 'http.request') return { ok: true, data: { statusCode: 400, body: { Code: 'InvalidCertificate', RequestId: 'request-error-fixture', Message: `${'vendor diagnostic '.repeat(600)}PRIVATE-KEY-MATERIAL fixture-access-key-id` } } };
         throw new Error(`unexpected host method ${method}`);
       },
     });
@@ -176,7 +288,43 @@ test('阿里云 CDN 写入错误不会回显私钥', async () => {
     const error = result.error as Record<string, unknown>;
     assert.equal(error.code, 'CLOUD_WRITE_FAILED');
     assert.match(String(error.message), /InvalidCertificate/);
+    assert.match(String(error.message), /request-error-fixture/);
+    assert.ok(String(error.message).length <= 512);
     assert.equal(String(error.message).includes('PRIVATE-KEY-MATERIAL'), false);
+    assert.equal(String(error.message).includes('fixture-access-key-id'), false);
+    assert.equal(String(error.message).includes('vendor diagnostic'), false);
+  } finally {
+    for (const key of envKeys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
+});
+
+test('阿里云 CDN 写入连接中断时返回 UNKNOWN，避免把可能成功的请求误报为失败', async () => {
+  const envKeys = ['GCAC_PLUGIN_VERSION_ID', 'GCAC_PLUGIN_PACKAGE_HASH', 'GCAC_PLUGIN_MANIFEST_HASH', 'GCAC_PLUGIN_RESOURCE_HASH'];
+  const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  Object.assign(process.env, {
+    GCAC_PLUGIN_VERSION_ID: pluginVersionId, GCAC_PLUGIN_PACKAGE_HASH: `sha256:${'1'.repeat(64)}`, GCAC_PLUGIN_MANIFEST_HASH: `sha256:${'2'.repeat(64)}`, GCAC_PLUGIN_RESOURCE_HASH: `sha256:${'3'.repeat(64)}`,
+  });
+  try {
+    const executor = createPluginRunnerExecutor();
+    const result = await executor.execute({
+      pluginVersionId, pluginId: 'cloud.aliyun', pluginVersion, capability: 'cloud.service.execute', actionId: 'cloud.service.execute.v1', actionContractVersion: 'v1', packageHash: `sha256:${'1'.repeat(64)}`, manifestHash: `sha256:${'2'.repeat(64)}`, resourceHash: `sha256:${'3'.repeat(64)}`,
+      planDigest: 'd'.repeat(64), idempotencyKey: 'aliyun-deploy-unknown', deadlineAt: new Date(Date.now() + 10_000).toISOString(), signal: new AbortController().signal, grantRefs: ['grant-cloud'], writeEffect: true,
+      input: { target: 'nas-cdn.jacksonz.cn', certificateName: 'GCAC-jacksonz', credential: { secretRefs: { accessKeyId: 'secret://cloud/access-key-id#current', accessKeySecret: 'secret://cloud/access-key-secret#current' } }, leafPem: '-----BEGIN CERTIFICATE-----\nLEAF\n-----END CERTIFICATE-----', privateKeyPem: '-----BEGIN PRIVATE KEY-----\nPRIVATE-KEY-MATERIAL\n-----END PRIVATE KEY-----' },
+    }, {
+      async call(method) {
+        if (method === 'crypto.hmac') return { ok: true, data: { signatureBase64: 'fixture-signature', publicValue: 'fixture-access-key-id' } };
+        if (method === 'http.request') throw new Error('socket closed');
+        throw new Error(`unexpected host method ${method}`);
+      },
+    });
+    assert.equal(result.success, false);
+    assert.equal(result.status, 'UNKNOWN');
+    const error = result.error as Record<string, unknown>;
+    assert.equal(error.code, 'CLOUD_WRITE_UNKNOWN');
+    assert.equal(error.mayBeUnknown, true);
   } finally {
     for (const key of envKeys) {
       if (previous[key] === undefined) delete process.env[key];
@@ -250,7 +398,7 @@ test('标准资源声明的证书端点字段会原样保留，供宿主投影 M
     kind: 'CloudServiceResource',
     stableKey: 'cloud.aliyun:cdn.edge:fixture-endpoint',
     pluginId: 'cloud.aliyun',
-    pluginVersionId: 'cloud.aliyun:2.0.35',
+    pluginVersionId,
     provider: 'cloud.aliyun',
     resourceId: 'fixture-endpoint',
     resourceType: 'cdn.edge',

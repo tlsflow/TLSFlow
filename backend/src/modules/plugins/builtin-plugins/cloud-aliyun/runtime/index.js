@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,8 +12,12 @@ const PROVIDER = 'cloud.aliyun';
 const SIGNATURE_ALGORITHM = 'ALIYUN-RPC-HMAC-SHA1';
 const CAPABILITIES = Object.freeze(packageManifest.capabilities.map((item) => item.key));
 const PERMISSIONS = Object.freeze([...packageManifest.permissions]);
-const OPERATION_BY_CAPABILITY = Object.freeze({ 'cloud.service.connection-test': 'connection-test', 'cloud.service.discover': 'discover', 'certificate.deploy': 'certificate.deploy' });
-const WRITE_CAPABILITIES = new Set(['certificate.deploy']);
+const OPERATION_BY_CAPABILITY = Object.freeze({
+  'cloud.service.connection-test': 'connection-test',
+  'cloud.service.discover': 'discover',
+  'cloud.service.execute': 'certificate.deploy',
+});
+const WRITE_CAPABILITIES = new Set(['cloud.service.execute']);
 const HASH_PATTERN = /^sha256:[0-9a-f]{64}$/;
 
 function readPackageResource(resourcePath) {
@@ -62,8 +66,10 @@ async function execute(context, hostApi, descriptor) {
     const grantId = requiredGrantRef(grantRefs[0]);
     const idempotencyKey = requiredIdempotencyKey(context.idempotencyKey);
     const credential = resolveCredential(input.credential);
+    if (context.capability === 'cloud.service.execute') {
+      return await deployCdnCertificate(hostApi, credential, input, idempotencyKey, grantId, grantRefs);
+    }
     const service = await hostCloudServiceGet(hostApi, { cloudServiceRef: requiredIdentifier(input.cloudServiceRef, 'cloudServiceRef') }, grantRefs);
-    if (context.capability === 'certificate.deploy') return await deployCertificate(hostApi, service, credential, input, idempotencyKey, grantId, grantRefs);
     const requestInput = record(input.request, 'input.request');
     const responses = [];
     for (const requestItem of normalizeRequestInputs(requestInput)) {
@@ -343,14 +349,15 @@ async function signRequest(hostApi, service, secretRefs, requestInput, body, ide
   const timestamp = aliTimestamp(requestInput.timestamp ?? new Date().toISOString());
   const query = sanitizeQuery(requestInput.query);
   const form = requestInput.form === undefined ? undefined : sanitizeForm(requestInput.form);
-  const bodyText = form ? canonicalQuery(form) : stableJson(body);
+  const bodyText = form ? undefined : stableJson(body);
   const publicValuePlaceholder = '__GCAC_ALIYUN_ACCESS_KEY_ID__';
   const params = {
     Action: action,
     AccessKeyId: publicValuePlaceholder,
     Format: 'JSON',
     SignatureMethod: 'HMAC-SHA1',
-    SignatureNonce: idempotencyKey,
+    // 中文说明：SignatureNonce 是厂商防重放随机数，不能复用宿主的业务幂等键。
+    SignatureNonce: randomUUID(),
     SignatureVersion: '1.0',
     // 中文说明：阿里云 RPC 公共参数名称是 Timestamp，不能使用签名算法自定义字段。
     Timestamp: timestamp,
@@ -371,15 +378,26 @@ async function signRequest(hostApi, service, secretRefs, requestInput, body, ide
   }, grantRefs);
   params.AccessKeyId = requiredCredential(signature.publicValue, 'publicValue');
   params.Signature = requiredCredential(signature.signatureBase64, 'signatureBase64');
-  const wireParams = form ? Object.fromEntries(Object.entries(params).filter(([key]) => !Object.hasOwn(form, key))) : params;
-  return { provider: PLUGIN_ID, algorithm: SIGNATURE_ALGORITHM, method, url: `${endpoint.replace(/\/$/, '')}/?${canonicalQuery(wireParams)}`, path: '/', operationPath: url.pathname, query: params, headers: { host: url.host, 'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json', 'x-gcac-request-nonce': idempotencyKey }, signedHeaders: ['content-type', 'host'], body: bodyText };
+  // 中文说明：阿里云 RPC 的 POST 表单必须把公共参数、业务参数和 Signature 放在同一正文中。
+  // URL 查询串与正文拆分即使使用同一待签名集合，服务端也不会按相同方式验签。
+  const requestUrl = form
+    ? `${endpoint.replace(/\/$/, '')}/`
+    : `${endpoint.replace(/\/$/, '')}/?${canonicalQuery(params)}`;
+  return { provider: PLUGIN_ID, algorithm: SIGNATURE_ALGORITHM, method, url: requestUrl, path: '/', operationPath: url.pathname, query: params, headers: { host: url.host, 'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json', 'x-gcac-request-nonce': idempotencyKey }, signedHeaders: ['content-type', 'host'], body: form ? canonicalQuery(params) : bodyText };
 }
 
-async function deployCertificate(hostApi, service, secretRefs, input, idempotencyKey, grantId, grantRefs) {
+async function deployCdnCertificate(hostApi, secretRefs, input, idempotencyKey, grantId, grantRefs) {
   const target = requiredDomainName(input.target ?? input.domainName);
-  const artifact = await readCertificateArtifact(hostApi, input.artifact, grantRefs, grantId);
-  const certificateName = requiredCertificateName(input.certificateName ?? `GCAC-${artifact.fingerprint ?? idempotencyKey.slice(0, 16)}`);
-  const request = await signRequest(hostApi, service, secretRefs, {
+  // 中文说明：宿主提供通用证书资源名，插件再按阿里云“账户内名称唯一”的规则附加版本指纹。
+  // 不同证书版本因此天然成为不同厂商资源，同一版本重试仍得到完全相同的名称。
+  const certificateName = versionedCertificateName(requiredCertificateName(input.certificateName), idempotencyKey);
+  const leafPem = requiredPem(input.leafPem, 'leafPem', 'CERTIFICATE');
+  const privateKeyPem = requiredPem(input.privateKeyPem, 'privateKeyPem', 'PRIVATE KEY');
+  const orderedChainPem = input.orderedChainPem === undefined
+    ? ''
+    : requiredPem(input.orderedChainPem, 'orderedChainPem', 'CERTIFICATE');
+  const certificatePem = `${leafPem}${orderedChainPem ? `\n${orderedChainPem}` : ''}`;
+  const uploadRequest = await signRequest(hostApi, { scope: { endpoint: 'https://cdn.aliyuncs.com' } }, secretRefs, {
     uri: '/',
     method: 'POST',
     action: 'SetCdnDomainSSLCertificate',
@@ -389,40 +407,110 @@ async function deployCertificate(hostApi, service, secretRefs, input, idempotenc
       SSLProtocol: 'on',
       CertType: 'upload',
       CertName: certificateName,
-      SSLPub: artifact.leafPem + (artifact.orderedChainPem ? `\n${artifact.orderedChainPem}` : ''),
-      SSLPri: artifact.privateKeyPem,
+      SSLPub: certificatePem,
+      SSLPri: privateKeyPem,
     },
   }, {}, idempotencyKey, 'certificate.deploy', grantId, grantRefs);
-  const response = await hostHttpRequest(hostApi, request, grantRefs);
-  const code = statusCode(response);
-  const body = responseBody(response);
+  let response = await hostWriteHttpRequest(hostApi, uploadRequest, grantRefs);
+  let code = statusCode(response);
+  let body = responseBody(response);
+  const vendorCode = safeVendorIdentifier(body.Code ?? body.code);
+  if ((code < 200 || code >= 300 || vendorCode) && vendorCode === 'CertNameAlreadyExists') {
+    // 中文说明：阿里云把自定义上传证书保存为账号级资源，重试同一证书时不能再次上传同名资源。
+    // 先读取并核验证书内容，再通过 CertId 复用，既保持幂等，也避免误绑同名异证书。
+    const existingCertificate = await readCdnCertificateByName(
+      hostApi,
+      secretRefs,
+      certificateName,
+      idempotencyKey,
+      grantId,
+      grantRefs,
+    );
+    if (!sameLeafCertificate(existingCertificate.Cert, leafPem)) {
+      throw contractError('CLOUD_WRITE_FAILED', '阿里云 CDN 已存在同名但内容不同的证书，拒绝自动复用');
+    }
+    const certificateId = requiredCertificateId(existingCertificate.CertId);
+    const reuseRequest = await signRequest(hostApi, { scope: { endpoint: 'https://cdn.aliyuncs.com' } }, secretRefs, {
+      uri: '/',
+      method: 'POST',
+      action: 'SetCdnDomainSSLCertificate',
+      apiVersion: '2018-05-10',
+      // 中文说明：复用请求不包含私钥，使用签名查询参数让 URL 表达完整操作。
+      // 宿主以 URL 作为 network.http 幂等对象，因此不能与首次上传共用裸端点 URL。
+      query: {
+        DomainName: target,
+        SSLProtocol: 'on',
+        CertType: 'cas',
+        CertId: certificateId,
+      },
+    }, {}, idempotencyKey, 'certificate.deploy', grantId, grantRefs);
+    response = await hostWriteHttpRequest(hostApi, reuseRequest, grantRefs);
+    code = statusCode(response);
+    body = responseBody(response);
+  }
   if (code < 200 || code >= 300 || typeof body.Code === 'string' || typeof body.code === 'string') {
-    const vendorCode = typeof body.Code === 'string' ? body.Code : typeof body.code === 'string' ? body.code : '';
-    const vendorMessage = typeof body.Message === 'string' ? body.Message : typeof body.message === 'string' ? body.message : '';
-    throw contractError('CLOUD_WRITE_FAILED', `阿里云 CDN 证书更新失败${vendorCode ? `：${vendorCode}${vendorMessage ? ` ${vendorMessage}` : ''}` : ''}`);
+    // 中文说明：厂商 Message 可能回显完整待签名文本，其中包含证书和凭据公开标识，禁止透传。
+    const failedVendorCode = safeVendorIdentifier(body.Code ?? body.code);
+    const requestId = safeVendorIdentifier(body.RequestId ?? body.requestId);
+    const detail = [failedVendorCode, requestId ? `RequestId=${requestId}` : ''].filter(Boolean).join('，');
+    throw contractError('CLOUD_WRITE_FAILED', `阿里云 CDN 证书更新失败${detail ? `：${detail}` : ''}`);
   }
-  return successResult({ provider: PROVIDER, operation: 'certificate.deploy', signatureAlgorithm: SIGNATURE_ALGORITHM, signatureVerified: response.signatureVerified === true, status: 'ACCEPTED', domainName: target, certificateName, ...(typeof body.RequestId === 'string' ? { requestId: body.RequestId } : {}) });
+  const requestId = requiredRequestId(body.RequestId);
+  return successResult({
+    provider: PROVIDER,
+    operation: 'certificate.deploy',
+    status: 'ACCEPTED',
+    domainName: target,
+    certificateName,
+    requestId,
+  }, { provider: PROVIDER, operation: 'SetCdnDomainSSLCertificate', requestId, domainName: target });
 }
 
-async function readCertificateArtifact(hostApi, value, grantRefs, grantId) {
-  const artifact = record(value, 'input.artifact');
-  if (artifact.artifactRef !== undefined) {
-    const ref = requiredArtifactRef(artifact.artifactRef);
-    await hostData(hostApi, () => hostApi.call('artifact.grant.read', { grantId, artifactRef: ref }, grantRefs));
+async function readCdnCertificateByName(hostApi, secretRefs, certificateName, idempotencyKey, grantId, grantRefs) {
+  const request = await signRequest(hostApi, { scope: { endpoint: 'https://cdn.aliyuncs.com' } }, secretRefs, {
+    uri: '/',
+    method: 'POST',
+    action: 'DescribeCdnCertificateDetail',
+    apiVersion: '2018-05-10',
+    // 中文说明：查询请求使用签名查询参数，形成独立的宿主 HTTP 幂等对象。
+    query: { CertName: certificateName },
+  }, {}, idempotencyKey, 'certificate.deploy', grantId, grantRefs);
+  const response = await hostHttpRequest(hostApi, request, grantRefs);
+  const body = responseBody(response);
+  if (statusCode(response) < 200 || statusCode(response) >= 300 || typeof body.Code === 'string' || typeof body.code === 'string') {
+    const vendorCode = safeVendorIdentifier(body.Code ?? body.code);
+    const requestId = safeVendorIdentifier(body.RequestId ?? body.requestId);
+    const detail = [vendorCode, requestId ? `RequestId=${requestId}` : ''].filter(Boolean).join('，');
+    throw contractError('CLOUD_WRITE_FAILED', `阿里云 CDN 已有证书查询失败${detail ? `：${detail}` : ''}`);
   }
-  const outputs = record(artifact.outputs, 'input.artifact.outputs');
-  const leafPem = requiredPem(outputValue(outputs.leafPem), 'leafPem', 'CERTIFICATE');
-  const privateKeyPem = requiredPem(outputValue(outputs.privateKeyPem), 'privateKeyPem', 'PRIVATE KEY');
-  const orderedChainPem = outputs.orderedChainPem === undefined ? '' : requiredPem(outputValue(outputs.orderedChainPem), 'orderedChainPem', 'CERTIFICATE');
-  const fingerprint = typeof outputValue(outputs.fingerprintSha256) === 'string' ? outputValue(outputs.fingerprintSha256).replace(/[^a-f0-9]/gi, '').slice(0, 32) : '';
-  return { leafPem, privateKeyPem, orderedChainPem, fingerprint };
+  return body;
 }
 
-function outputValue(value) { return typeof value === 'string' ? value : value && typeof value === 'object' && !Array.isArray(value) && typeof value.content === 'string' ? value.content : undefined; }
+function sameLeafCertificate(existingPem, expectedPem) {
+  const existingBody = firstCertificateBody(existingPem);
+  const expectedBody = firstCertificateBody(expectedPem);
+  return existingBody !== '' && existingBody === expectedBody;
+}
+
+function firstCertificateBody(value) {
+  if (typeof value !== 'string') return '';
+  const match = /-----BEGIN\s*CERTIFICATE-----([\s\S]*?)-----END\s*CERTIFICATE-----/.exec(value);
+  return match ? match[1].replace(/\s/g, '') : '';
+}
+
 function requiredPem(value, name, marker) { if (typeof value !== 'string' || !(value.includes(`-----BEGIN ${marker}`) || (marker === 'PRIVATE KEY' && value.includes('-----BEGIN RSA PRIVATE KEY')))) throw contractError('CLOUD_ARTIFACT_INVALID', `证书 Artifact 的 ${name} 缺失或格式无效`); return value.trim(); }
-function requiredArtifactRef(value) { if (typeof value !== 'string' || !/^artifact:\/\/[A-Za-z0-9._:/#-]{1,512}$/.test(value)) throw contractError('CLOUD_ARTIFACT_INVALID', '证书 Artifact 引用无效'); return value; }
 function requiredDomainName(value) { if (typeof value !== 'string' || !/^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/.test(value.trim())) throw contractError('CLOUD_INPUT_INVALID', 'CDN 域名无效'); return value.trim().toLowerCase(); }
 function requiredCertificateName(value) { if (typeof value !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(value)) throw contractError('CLOUD_INPUT_INVALID', '证书名称无效'); return value; }
+function versionedCertificateName(baseName, idempotencyKey) {
+  const normalizedKey = String(idempotencyKey).trim().replace(/^sha256:/i, '');
+  const suffix = /^[a-f0-9]{64}$/i.test(normalizedKey)
+    ? normalizedKey.slice(0, 12).toLowerCase()
+    : createHash('sha256').update(normalizedKey).digest('hex').slice(0, 12);
+  const prefix = baseName.slice(0, 128 - suffix.length - 1).replace(/[-_.]+$/, '');
+  return `${prefix || 'certificate'}-${suffix}`;
+}
+function requiredCertificateId(value) { const normalized = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : ''; if (!/^\d{1,32}$/.test(normalized)) throw contractError('CLOUD_WRITE_FAILED', '阿里云 CDN 已有证书响应缺少有效 CertId'); return normalized; }
+function requiredRequestId(value) { if (typeof value !== 'string' || !value.trim() || value.length > 512) throw contractError('CLOUD_WRITE_FAILED', '阿里云 CDN 证书更新响应缺少 RequestId'); return value.trim(); }
 function sanitizeForm(value) { const form = record(value, 'request.form'); const result = {}; for (const [key, item] of Object.entries(form)) { if (!/^[A-Za-z0-9_.-]{1,128}$/.test(key) || typeof item !== 'string' || item.length > 1024 * 1024) throw contractError('CLOUD_INPUT_INVALID', '请求表单参数无效'); result[key] = item; } return result; }
 
 function normalizeRequestInputs(requestInput) {
@@ -451,6 +539,26 @@ function hostHttpRequest(hostApi, input, grantRefs) {
   return hostData(hostApi, () => hostApi.call('http.request', request, grantRefs));
 }
 
+async function hostWriteHttpRequest(hostApi, input, grantRefs) {
+  if (!hostApi || typeof hostApi.call !== 'function') throw hostError('Host API 不可用');
+  const request = {
+    url: input.url,
+    method: input.method,
+    headers: input.headers,
+    ...(input.body !== undefined ? { body: input.body } : {}),
+  };
+  let result;
+  try {
+    result = await hostApi.call('http.request', request, grantRefs);
+  } catch {
+    throw unknownWriteError('阿里云 CDN 写入请求结果未知');
+  }
+  if (!result || result.ok !== true || !result.data || typeof result.data !== 'object' || Array.isArray(result.data)) {
+    throw unknownWriteError('阿里云 CDN 写入请求未返回有效回执');
+  }
+  return result.data;
+}
+
 function resolveCredential(value) {
   const credential = record(value, 'input.credential');
   if (credential.secretRefs !== undefined) {
@@ -464,8 +572,8 @@ function resolveCredential(value) {
   return { accessKeyId: legacyRef, accessKeySecret: legacyRef };
 }
 
-function successResult(output) { return { success: true, status: 'SUCCESS', output, warnings: [] }; }
-function failureResult(error) { const item = error && typeof error === 'object' ? error : {}; const code = typeof item.code === 'string' ? item.code : 'CLOUD_PLUGIN_FAILED'; return { success: false, status: 'FAILED', output: {}, warnings: [], error: { code, message: typeof item.safeMessage === 'string' ? item.safeMessage : 'Cloud 插件执行失败', retryable: item.retryable === true, mayBeUnknown: false, secretRedacted: true } }; }
+function successResult(output, externalReceipt) { return { success: true, status: 'SUCCESS', output, ...(externalReceipt ? { externalReceipt } : {}), warnings: [] }; }
+function failureResult(error) { const item = error && typeof error === 'object' ? error : {}; const code = typeof item.code === 'string' ? item.code : 'CLOUD_PLUGIN_FAILED'; const mayBeUnknown = item.mayBeUnknown === true; return { success: false, status: mayBeUnknown ? 'UNKNOWN' : 'FAILED', output: {}, warnings: [], error: { code, message: safeErrorMessage(item.safeMessage), retryable: item.retryable === true, mayBeUnknown, secretRedacted: true } }; }
 function responseBody(response) { if (!response || typeof response !== 'object') return {}; if (response.body && typeof response.body === 'object' && !Array.isArray(response.body)) return response.body; if (typeof response.body === 'string') { try { return JSON.parse(response.body); } catch { return {}; } } return {}; }
 function statusCode(response) { return typeof response?.statusCode === 'number' && Number.isInteger(response.statusCode) ? response.statusCode : 0; }
 function requiredDescriptorEnv(name) { const value = process.env[name]?.trim(); if (!value || !/^[A-Za-z0-9._:-]{1,256}$/.test(value)) throw contractError('CLOUD_DESCRIPTOR_MISSING', `${name} 缺失或格式无效`); return value; }
@@ -481,10 +589,13 @@ function requiredEndpoint(value) { if (typeof value !== 'string' || !/^https:\/\
 function requiredPath(value) { if (typeof value !== 'string' || !value.startsWith('/') || value.includes('..') || value.length > 2048) throw contractError('CLOUD_INPUT_INVALID', '请求路径无效'); return value; }
 function requiredMethod(value) { if (typeof value !== 'string' || !['GET', 'POST'].includes(value.toUpperCase())) throw contractError('CLOUD_INPUT_INVALID', '请求方法不在固定集合'); return value.toUpperCase(); }
 function sanitizeQuery(value) { if (value === undefined) return {}; const query = record(value, 'request.query'); const result = {}; for (const [key, item] of Object.entries(query)) { if (!/^[A-Za-z0-9_.-]{1,128}$/.test(key) || !['string', 'number', 'boolean'].includes(typeof item)) throw contractError('CLOUD_INPUT_INVALID', '请求查询参数无效'); result[key] = String(item); } return result; }
-function aliTimestamp(value) { if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) throw contractError('CLOUD_INPUT_INVALID', '请求时间戳无效'); return new Date(value).toISOString().replace(/\.000Z$/, 'Z'); }
-function canonicalQuery(query) { return Object.entries(query).sort(([left], [right]) => left.localeCompare(right)).map(([key, value]) => `${rfc3986(key)}=${rfc3986(String(value))}`).join('&'); }
+function aliTimestamp(value) { if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) throw contractError('CLOUD_INPUT_INVALID', '请求时间戳无效'); return new Date(value).toISOString().replace(/\.\d{3}Z$/, 'Z'); }
+function canonicalQuery(query) { return Object.entries(query).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([key, value]) => `${rfc3986(key)}=${rfc3986(String(value))}`).join('&'); }
+function safeVendorIdentifier(value) { return typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value.trim()) ? value.trim() : ''; }
+function safeErrorMessage(value) { const message = typeof value === 'string' && value.trim() ? value.trim() : 'Cloud 插件执行失败'; return message.slice(0, 512); }
 function rfc3986(value) { return encodeURIComponent(value).replace(/[!'()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`); }
 function stableJson(value) { if (value === null || typeof value !== 'object') return JSON.stringify(value); if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`; return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`; }
 function schemaHash(schema) { return `sha256:${createHash('sha256').update(stableJson(schema)).digest('hex')}`; }
 function contractError(code, safeMessage) { const error = new Error(safeMessage); error.code = code; error.safeMessage = safeMessage; error.retryable = false; error.mayBeUnknown = false; return error; }
 function hostError(safeMessage) { const error = contractError('CLOUD_HOST_CALL_FAILED', safeMessage); error.retryable = true; return error; }
+function unknownWriteError(safeMessage) { const error = contractError('CLOUD_WRITE_UNKNOWN', safeMessage); error.mayBeUnknown = true; return error; }
