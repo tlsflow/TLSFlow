@@ -65,6 +65,6 @@ export interface SystemNetworkHost { readonly hostname: string; readonly address
 export interface SystemNetworkSettings { readonly id: 'singleton'; readonly hosts: readonly SystemNetworkHost[]; readonly dnsServers: readonly string[]; readonly version: number; readonly updatedBy?: string; readonly createdAt: string; readonly updatedAt: string }
 export function getSystemNetworkSettings() { return apiClient.get<SystemNetworkSettings>(toClientPath('/api/v1/system/network-settings')) }
 export function updateSystemNetworkSettings(body: { hosts: readonly SystemNetworkHost[]; dnsServers: readonly string[]; version: number }) { return apiClient.request<SystemNetworkSettings>(toClientPath('/api/v1/system/network-settings'), { method: 'PUT', body }) }
-export type NetworkDiagnosticType = 'nslookup' | 'ping'
+export type NetworkDiagnosticType = 'nslookup' | 'ping' | 'telnet' | 'curl'
 export interface NetworkDiagnosticResult { readonly type: NetworkDiagnosticType; readonly target: string; readonly success: boolean; readonly output: string; readonly addresses?: readonly string[]; readonly durationMs: number }
-export function runSystemNetworkDiagnostic(type: NetworkDiagnosticType, target: string) { return apiClient.post<NetworkDiagnosticResult>(toClientPath('/api/v1/system/network-diagnostics'), { type, target }) }
+export function runSystemNetworkDiagnostic(type: NetworkDiagnosticType, target: string, options: { port?: number; protocol?: 'http' | 'https' } = {}) { return apiClient.post<NetworkDiagnosticResult>(toClientPath('/api/v1/system/network-diagnostics'), { type, target, ...options }) }
