@@ -1,0 +1,131 @@
+{
+  "apiVersion": "gcac.plugin-action-contract/v1",
+  "actionId": "cloud.service.execute.v1",
+  "capability": "cloud.service.execute",
+  "actionContractVersion": "v1",
+  "inputSchema": {
+    "type": "object",
+    "required": [
+      "cloudServiceRef",
+      "credential",
+      "request",
+      "certificate"
+    ],
+    "properties": {
+      "cloudServiceRef": {
+        "type": "string"
+      },
+      "credential": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "secretRefs"
+            ],
+            "properties": {
+              "secretRefs": {
+                "type": "object",
+                "required": [
+                  "accessKey",
+                  "secretKey"
+                ],
+                "properties": {
+                  "accessKey": {
+                    "type": "string",
+                    "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$"
+                  },
+                  "secretKey": {
+                    "type": "string",
+                    "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "secretRef"
+            ],
+            "properties": {
+              "secretRef": {
+                "type": "string",
+                "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "request": {
+        "type": "object",
+        "required": [
+          "uri"
+        ]
+      },
+      "certificate": {
+        "type": "object",
+        "required": [
+          "leafPem",
+          "privateKeyPem"
+        ],
+        "properties": {
+          "orderedChainPem": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1048576
+          }
+        }
+      },
+      "target": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 253
+      },
+      "certificateName": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": [
+      "provider",
+      "operation",
+      "status"
+    ],
+    "properties": {
+      "provider": {
+        "const": "cloud.baidu"
+      },
+      "operation": {
+        "const": "certificate.deploy"
+      },
+      "status": {
+        "enum": [
+          "ACCEPTED",
+          "SUCCEEDED",
+          "UNKNOWN"
+        ]
+      },
+      "certificateId": {
+        "type": "string"
+      },
+      "target": {
+        "type": "string"
+      }
+    }
+  },
+  "writeEffect": true,
+  "hostPermissions": [
+    "secret.resolve",
+    "crypto.hmac",
+    "crypto.public-identifier",
+    "network.http",
+    "cloud.service.get"
+  ]
+}

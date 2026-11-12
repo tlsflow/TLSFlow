@@ -1,0 +1,30 @@
+{
+  "protocol": "gcac.cloud-account-onboarding/v2",
+  "assetKind": "CLOUD_ACCOUNT",
+  "providerKey": "cloud.baidu",
+  "display": {
+    "nameKey": "plugin.cloud.baidu.name",
+    "descriptionKey": "plugin.cloud.baidu.description",
+    "logoResource": "logos/logo-square.svg"
+  },
+  "credentialContractResource": "credential-contracts/cloud-account.json",
+  "capabilities": {
+    "connectionTest": "cloud.service.connection-test",
+    "discover": "cloud.service.discover"
+  },
+  "submit": {
+    "target": "CLOUD_ACCOUNT_ASSET",
+    "scopeSchema": "cloud.baidu.cdn"
+  },
+  "projection": {
+    "apiVersion": "gcac.cloud-service/v1",
+    "resourceMapping": "baidu.cdn"
+  },
+  "defaults": {
+    "request": {
+      "method": "GET",
+      "uri": "/v2/domain",
+      "query": {}
+    }
+  }
+}

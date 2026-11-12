@@ -1,0 +1,138 @@
+{
+  "apiVersion": "gcac.workflow/v1",
+  "kind": "CurlSshWorkflow",
+  "metadata": {
+    "name": "cloud-baidu-certificate-deploy",
+    "category": "certificate",
+    "version": "3.0.7",
+    "platforms": [
+      "cloud"
+    ],
+    "updateMethods": [
+      "curl"
+    ],
+    "maintainer": "GCAC"
+  },
+  "inputContract": {
+    "apiVersion": "gcac.deployment-input/v1",
+    "variables": {
+      "cloudServiceRef": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "required",
+        "source": {
+          "kind": "binding"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "required_binding"
+      },
+      "target": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "runtime",
+        "source": {
+          "kind": "derived",
+          "resolver": "deployment_target_name"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "fixed"
+      },
+      "request": {
+        "type": "object",
+        "required": true,
+        "configurationMode": "required",
+        "source": {
+          "kind": "binding"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "required_binding"
+      },
+      "idempotencyKey": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "runtime",
+        "source": {
+          "kind": "system",
+          "key": "execution.idempotencyKey"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "fixed"
+      }
+    },
+    "connections": {},
+    "credentials": {
+      "cloud": {
+        "allowedKinds": [
+          "CLOUD_PROVIDER"
+        ],
+        "required": true,
+        "configurationMode": "required",
+        "lifecycle": "pre_execution"
+      }
+    },
+    "artifacts": {
+      "certificate": {
+        "kind": "certificate",
+        "required": true,
+        "configurationMode": "required",
+        "lifecycle": "runtime_injected",
+        "artifactContract": {
+          "outputs": {
+            "leafPem": {
+              "role": "public_certificate",
+              "required": true,
+              "format": "PEM"
+            },
+            "privateKeyPem": {
+              "role": "private_key",
+              "required": true,
+              "format": "PEM",
+              "sensitive": true
+            },
+            "orderedChainPem": {
+              "role": "certificate_chain",
+              "required": false,
+              "format": "PEM"
+            },
+            "fingerprintSha256": {
+              "role": "fingerprint_sha256",
+              "required": true
+            }
+          }
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "name": "deployCertificate",
+      "type": "plugin.action",
+      "stage": "install",
+      "pluginId": "cloud.baidu",
+      "capability": "cloud.service.execute",
+      "actionId": "cloud.service.execute.v1",
+      "actionContractVersion": "v1",
+      "input": {
+        "cloudServiceRef": "{{variables.cloudServiceRef}}",
+        "target": "{{variables.target}}",
+        "credential": {
+          "secretRefs": {
+            "accessKey": "{{credentials.cloud.secretRefs.accessKey}}",
+            "secretKey": "{{credentials.cloud.secretRefs.secretKey}}"
+          }
+        },
+        "request": "{{variables.request}}",
+        "certificate": {
+          "leafPem": "{{artifacts.certificate.outputs.leafPem}}",
+          "privateKeyPem": "{{artifacts.certificate.outputs.privateKeyPem}}",
+          "orderedChainPem": "{{artifacts.certificate.outputs.orderedChainPem}}"
+        }
+      },
+      "timeoutSeconds": 60,
+      "writeEffect": true,
+      "idempotencyKeyRef": "{{variables.idempotencyKey}}",
+      "inputSchemaSha256": "sha256:655c0af0d35b64f00bba8367d3fa6f92cea85bc420233cb01af266f8aa8855f6",
+      "outputSchemaSha256": "sha256:5b46df2639e0dfb0bdca5589d8347c16512bf4ae8c8ae006114a45e19b7cf148"
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "gcac.plugin-form/v1",
+  "mode": "BOTH",
+  "sections": [
+    {
+      "id": "resource",
+      "titleKey": "plugin.cloud.baidu.resourceSection",
+      "fields": [
+        {
+          "key": "displayName",
+          "type": "text",
+          "labelKey": "plugin.cloud.baidu.displayName",
+          "required": true,
+          "validation": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "key": "credentialId",
+          "type": "credential_ref",
+          "labelKey": "plugin.cloud.baidu.credential",
+          "required": true,
+          "acceptedCredentialKinds": [
+            "CLOUD_PROVIDER"
+          ],
+          "purpose": "cloud-service-onboarding",
+          "sensitive": true
+        }
+      ]
+    }
+  ]
+}

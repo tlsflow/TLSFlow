@@ -1,0 +1,11 @@
+{
+  "plugin.cloud.baidu.name": "百度智能云 CDN",
+  "plugin.cloud.baidu.description": "百度智能云 CDN 证书管理插件",
+  "plugin.cloud.baidu.cloudService": "云服务对象",
+  "plugin.cloud.baidu.credential": "云账号凭据",
+  "plugin.cloud.baidu.region": "区域",
+  "plugin.cloud.baidu.accessKey": "Access Key (AK)",
+  "plugin.cloud.baidu.secretKey": "Secret Key (SK)",
+  "plugin.cloud.baidu.resourceSection": "资源接入",
+  "plugin.cloud.baidu.displayName": "资源名称"
+}

@@ -1,0 +1,103 @@
+{
+  "apiVersion": "gcac.workflow/v1",
+  "kind": "CurlSshWorkflow",
+  "metadata": {
+    "name": "cloud-baidu-connection-test",
+    "category": "cloud",
+    "version": "3.0.7",
+    "platforms": [
+      "cloud"
+    ],
+    "updateMethods": [
+      "curl"
+    ],
+    "maintainer": "GCAC"
+  },
+  "inputContract": {
+    "apiVersion": "gcac.deployment-input/v1",
+    "variables": {
+      "cloudServiceRef": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "required",
+        "source": {
+          "kind": "binding"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "required_binding"
+      },
+      "request": {
+        "type": "object",
+        "required": true,
+        "configurationMode": "required",
+        "source": {
+          "kind": "binding"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "required_binding"
+      },
+      "idempotencyKey": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "runtime",
+        "source": {
+          "kind": "system",
+          "key": "execution.idempotencyKey"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "fixed"
+      },
+      "accessKeySecretRef": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "required",
+        "source": {
+          "kind": "binding"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "required_binding",
+        "sensitive": true
+      },
+      "secretKeySecretRef": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "required",
+        "source": {
+          "kind": "binding"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "required_binding",
+        "sensitive": true
+      }
+    },
+    "connections": {},
+    "credentials": {},
+    "artifacts": {}
+  },
+  "steps": [
+    {
+      "name": "executeConnectionTest",
+      "type": "plugin.action",
+      "stage": "prepare",
+      "pluginId": "cloud.baidu",
+      "capability": "cloud.service.connection-test",
+      "actionId": "cloud.service.connection-test.v1",
+      "actionContractVersion": "v1",
+      "input": {
+        "cloudServiceRef": "{{variables.cloudServiceRef}}",
+        "credential": {
+          "secretRefs": {
+            "accessKey": "{{variables.accessKeySecretRef}}",
+            "secretKey": "{{variables.secretKeySecretRef}}"
+          }
+        },
+        "request": "{{variables.request}}"
+      },
+      "inputSchemaSha256": "sha256:1f01b1f5df28476d85f70bd385b4b1b797417b898906f0fe43960a95066bf2d0",
+      "outputSchemaSha256": "sha256:55308443f3a075bc345fc52b9d6d5df2a9ca3478bc8a98bc476b1e8aa0af3ce3",
+      "timeoutSeconds": 30,
+      "writeEffect": false,
+      "idempotencyKeyRef": "{{variables.idempotencyKey}}"
+    }
+  ]
+}

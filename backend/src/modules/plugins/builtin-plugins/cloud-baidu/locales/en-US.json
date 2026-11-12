@@ -1,0 +1,11 @@
+{
+  "plugin.cloud.baidu.name": "Baidu Intelligent Cloud CDN",
+  "plugin.cloud.baidu.description": "Baidu Intelligent Cloud CDN certificate management plugin",
+  "plugin.cloud.baidu.cloudService": "Cloud service object",
+  "plugin.cloud.baidu.credential": "Cloud account credential",
+  "plugin.cloud.baidu.region": "Region",
+  "plugin.cloud.baidu.accessKey": "Access Key (AK)",
+  "plugin.cloud.baidu.secretKey": "Secret Key (SK)",
+  "plugin.cloud.baidu.displayName": "Resource name",
+  "plugin.cloud.baidu.resourceSection": "Resource access"
+}

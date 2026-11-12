@@ -1,0 +1,1 @@
+{"statusCode": 200, "body": {"resources": [{"id": "baidu-cdn-fixture", "type": "cdn.domain", "domain": "example.com", "region": "global"}]}}
