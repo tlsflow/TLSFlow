@@ -16,23 +16,60 @@ export async function listAssetGatewayRoutes(db: DatabasePort, tenantId: string)
   try {
     result = await db.query<AssetGatewayRoute & Record<string, unknown>>(`
     with owners as (
-      select device.service_asset_id as asset_id, device.host_id, coalesce(device.gateway_id, asset.metadata->>'gatewayId') as gateway_id,
-             asset.display_name as name, asset.address as host, coalesce(device.management_port, asset.port) as port
-        from pg_device_assets device
-        join pg_service_assets asset on asset.tenant_id=device.tenant_id and asset.id=device.service_asset_id
-       where device.tenant_id=$1 and asset.deleted_at is null and asset.status not in ('DISABLED','DELETED')
-         and nullif(coalesce(device.gateway_id, asset.metadata->>'gatewayId'),'') is not null
-    union all
-      select asset.id as asset_id, null::text as host_id, asset.metadata->>'gatewayId' as gateway_id,
-             asset.display_name as name, asset.address as host, asset.port as port
-        from pg_service_assets asset
-       where asset.tenant_id=$1 and asset.deleted_at is null and asset.status not in ('DISABLED','DELETED')
-         and nullif(asset.metadata->>'gatewayId','') is not null
+       select device.service_asset_id as asset_id, device.host_id,
+              coalesce(nullif(device.gateway_id, ''), nullif(install_session_route.gateway_id, ''), nullif(agent.payload #>> '{descriptor,gatewayId}', ''), gateway_route.gateway_id, nullif(asset.metadata->>'gatewayId', '')) as gateway_id,
+              asset.display_name as name, asset.address as host, coalesce(device.management_port, asset.port) as port
+         from pg_device_assets device
+         join pg_service_assets asset on asset.tenant_id=device.tenant_id and asset.id=device.service_asset_id
+         left join pg_hosts host on host.tenant_id=device.tenant_id and host.id=device.host_id
+         left join pg_documents agent on agent.namespace='agents:registrations'
+           and agent.document_id=host.agent_id and agent.payload->>'tenantId'=device.tenant_id
+         left join lateral (
+           select route.gateway_id
+             from pg_agent_gateway_routes route
+            where route.tenant_id=device.tenant_id
+              and route.agent_key in (nullif(agent.payload->>'agentKey', ''), nullif(agent.payload #>> '{descriptor,agentKey}', ''))
+            order by route.created_at desc
+            limit 1
+         ) gateway_route on true
+         left join lateral (
+           select nullif(session.payload->>'gatewayId', '') as gateway_id
+             from pg_documents session
+            where session.namespace='agents:installSessions'
+              and session.payload->>'tenantId'=device.tenant_id
+              and session.payload->>'agentKey' in (nullif(agent.payload->>'agentKey', ''), nullif(agent.payload #>> '{descriptor,agentKey}', ''))
+            order by session.payload->>'createdAt' desc
+            limit 1
+         ) install_session_route on true
+        where device.tenant_id=$1 and asset.deleted_at is null and asset.status not in ('DISABLED','DELETED')
+          and nullif(coalesce(nullif(device.gateway_id, ''), nullif(install_session_route.gateway_id, ''), nullif(agent.payload #>> '{descriptor,gatewayId}', ''), gateway_route.gateway_id, nullif(asset.metadata->>'gatewayId', '')),'') is not null
+     union all
+       select agent.document_id as asset_id, host.id as host_id,
+              nullif(agent.payload #>> '{descriptor,gatewayId}', '') as gateway_id,
+              coalesce(host.display_name, host.hostname, agent.payload #>> '{descriptor,hostname}', agent.document_id) as name,
+              coalesce(nullif(agent.payload #>> '{descriptor,ipAddress}', ''), host.primary_ip) as host,
+              nullif(regexp_replace(agent.payload #>> '{descriptor,managementEndpoint}', '^.*:([0-9]+)/?$', '\\1'), '')::integer as port
+         from pg_documents agent
+         join pg_hosts host on host.tenant_id=$1 and host.agent_id=agent.document_id
+        where agent.namespace='agents:registrations'
+          and agent.payload->>'tenantId'=$1
+          and host.deleted_at is null and host.status not in ('DISABLED','DELETED')
+          and nullif(agent.payload #>> '{descriptor,gatewayId}', '') is not null
+          and nullif(agent.payload #>> '{descriptor,managementEndpoint}', '') is not null
+          and nullif(regexp_replace(agent.payload #>> '{descriptor,managementEndpoint}', '^.*:([0-9]+)/?$', '\\1'), '')::integer between 1 and 65535
+     union all
+       select asset.id as asset_id, null::text as host_id, asset.metadata->>'gatewayId' as gateway_id,
+              asset.display_name as name, asset.address as host, asset.port as port
+         from pg_service_assets asset
+        where asset.tenant_id=$1 and asset.deleted_at is null and asset.status not in ('DISABLED','DELETED')
+          and nullif(asset.metadata->>'gatewayId','') is not null
+          and not exists (select 1 from pg_device_assets device where device.tenant_id=asset.tenant_id and device.service_asset_id=asset.id)
     ), targets as (
-      select target.id, target.tenant_id, owner.*
-        from pg_managed_targets target
-        join owners owner on target.device_asset_id=owner.asset_id
-          or (target.device_asset_id is null and target.device_id=owner.host_id)
+         select distinct target.id, target.tenant_id, owner.*
+         from pg_managed_targets target
+         join owners owner on target.device_asset_id=owner.asset_id
+           or target.service_asset_id=owner.asset_id
+           or (target.device_asset_id is null and target.service_asset_id is null and target.device_id=owner.host_id)
        where target.tenant_id=$1 and target.deleted_at is null and target.status not in ('DISABLED','DELETED')
     )
     select asset_id as "targetId", asset_id as "assetId", gateway_id as "gatewayId", name, host, port, 'asset' as kind from owners
