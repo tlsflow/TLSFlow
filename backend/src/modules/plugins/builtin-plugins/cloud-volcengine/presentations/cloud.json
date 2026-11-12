@@ -2,6 +2,14 @@
   "apiVersion": "gcac.plugin-presentation/v1",
   "pluginId": "cloud.volcengine",
   "standardObject": "CloudResource",
-  "columns": ["resourceId", "resourceType", "region", "status"],
-  "secretFields": ["secretRef", "secretKey", "privateKey"]
+  "columns": [
+    "resourceId",
+    "resourceType",
+    "region",
+    "status"
+  ],
+  "secretFields": [
+    "accessKey",
+    "secretKey"
+  ]
 }

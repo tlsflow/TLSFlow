@@ -1,1 +1,17 @@
-{ "statusCode": 200, "body": { "resources": [{ "id": "vod-fixture-volcengine", "type": "vod.space", "region": "cn-north-1" }] } }
+{
+  "statusCode": 200,
+  "body": {
+    "Result": {
+      "Data": [
+        {
+          "Domain": "cdn.example.com",
+          "ServiceRegion": "cn-north-1",
+          "Status": "online",
+          "Https": {
+            "Switch": "on"
+          }
+        }
+      ]
+    }
+  }
+}

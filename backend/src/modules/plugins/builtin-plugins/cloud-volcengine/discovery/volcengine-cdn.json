@@ -1,0 +1,17 @@
+{
+  "provider": "cloud.volcengine",
+  "productFamily": "cloud.volcengine.cdn",
+  "readOnly": true,
+  "standardObject": "CloudResource",
+  "identityFields": [
+    "resourceId",
+    "resourceType",
+    "region"
+  ],
+  "responseFields": {
+    "resources": "Result.Data",
+    "resourceId": "Domain",
+    "resourceType": "cdn.domain",
+    "region": "ServiceRegion"
+  }
+}

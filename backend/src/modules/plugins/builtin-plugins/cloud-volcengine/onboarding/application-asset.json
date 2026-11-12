@@ -1,0 +1,49 @@
+{
+  "protocol": "gcac.application-onboarding/v1",
+  "platformKey": "cloud.volcengine",
+  "displayNameKey": "plugin.cloud.volcengine.name",
+  "platformMetadata": {
+    "capabilityVersion": "v1",
+    "compatibilityKeys": [
+      "plugin.cloud.volcengine.onboarding.compatibility"
+    ],
+    "requiredInformationKeys": [
+      "plugin.cloud.volcengine.onboarding.requiredCredential"
+    ]
+  },
+  "supportStatus": "IN_REVIEW",
+  "deploymentMode": "DIRECT_WORKFLOW",
+  "deviceSelection": "NONE",
+  "forms": {},
+  "capabilities": {
+    "connectionTest": "cloud.service.connection-test",
+    "discovery": "cloud.service.discover",
+    "workflowExecution": "certificate.deploy"
+  },
+  "targetProjection": {
+    "targetType": "cloud.volcengine.cdn.certificate",
+    "displayFields": [
+      "displayName",
+      "frameworkType"
+    ],
+    "identityFields": [
+      "managedTargetId",
+      "configFingerprint"
+    ],
+    "selectableWhen": "selectable"
+  },
+  "certificate": {
+    "acceptedFormats": [
+      "PEM"
+    ],
+    "requiredArtifacts": [
+      "leaf",
+      "privateKey"
+    ],
+    "defaultVersion": "LATEST_VALID"
+  },
+  "commit": {
+    "executionSource": "WORKFLOW",
+    "inputContract": "certificate.deploy.v1"
+  }
+}

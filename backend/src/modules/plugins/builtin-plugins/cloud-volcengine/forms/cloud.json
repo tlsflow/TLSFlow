@@ -1,16 +1,39 @@
 {
-  "apiVersion": "gcac.plugin-form/v1",
-  "pluginId": "cloud.volcengine",
-  "fields": [
-    { "key": "cloudServiceRef", "type": "objectRef", "required": true, "labelKey": "plugin.cloud.volcengine.cloudService" },
-    { "key": "credential.secretRef", "type": "secretRef", "required": true, "labelKey": "plugin.cloud.volcengine.credential" },
-    { "key": "region", "type": "string", "required": true, "labelKey": "plugin.cloud.volcengine.region" }
-  ],
-  "credentialContract": {
-    "kind": "CLOUD_PROVIDER",
-    "slots": [
-      { "name": "accessKey", "secretType": "api_token", "required": true, "labelKey": "plugin.cloud.volcengine.accessKey" },
-      { "name": "secretKey", "secretType": "api_token", "required": true, "labelKey": "plugin.cloud.volcengine.secretKey" }
-    ]
-  }
+  "schemaVersion": "gcac.plugin-form/v1",
+  "mode": "BOTH",
+  "sections": [
+    {
+      "id": "resource",
+      "titleKey": "plugin.cloud.volcengine.resourceSection",
+      "fields": [
+        {
+          "key": "displayName",
+          "type": "text",
+          "labelKey": "plugin.cloud.volcengine.displayName",
+          "required": true,
+          "validation": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "key": "region",
+          "type": "text",
+          "labelKey": "plugin.cloud.volcengine.region",
+          "required": true
+        },
+        {
+          "key": "credentialId",
+          "type": "credential_ref",
+          "labelKey": "plugin.cloud.volcengine.credential",
+          "required": true,
+          "acceptedCredentialKinds": [
+            "CLOUD_PROVIDER"
+          ],
+          "purpose": "cloud-service-onboarding",
+          "sensitive": true
+        }
+      ]
+    }
+  ]
 }

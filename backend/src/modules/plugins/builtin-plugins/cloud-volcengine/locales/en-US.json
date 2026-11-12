@@ -1,9 +1,14 @@
 {
-  "plugin.cloud.volcengine.name": "Volcengine",
-  "plugin.cloud.volcengine.description": "Volcengine control-plane plugin",
+  "plugin.cloud.volcengine.name": "Volcengine CDN",
+  "plugin.cloud.volcengine.description": "Volcengine CDN certificate management plugin",
   "plugin.cloud.volcengine.cloudService": "Cloud service object",
   "plugin.cloud.volcengine.credential": "Cloud account credential",
   "plugin.cloud.volcengine.region": "Region",
   "plugin.cloud.volcengine.accessKey": "Access Key",
-  "plugin.cloud.volcengine.secretKey": "Secret Key"
+  "plugin.cloud.volcengine.secretKey": "Secret Key",
+  "plugin.cloud.volcengine.resourceSection": "Volcengine certificate resource",
+  "plugin.cloud.volcengine.displayName": "Resource name",
+  "plugin.cloud.volcengine.cdn": "Content Delivery Network (CDN)",
+  "plugin.cloud.volcengine.onboarding.compatibility": "Volcengine cloud service",
+  "plugin.cloud.volcengine.onboarding.requiredCredential": "Saved Volcengine credential"
 }

@@ -1,7 +1,33 @@
 {
   "provider": "cloud.volcengine",
   "algorithm": "VOLCENGINE-V4-HMAC-SHA256",
-  "timestamp": "2026-08-11T00:00:00Z",
-  "action": "ListVodSpaces",
-  "expected": "由批次 Runner Fixture 使用开发信任材料校验"
+  "timestamp": "2024-06-19T07:13:06Z",
+  "service": "cdn",
+  "region": "cn-beijing",
+  "action": "ListCdnDomains",
+  "derivation": "HMAC(HMAC(HMAC(HMAC(kSecret,20240619),cn-beijing),cdn),request)",
+  "expectedSigningKeyHex": null,
+  "expectedSignatureHex": null,
+  "source": "https://www.volcengine.com/docs/6392/1272450?lang=zh",
+  "vectorPurpose": "验证火山引擎 V4 日期、地域、服务、request 四级派生；待真实请求向量复核",
+  "duplicateCertificateCase": {
+    "errorCode": "InvalidParameter.Certificate.Duplicated",
+    "errorMessage": "The specified certificate already exists: cert-0123456789abcdef0123456789abcdef",
+    "expectedCertificateId": "cert-0123456789abcdef0123456789abcdef",
+    "expectedAction": "continue-bind"
+  },
+  "rejectedDuplicateCases": [
+    {
+      "name": "错误码相似但不精确",
+      "errorCode": "InvalidCertificate.Duplicated",
+      "errorMessage": "The specified certificate already exists: cert-0123456789abcdef0123456789abcdef",
+      "expectedAction": "fail"
+    },
+    {
+      "name": "证书 ID 格式不符合规范",
+      "errorCode": "InvalidParameter.Certificate.Duplicated",
+      "errorMessage": "The specified certificate already exists: cert-invalid",
+      "expectedAction": "fail"
+    }
+  ]
 }

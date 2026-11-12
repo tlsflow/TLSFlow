@@ -1,1 +1,152 @@
-{"apiVersion":"gcac.plugin-action-contract/v1","actionId":"cloud.service.discover.v1","capability":"cloud.service.discover","actionContractVersion":"v1","inputSchema":{"type":"object","properties":{"cloudServiceRef":{"type":"string","minLength":1,"maxLength":512},"credential":{"type":"object","properties":{"secretRef":{"type":"string","pattern":"^secret://[A-Za-z0-9._:/#-]{1,512}$"}},"required":["secretRef"],"additionalProperties":false},"request":{"type":"object","properties":{"method":{"type":"string","enum":["GET","POST"]},"uri":{"type":"string","pattern":"^/"},"action":{"type":"string","minLength":1,"maxLength":256},"apiVersion":{"type":"string","minLength":1,"maxLength":64},"timestamp":{"type":"string","format":"date-time"},"query":{"type":"object","additionalProperties":{"type":["string","number","boolean"]}},"body":{"type":"object"}},"required":["uri"],"additionalProperties":false}},"required":["cloudServiceRef","credential","request"],"additionalProperties":false},"outputSchema":{"type":"object","properties":{"provider":{"type":"string","minLength":1},"operation":{"type":"string","minLength":1},"signatureAlgorithm":{"type":"string","minLength":1},"signatureVerified":{"type":"boolean"},"status":{"type":"string","enum":["SUCCEEDED","ACCEPTED"]},"descriptor":{"type":"string","minLength":1},"resources":{"type":"array","items":{"type":"object","additionalProperties":true}}},"required":["provider","operation","signatureAlgorithm","signatureVerified","status"],"additionalProperties":false},"writeEffect":false,"hostPermissions":["secret.resolve","network.http","cloud.service.get"]}
+{
+  "apiVersion": "gcac.plugin-action-contract/v1",
+  "actionId": "cloud.service.discover.v1",
+  "capability": "cloud.service.discover",
+  "actionContractVersion": "v1",
+  "inputSchema": {
+    "type": "object",
+    "required": [
+      "cloudServiceRef",
+      "credential",
+      "request"
+    ],
+    "properties": {
+      "cloudServiceRef": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "credential": {
+        "$ref": "#/definitions/volcengineCredential"
+      },
+      "request": {
+        "$ref": "#/definitions/volcengineRequest"
+      }
+    },
+    "definitions": {
+      "volcengineCredential": {
+        "type": "object",
+        "required": [
+          "secretRefs"
+        ],
+        "properties": {
+          "secretRefs": {
+            "type": "object",
+            "required": [
+              "secretId",
+              "secretKey"
+            ],
+            "properties": {
+              "secretId": {
+                "type": "string",
+                "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$"
+              },
+              "secretKey": {
+                "type": "string",
+                "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "volcengineRequest": {
+        "type": "object",
+        "required": [
+          "uri",
+          "method",
+          "service",
+          "action",
+          "apiVersion"
+        ],
+        "properties": {
+          "uri": {
+            "const": "/"
+          },
+          "method": {
+            "const": "POST"
+          },
+          "service": {
+            "const": "cdn"
+          },
+          "action": {
+            "const": "ListCdnDomains"
+          },
+          "apiVersion": {
+            "const": "2021-03-01"
+          },
+          "region": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{1,64}$"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "query": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "body": {
+            "type": "object"
+          },
+          "bodyText": {
+            "type": "string",
+            "maxLength": 1048576
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": [
+      "provider",
+      "operation",
+      "signatureAlgorithm",
+      "signatureVerified",
+      "status",
+      "resources"
+    ],
+    "properties": {
+      "provider": {
+        "const": "cloud.volcengine"
+      },
+      "operation": {
+        "const": "discover"
+      },
+      "signatureAlgorithm": {
+        "const": "VOLCENGINE-V4-HMAC-SHA256"
+      },
+      "signatureVerified": {
+        "type": "boolean"
+      },
+      "status": {
+        "const": "SUCCEEDED"
+      },
+      "resources": {
+        "type": "array"
+      },
+      "requestId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  },
+  "writeEffect": false,
+  "hostPermissions": [
+    "crypto.hmac",
+    "crypto.public-identifier",
+    "network.http",
+    "cloud.service.get"
+  ]
+}

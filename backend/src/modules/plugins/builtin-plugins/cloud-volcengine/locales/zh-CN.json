@@ -1,9 +1,14 @@
 {
-  "plugin.cloud.volcengine.name": "火山引擎",
-  "plugin.cloud.volcengine.description": "火山引擎云服务控制面插件",
+  "plugin.cloud.volcengine.name": "火山引擎 CDN",
+  "plugin.cloud.volcengine.description": "火山引擎 CDN 证书管理插件",
   "plugin.cloud.volcengine.cloudService": "云服务对象",
   "plugin.cloud.volcengine.credential": "云账号凭据",
   "plugin.cloud.volcengine.region": "地域",
   "plugin.cloud.volcengine.accessKey": "Access Key",
-  "plugin.cloud.volcengine.secretKey": "Secret Key"
+  "plugin.cloud.volcengine.secretKey": "Secret Key",
+  "plugin.cloud.volcengine.resourceSection": "火山引擎证书资源",
+  "plugin.cloud.volcengine.displayName": "资源名称",
+  "plugin.cloud.volcengine.cdn": "内容分发网络 CDN",
+  "plugin.cloud.volcengine.onboarding.compatibility": "火山引擎云服务",
+  "plugin.cloud.volcengine.onboarding.requiredCredential": "已保存的火山引擎账号凭据"
 }
