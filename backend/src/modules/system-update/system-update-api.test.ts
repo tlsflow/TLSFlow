@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { describe, it } from 'node:test';
 import { createApp } from '../../app.module.js';
 import { runMigrations } from '../../database/migration-runner.js';
@@ -70,6 +72,33 @@ describe('系统更新通道 API', () => {
     const channelSwitchCheck = await service.check('stable');
     assert.equal(channelSwitchCheck.relation, 'channel_switch');
     assert.equal(channelSwitchCheck.channel, 'stable');
+  });
+
+  it('首次读取时使用部署环境通道初始化数据库，但不覆盖页面已保存的通道', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'gcac-update-channel-'));
+    try {
+      const sharedFile = join(directory, 'update-channel');
+      const db = new PgliteDatabase();
+      await runMigrations(db, join(process.cwd(), 'src/database/migrations'));
+      const environment = { GCAC_RELEASE_CHANNEL: 'dev', GCAC_RELEASE_CHANNEL_FILE: sharedFile };
+      const repository = new PgSystemUpdateSettingsRepository(db, environment);
+
+      const initialized = await repository.get();
+      assert.equal(initialized.channel, 'dev');
+      assert.equal(initialized.updatedBy, 'system:environment');
+
+      const saved = await repository.update('stable', initialized.version, 'user-test');
+      assert.equal(saved.channel, 'stable');
+      assert.equal((await readFile(sharedFile, 'utf8')).trim(), 'stable');
+
+      await db.query("update system_update_settings set channel = 'stable', version = 1, updated_by = null where id = 'singleton'");
+      await writeFile(sharedFile, 'dev\n');
+      const afterInstallerChange = await new PgSystemUpdateSettingsRepository(db, environment).get();
+      assert.equal(afterInstallerChange.channel, 'dev');
+      assert.equal(afterInstallerChange.updatedBy, 'system:shared-file');
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it('拒绝不完整、latest 和不受支持镜像的清单', () => {
