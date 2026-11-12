@@ -376,6 +376,7 @@ export class AgentsApplicationService {
         lastRequestId: requestId,
       });
       await this.syncGatewayRegistry(tenantId, updated);
+      await this.syncAgentGatewayProxyTarget(updated);
       await this.provisionAdcsRegistration(tenantId, updated);
       return this.withTrustMaterial(updated);
     }
@@ -397,6 +398,7 @@ export class AgentsApplicationService {
       version: 1,
     });
     await this.syncGatewayRegistry(tenantId, registered);
+    await this.syncAgentGatewayProxyTarget(registered);
     await this.provisionAdcsRegistration(tenantId, registered);
     return this.withTrustMaterial(registered);
   }
@@ -454,6 +456,7 @@ export class AgentsApplicationService {
       lastRequestId: requestId,
     });
     await this.syncGatewayRegistry(tenantId, updated);
+    await this.syncAgentGatewayProxyTarget(updated);
     const heartbeat = await this.repository.saveHeartbeat({
       tenantId,
       agentId: agent.id,
@@ -2428,6 +2431,33 @@ export class AgentsApplicationService {
       }
     }
     return [...winners.values()].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  }
+
+  private async syncAgentGatewayProxyTarget(agent: AgentRegistration): Promise<void> {
+    if (!this.gateways?.updateAgentProxyTarget
+      || !agent.descriptor.gatewayId
+      || !agent.descriptor.gatewayProxyUrl
+      || !agent.descriptor.managementEndpoint) return;
+    try {
+      await this.gateways.updateAgentProxyTarget(
+        agent.tenantId,
+        agent.agentKey,
+        agent.descriptor.managementEndpoint,
+      );
+    } catch (error) {
+      // 代理路由同步失败不能把 Agent 心跳判为离线；下一次注册或心跳会继续修复。
+      structuredLogger.warn('Agent Gateway 管理端点代理路由同步失败', {
+        agentId: agent.id,
+        agentKey: agent.agentKey,
+        gatewayId: agent.descriptor.gatewayId,
+        error: error instanceof Error ? error.message : String(error),
+      }, {
+        tenantId: agent.tenantId,
+        module: 'agents',
+        resourceType: 'agent',
+        resourceId: agent.id,
+      });
+    }
   }
 
   private async syncGatewayRegistry(tenantId: string, agent: AgentRegistration): Promise<void> {

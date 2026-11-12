@@ -5,10 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPublicKey, verify } from 'node:crypto';
 import { PgliteDatabase } from '../../database/pglite-database.js';
+import { runMigrations } from '../../database/migration-runner.js';
+import { AgentsApplicationService } from '../agents/application/agents.application-service.js';
+import { PgAgentsRepository } from '../agents/repository/agents.repository.js';
 import { PgGatewaysRepository } from '../gateways/repository/gateways.repository.js';
 import { GatewaysApplicationService } from '../gateways/application/gateways.application-service.js';
 import { gatewayPolicySnapshot, issueGatewayPolicy } from './gateway-policy.service.js';
-import { isGatewayVersionSupported, resolveGatewayProxyHost } from './agent-gateway-proxy.js';
+import { isGatewayVersionSupported, listAgentProxyClients, resolveGatewayProxyHost } from './agent-gateway-proxy.js';
 import { loadOrCreateGatewayRelayIdentity } from './gateway-relay.js';
 
 // 使用真实绑定/回执 SQL，端点夹具模拟正式资产的修改和删除。
@@ -26,6 +29,53 @@ test('Gateway 代理地址只接受 IP，不回退到主机名', () => {
  assert.equal(resolveGatewayProxyHost(undefined, 'http://10.255.0.74:18935'), '10.255.0.74');
  assert.equal(resolveGatewayProxyHost(undefined, 'http://tlsflow:18935'), undefined);
  assert.equal(resolveGatewayProxyHost(undefined, 'invalid-endpoint'), undefined);
+});
+
+test('Full Agent 注册和心跳会同步 Gateway 管理端点代理目标', async () => {
+ const db = new PgliteDatabase('memory://');
+ await runMigrations(db);
+ try {
+  await db.query(
+   `insert into pg_agent_gateway_routes (tenant_id, agent_key, gateway_id, token_hash, upstream_targets, install_expires_at)
+    values ($1, $2, $3, $4, $5::jsonb, $6::timestamptz)`,
+   ['tenant-proxy-target', 'jackson-home', 'gateway-1', 'token-hash', '[{"host":"control-plane.test","port":443}]', '2099-01-01T00:00:00.000Z'],
+  );
+  const agents = new AgentsApplicationService(
+   new PgAgentsRepository(db),
+   undefined,
+   new PgGatewaysRepository(db),
+  );
+  const registered = await agents.register('tenant-proxy-target', {
+   agentKey: 'jackson-home',
+   hostname: 'jackson-home',
+   machineId: 'machine-jackson-home',
+   version: '0.1.48',
+   osType: 'windows',
+   ipAddress: '10.255.0.85',
+   managementEndpoint: 'http://10.255.0.85:18930',
+   gatewayId: 'gateway-1',
+   gatewayProxyUrl: 'http://agent:secret@10.255.0.74:18935',
+  }, 'register-jackson-home');
+  let clients = await listAgentProxyClients(db, 'tenant-proxy-target', 'gateway-1');
+  assert.deepEqual(clients[0]?.targets, [
+   { host: 'control-plane.test', port: 443 },
+   { host: '10.255.0.85', port: 18930, kind: 'agent_management' },
+  ]);
+
+  await agents.heartbeat('tenant-proxy-target', {
+   agentId: registered.id,
+   version: '0.1.48',
+   managementEndpoint: 'http://10.255.0.86:18930',
+   taskSummary: { running: 0, queued: 0 },
+  }, 'heartbeat-jackson-home');
+  clients = await listAgentProxyClients(db, 'tenant-proxy-target', 'gateway-1');
+  assert.deepEqual(clients[0]?.targets, [
+   { host: 'control-plane.test', port: 443 },
+   { host: '10.255.0.86', port: 18930, kind: 'agent_management' },
+  ]);
+ } finally {
+  await db.close();
+ }
 });
 
 test('自动策略绑定、共享端点、切换、删除与签名回执闭环', async () => {

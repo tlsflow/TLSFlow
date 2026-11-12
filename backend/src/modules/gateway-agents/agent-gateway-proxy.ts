@@ -3,7 +3,14 @@ import { isIP } from 'node:net';
 import type { DatabasePort } from '../../database/database-port.js';
 import { AppError } from '../../common/errors/app-error.js';
 
-export interface AgentProxyClient { tokenHash: string; targets: Array<{ host: string; port: number }> }
+export interface AgentProxyTarget {
+ host: string;
+ port: number;
+ /** 只标记运行期可替换的 Agent 管理端点，兼容历史控制面目标记录。 */
+ kind?: 'agent_management';
+}
+
+export interface AgentProxyClient { tokenHash: string; targets: AgentProxyTarget[] }
 
 /** 使用数值段比较 Gateway 版本，避免 0.1.10 被字符串比较误判为低于 0.1.3。 */
 export function isGatewayVersionSupported(version: string, minimum = '0.1.3'): boolean {
@@ -37,6 +44,52 @@ export function resolveGatewayProxyHost(ipAddress?: string, managementEndpoint?:
  }
 }
 
+/** 把 HTTP(S) 地址归一为 Gateway 代理实际匹配的 host/port，丢弃路径和凭据。 */
+function parseProxyTarget(value: string, kind?: AgentProxyTarget['kind']): AgentProxyTarget {
+ let url: URL;
+ try {
+  url = new URL(value);
+ } catch {
+  throw new AppError('VALIDATION_FAILED', 'Gateway 代理上游地址无效');
+ }
+ if (!['http:', 'https:'].includes(url.protocol) || !url.hostname) {
+  throw new AppError('VALIDATION_FAILED', 'Gateway 代理上游地址必须使用 HTTP(S)');
+ }
+ const host = url.hostname.replace(/^\[|\]$/gu, '').trim().toLowerCase();
+ const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+ if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new AppError('VALIDATION_FAILED', 'Gateway 代理上游地址的端口无效');
+ }
+ return { host, port, ...(kind ? { kind } : {}) };
+}
+
+function storedProxyTargets(value: unknown): AgentProxyTarget[] {
+ if (!Array.isArray(value)) return [];
+ return value.flatMap((item) => {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+  const record = item as Record<string, unknown>;
+  const host = typeof record.host === 'string'
+   ? record.host.replace(/^\[|\]$/gu, '').trim().toLowerCase()
+   : '';
+  const port = Number(record.port);
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return [];
+  return [{
+   host,
+   port,
+   ...(record.kind === 'agent_management' ? { kind: 'agent_management' as const } : {}),
+  }];
+ });
+}
+
+function mergeProxyTargets(targets: AgentProxyTarget[]): AgentProxyTarget[] {
+ const merged = new Map<string, AgentProxyTarget>();
+ for (const target of targets) {
+  const key = `${target.host}:${target.port}`;
+  if (!merged.has(key)) merged.set(key, target);
+ }
+ return [...merged.values()];
+}
+
 /** 引导身份仅能访问安装时固定的控制面地址，注册后由资产生命周期维持或撤销。 */
 export async function createAgentGatewayProxy(db: DatabasePort, tenantId: string, gatewayId: string, agentKey: string, expiresAt: string, upstreams: string[]) {
  const result = await db.query<{ ip?: string; management_endpoint?: string; version: string }>(`select agent.payload #>> '{descriptor,ipAddress}' as ip,
@@ -49,7 +102,7 @@ export async function createAgentGatewayProxy(db: DatabasePort, tenantId: string
  const proxyHost = resolveGatewayProxyHost(gateway?.ip, gateway?.management_endpoint);
  if (!proxyHost || !gateway?.version || !isGatewayVersionSupported(gateway.version)) throw new AppError('VALIDATION_FAILED','需要已升级并在线的 Gateway 才能配置 Agent 双向代理');
  const token=randomBytes(32).toString('hex');
- const targets=upstreams.map(value=>{ const url=new URL(value); if(!['http:','https:'].includes(url.protocol)) throw new AppError('VALIDATION_FAILED','控制面地址必须使用 HTTP(S)'); return {host:url.hostname,port:Number(url.port || (url.protocol==='https:'?443:80))}; });
+ const targets=mergeProxyTargets(upstreams.map(value => parseProxyTarget(value)));
  await db.query(`insert into pg_agent_gateway_routes(tenant_id,agent_key,gateway_id,token_hash,upstream_targets,install_expires_at)
    values($1,$2,$3,$4,$5::jsonb,$6)
    on conflict (tenant_id,agent_key) do update set
@@ -59,6 +112,37 @@ export async function createAgentGatewayProxy(db: DatabasePort, tenantId: string
      install_expires_at=excluded.install_expires_at`,[tenantId,agentKey,gatewayId,createHash('sha256').update(token).digest('hex'),JSON.stringify(targets),expiresAt]);
  const proxy=new URL(`http://${proxyHost.includes(':')?'['+proxyHost+']':proxyHost}:18935`);proxy.username='agent';proxy.password=token;
  return proxy.toString();
+}
+
+/**
+ * 注册或心跳上报新的管理端点时，只替换该 Agent 的旧管理目标。
+ * 控制面目标保持不变，避免重新安装；历史数组中没有 kind 的记录按控制面目标兼容保留。
+ */
+export async function updateAgentGatewayProxyTarget(db: DatabasePort, tenantId: string, agentKey: string, managementEndpoint: string): Promise<void> {
+ const target = parseProxyTarget(managementEndpoint, 'agent_management');
+ await db.transaction(async (tx) => {
+  const result = await tx.query<{ upstream_targets: unknown }>(
+   `select upstream_targets
+      from pg_agent_gateway_routes
+     where tenant_id=$1 and agent_key=$2
+     for update`,
+   [tenantId, agentKey],
+  );
+  const row = result.rows[0];
+  if (!row) return;
+  const current = storedProxyTargets(row.upstream_targets);
+  const next = mergeProxyTargets([
+   ...current.filter((item) => item.kind !== 'agent_management'),
+   target,
+  ]);
+  if (JSON.stringify(current) === JSON.stringify(next)) return;
+  await tx.query(
+   `update pg_agent_gateway_routes
+       set upstream_targets=$3::jsonb
+     where tenant_id=$1 and agent_key=$2`,
+   [tenantId, agentKey, JSON.stringify(next)],
+  );
+ });
 }
 
 export async function listAgentProxyClients(db: DatabasePort, tenantId: string, gatewayId: string): Promise<AgentProxyClient[]> {
