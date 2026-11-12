@@ -22,7 +22,7 @@ const english = {
   errors: { platformsLoadFailed: 'Failed to load onboarding platforms.', onboardingFailed: 'Failed to add device.', onboardingValidationFailed: 'Complete all required device fields before submitting.', detailLoadFailed: 'Failed to load device details.', editLoadFailed: 'Failed to load the device edit form.', editSaveFailed: 'Failed to save device changes.', detailTargetMissing: 'The agent identifier is missing and details cannot be opened.', unsupportedDetailType: 'This device type does not have an independent management view yet.', deleteTargetMissing: 'The device extension identifier is missing and cannot be deleted.', upgradeTargetMissing: 'The agent identifier is missing and cannot be upgraded.', upgradeNotRequired: 'This agent no longer needs an upgrade.', upgradePlanMissing: 'The upgrade plan was not created.', upgradeTargetVersionMissing: 'The target agent version is missing.', upgradeDispatchFailed: 'Failed to send the agent upgrade request.' },
 } as const
 
-export const devicesZhCN = {
+const devicesZhCNBase = {
   ...english,
   pluginVersionSwitch: { title: '生效插件版本', current: '当前：{version}', unknown: '未知', active: '生效中', unavailable: '不可切换', open: '切换生效版本', selectAria: '选择生效插件版本', switch: '切换版本', confirm: '确认切换', cancel: '取消', switching: '切换中…', switched: '插件版本已切换。请重新执行连接测试和设备发现。', switchFailed: '插件版本切换失败。', validationHint: '本次切换只更新控制面绑定，请重新执行连接测试和设备发现以验证设备。' },
   page: { title: '资产', inventory: '资产清单', description: '统一管理 Windows、Linux、网络设备和云服务资产。' },
@@ -41,6 +41,49 @@ export const devicesZhCN = {
   deployment: { managedTarget: '受管目标', managedTargetDescription: '通过服务器 Agent 或设备 Provider 拥有的目标部署。', independentWorkflow: '独立工作流', independentWorkflowDescription: '通过运行在控制面或 Gateway 的独立工作流部署。', managedTargetTitle: '选择受管目标', managedTargetPanelDescription: '只选择受管对象，服务端负责解析部署驱动和执行位置。' },
   errors: { platformsLoadFailed: '加载设备平台失败。', onboardingFailed: '添加设备失败。', onboardingValidationFailed: '请完整填写设备必填信息后再提交。', detailLoadFailed: '加载设备详情失败。', editLoadFailed: '加载设备编辑表单失败。', editSaveFailed: '保存设备修改失败。', detailTargetMissing: 'Agent 标识缺失，无法打开详情。', unsupportedDetailType: '该设备类型尚未定义独立管理界面。', deleteTargetMissing: '设备扩展标识缺失，无法删除。', upgradeTargetMissing: '缺少 Agent 标识，无法升级。', upgradeNotRequired: '该 Agent 当前已不需要升级。', upgradePlanMissing: '未能创建升级计划。', upgradeTargetVersionMissing: '缺少目标 Agent 版本。', upgradeDispatchFailed: '发送 Agent 升级请求失败。' },
 } as const
+
+const connectionEnglish = {
+  label: 'Connection',
+  direct: 'Direct',
+  gateway: 'Gateway',
+  loading: 'Loading Gateways...',
+  unavailable: 'unavailable',
+  switched: 'Connection switched and preflight passed.',
+  failed: 'Connection switch failed; the previous working connection was restored.',
+  inheritedHint: 'Inherited from the managed target.',
+  targetUnavailable: 'Managed target connection unavailable',
+  permissionDenied: 'You do not have permission to change this connection.',
+  capabilityUnavailable: 'This asset does not expose a connection-test capability.',
+  ownerUnavailable: 'No managed target owns the connection for this asset.',
+} as const
+
+const connectionZhCN = {
+  label: '连接方式',
+  direct: '直连',
+  gateway: 'Gateway',
+  loading: '正在加载 Gateway…',
+  unavailable: '不可用',
+  switched: '连接方式已切换，预检通过。',
+  failed: '连接方式切换失败，已恢复到上一个正常连接。',
+  inheritedHint: '连接方式继承自受管目标。',
+  targetUnavailable: '受管目标连接不可用',
+  permissionDenied: '当前用户没有修改连接方式的权限。',
+  capabilityUnavailable: '该资产没有可用的连接预检能力。',
+  ownerUnavailable: '该资产没有可继承连接方式的受管目标。',
+} as const
+
+function withConnectionTranslation<T extends { readonly unifiedDetail: Record<string, unknown> }>(
+  base: T,
+  connection: Record<string, string>,
+): T {
+  return {
+    ...base,
+    unifiedDetail: { ...base.unifiedDetail, connection },
+  } as T
+}
+
+const englishWithConnection = withConnectionTranslation(english, connectionEnglish)
+export const devicesZhCN = withConnectionTranslation(devicesZhCNBase, connectionZhCN)
 
 type DeviceLocaleShape = {
   readonly platforms: Readonly<Record<keyof typeof english.platforms, string>>
@@ -71,8 +114,8 @@ export const devicesZhTW = withPlatformTranslations(devicesZhCN, {
   linuxKylinDescription: '銀河麒麟 V10-V11',
   linuxUosDescription: '統信 UOS 20-25',
 }, { agent: 'Agent', other: '其他平台' })
-export const devicesEnUS = english
-export const devicesJaJP = withPlatformTranslations(english, {
+export const devicesEnUS = englishWithConnection
+export const devicesJaJP = withPlatformTranslations(englishWithConnection, {
   linuxRedHat: 'Red Hat 系',
   linuxDebianUbuntu: 'Debian/Ubuntu 系',
   linuxKylin: 'Kylin 系',
@@ -82,7 +125,7 @@ export const devicesJaJP = withPlatformTranslations(english, {
   linuxKylinDescription: '銀河麒麟 V10-V11',
   linuxUosDescription: '統信 UOS 20-25',
 }, { agent: 'Agent', other: 'その他のプラットフォーム' })
-export const devicesFrFR = withPlatformTranslations(english, {
+export const devicesFrFR = withPlatformTranslations(englishWithConnection, {
   linuxRedHat: 'Famille Red Hat',
   linuxDebianUbuntu: 'Famille Debian/Ubuntu',
   linuxKylin: 'Famille Kylin',
@@ -92,7 +135,7 @@ export const devicesFrFR = withPlatformTranslations(english, {
   linuxKylinDescription: 'Kylin V10-V11',
   linuxUosDescription: 'UOS 20-25',
 }, { agent: 'Agent', other: 'Autres plateformes' })
-export const devicesRuRU = withPlatformTranslations(english, {
+export const devicesRuRU = withPlatformTranslations(englishWithConnection, {
   linuxRedHat: 'Семейство Red Hat',
   linuxDebianUbuntu: 'Семейство Debian/Ubuntu',
   linuxKylin: 'Семейство Kylin',
@@ -102,7 +145,7 @@ export const devicesRuRU = withPlatformTranslations(english, {
   linuxKylinDescription: 'Kylin V10-V11',
   linuxUosDescription: 'UOS 20-25',
 }, { agent: 'Agent', other: 'Другие платформы' })
-export const devicesPtBR = withPlatformTranslations(english, {
+export const devicesPtBR = withPlatformTranslations(englishWithConnection, {
   linuxRedHat: 'Família Red Hat',
   linuxDebianUbuntu: 'Família Debian/Ubuntu',
   linuxKylin: 'Família Kylin',
@@ -112,7 +155,7 @@ export const devicesPtBR = withPlatformTranslations(english, {
   linuxKylinDescription: 'Kylin V10-V11',
   linuxUosDescription: 'UOS 20-25',
 }, { agent: 'Agent', other: 'Outras plataformas' })
-export const devicesKoKR = withPlatformTranslations(english, {
+export const devicesKoKR = withPlatformTranslations(englishWithConnection, {
   linuxRedHat: 'Red Hat 계열',
   linuxDebianUbuntu: 'Debian/Ubuntu 계열',
   linuxKylin: 'Kylin 계열',

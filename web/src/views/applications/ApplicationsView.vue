@@ -3,7 +3,7 @@ import { computed, nextTick, reactive, ref, watch, type Directive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ApiClientError } from '@/api/client'
-import { createServiceAsset, deleteServiceAsset, enqueueApplicationCertificateDeployment, getApplicationEditDetail, getApplicationDetail, getApplicationDeploymentDetail, getApplicationAssetLinkageStatus, getApplicationCertificateSupplyPolicy, getManagedTargetEffectiveCapability, listApplications, listAssets, listManagedTargets, listManagedTargetCompatiblePlugins, listManagedTargetSnapshots, listFrameworkInstances, listSiteAssets, previewApplicationCertificateSupplyPolicy, repairApplicationAssetLinkage, saveApplicationAssetManagedTarget, saveApplicationAssetStandaloneWorkflow, saveApplicationCertificateSupplyPolicy, updateServiceAsset } from '@/api/modules/assets.api'
+import { createServiceAsset, deleteServiceAsset, enqueueApplicationCertificateDeployment, getApplicationEditDetail, getApplicationDetail, getApplicationDeploymentDetail, getApplicationAssetLinkageStatus, getApplicationCertificateSupplyPolicy, getAssetDetail, getManagedTargetEffectiveCapability, listApplications, listAssets, listManagedTargets, listManagedTargetCompatiblePlugins, listManagedTargetSnapshots, listFrameworkInstances, listSiteAssets, previewApplicationCertificateSupplyPolicy, repairApplicationAssetLinkage, saveApplicationAssetManagedTarget, saveApplicationAssetStandaloneWorkflow, saveApplicationCertificateSupplyPolicy, switchAssetConnection, updateServiceAsset, type UnifiedAssetRef } from '@/api/modules/assets.api'
 import { rollbackExecution } from '@/api/modules/executions.api'
 import { listGateways } from '@/api/modules/gateways.api'
 import { getWorkflowExecutionBinding, listWorkflowTemplates, listWorkflowTemplateVersions } from '@/api/modules/workflow-templates.api'
@@ -14,7 +14,7 @@ import { getPluginBinding } from '@/api/modules/plugins.api'
 import { getDeploymentTaskSettings } from '@/api/modules/security.api'
 import type { ApiPageResult, ApiRecord, BusinessListQuery } from '@/api/modules/common'
 import type { ViewRow } from '@/composables/useBusinessPage'
-import { DeploymentInputForm, GcButton, GcCard, GcCertificateDeploymentForm, GcCompatiblePluginSelector, GcConfirmAction, GcCredentialSelect, GcDataTable, GcEffectiveCapabilityCard, GcEmptyState, GcExecutionModeSelector, GcHelpTip, GcManagedTargetSelector, GcModal, GcPagination, GcPermissionButton, GcPluginLogo, GcProgressBar, GcStatusTag, GcTabs, GcUserFlowWizard, GcWorkflowExecutionForm, type DeploymentArtifactOption, type DeploymentInputBindingsV1, type DeploymentInputProjectionV1, type StatusTone } from '@/design-system/components'
+import { DeploymentInputForm, GcAssetConnectionSelector, GcButton, GcCard, GcCertificateDeploymentForm, GcCompatiblePluginSelector, GcConfirmAction, GcCredentialSelect, GcDataTable, GcEffectiveCapabilityCard, GcEmptyState, GcExecutionModeSelector, GcHelpTip, GcManagedTargetSelector, GcModal, GcPagination, GcPermissionButton, GcPluginLogo, GcProgressBar, GcStatusTag, GcTabs, GcUserFlowWizard, GcWorkflowExecutionForm, type DeploymentArtifactOption, type DeploymentInputBindingsV1, type DeploymentInputProjectionV1, type StatusTone } from '@/design-system/components'
 import type { DataTableColumn } from '@/design-system/components/GcDataTable.vue'
 import type { UserFlowStep } from '@/design-system/components/GcUserFlowWizard.vue'
 import { useAppStore } from '@/stores/app.store'
@@ -22,6 +22,7 @@ import { useAuthStore } from '@/stores/auth.store'
 import { usePermissionStore } from '@/stores/permission.store'
 import { useTenantStore } from '@/stores/tenant.store'
 import { formatBrowserLocalTime, formatMaybeLocalTime, getExpiryCountdown } from '@/utils/browser-local-time'
+import { buildAssetConnectionGatewayOptions, canEditAssetConnection, fetchAllAssetConnectionGateways, readAssetConnectionGatewayId, type AssetConnectionGatewayOption } from '@/utils/asset-connection'
 import { localizeCertificateFormatName } from '@/utils/certificate-format-localization'
 import { sortDeployableCertificateVersions } from '@/views/deployments/certificate-version-selection'
 import {
@@ -373,6 +374,15 @@ const managedTargetListLoading = ref(false)
 const managedTargetItems = ref<ApiRecord[]>([])
 const targetSelectionInitializing = ref(false)
 const selectedAssetDetail = ref<ApiRecord | null>(null)
+const applicationConnectionGatewayId = ref('')
+const applicationConnectionOptions = ref<AssetConnectionGatewayOption[]>([])
+const applicationConnectionAssetRef = ref<UnifiedAssetRef | null>(null)
+const applicationConnectionLoading = ref(false)
+const applicationConnectionSwitching = ref(false)
+const applicationConnectionReadonly = ref(true)
+const applicationConnectionReadonlyValue = ref('')
+const applicationConnectionReadonlyReason = ref<'owner' | 'permission' | ''>('')
+let applicationConnectionRequestId = 0
 const snapshotItems = ref<ApiRecord[]>([])
 const detailLoading = ref(false)
 const detailError = ref('')
@@ -611,6 +621,19 @@ const bindingRelations = computed<ApiRecord[]>(() => {
 const selectedApplicationAssetId = computed(() =>
   String(selectedServiceAsset.value?.raw?.id ?? selectedServiceAsset.value?.id ?? ''),
 )
+
+function assetConnectionActions(value: ApiRecord | null): unknown[] {
+  return [
+    ...(Array.isArray(value?.availableActions) ? value.availableActions : []),
+    ...(Array.isArray(value?.allowedActions) ? value.allowedActions : []),
+  ]
+}
+
+const applicationConnectionHint = computed(() => {
+  if (applicationConnectionReadonlyReason.value === 'owner') return t('devices.unifiedDetail.connection.ownerUnavailable')
+  if (applicationConnectionReadonlyReason.value === 'permission') return t('devices.unifiedDetail.connection.permissionDenied')
+  return applicationConnectionAssetRef.value ? t('devices.unifiedDetail.connection.inheritedHint') : ''
+})
 
 const deploymentApplicationAsset = computed<ApiRecord | null>(() =>
   selectedAssetDetail.value ?? selectedServiceAsset.value?.raw ?? null,
@@ -2278,8 +2301,9 @@ async function loadGateways() {
   gatewayListLoading.value = true
   gatewayListError.value = ''
   try {
-    const result = await listGateways({ page: 1, pageSize: 200, sort: 'updatedAt:desc' })
-    gatewayItems.value = [...(result.data?.items ?? [])]
+    gatewayItems.value = await fetchAllAssetConnectionGateways(
+      (page, pageSize) => listGateways({ page, pageSize, sort: 'updatedAt:desc' }),
+    )
   } catch (cause) {
     gatewayItems.value = []
     gatewayListError.value = cause instanceof ApiClientError
@@ -2307,6 +2331,131 @@ async function loadCertificateFormatsForWorkflow() {
   }
 }
 
+/** 应用资产不拥有独立连接；连接方式始终解析到受管目标的真实所有者。 */
+function resolveApplicationConnectionOwner(source: unknown): UnifiedAssetRef | null {
+  const asset = readRecord(source)
+  if (!asset) return null
+  const targetDetail = readRecord(readNested(asset, ['targetBindingDetail']))
+  const targetSummary = readRecord(readNested(asset, ['targetBinding']))
+  const managedTarget = readRecord(readNested(targetDetail, ['managedTarget']))
+  const host = readRecord(readNested(targetDetail, ['host']))
+  const hostOwner = [
+    readRecord(readNested(targetDetail, ['assetOwner'])),
+    readRecord(readNested(targetSummary, ['assetOwner'])),
+    readRecord(readNested(managedTarget, ['assetOwner'])),
+    readRecord(readNested(host, ['assetOwner'])),
+  ].find((owner) => String(owner?.kind ?? '').toUpperCase() === 'HOST' && String(owner?.id ?? '').trim())
+  const hostId = String(host?.id ?? hostOwner?.id ?? readNested(targetDetail, ['deviceId']) ?? readNested(managedTarget, ['deviceId']) ?? '').trim()
+  if (hostId) return { rootType: 'DEVICE', id: hostId }
+
+  const serviceOwner = [
+    readRecord(readNested(targetDetail, ['assetOwner'])),
+    readRecord(readNested(targetSummary, ['assetOwner'])),
+    readRecord(readNested(managedTarget, ['assetOwner'])),
+    readRecord(readNested(targetDetail, ['serviceAsset', 'assetOwner'])),
+  ].find((owner) => String(owner?.kind ?? '').toUpperCase() === 'SERVICE_ASSET' && String(owner?.id ?? '').trim())
+  const serviceAssetId = String(
+    serviceOwner?.id
+      ?? readNested(managedTarget, ['serviceAssetId'])
+      ?? readNested(targetDetail, ['serviceAssetId'])
+      ?? '',
+  ).trim()
+  if (serviceAssetId) return { rootType: 'SERVICE_ASSET', id: serviceAssetId }
+
+  const cloudAccountOwner = [
+    readRecord(readNested(targetDetail, ['assetOwner'])),
+    readRecord(readNested(targetSummary, ['assetOwner'])),
+    readRecord(readNested(managedTarget, ['assetOwner'])),
+  ].find((owner) => String(owner?.kind ?? '').toUpperCase() === 'CLOUD_ACCOUNT' && String(owner?.id ?? '').trim())
+  const cloudAccountId = String(
+    cloudAccountOwner?.id
+      ?? readNested(managedTarget, ['assetId'])
+      ?? readNested(targetDetail, ['assetId'])
+      ?? '',
+  ).trim()
+  return cloudAccountId ? { rootType: 'CLOUD_ACCOUNT', id: cloudAccountId } : null
+}
+
+async function loadApplicationConnection(): Promise<void> {
+  const requestId = ++applicationConnectionRequestId
+  const owner = resolveApplicationConnectionOwner(selectedAssetDetail.value ?? selectedServiceAsset.value?.raw)
+  applicationConnectionAssetRef.value = owner
+  applicationConnectionGatewayId.value = ''
+  applicationConnectionOptions.value = []
+  applicationConnectionReadonly.value = !owner
+  applicationConnectionReadonlyReason.value = owner ? '' : 'owner'
+  applicationConnectionReadonlyValue.value = owner ? '' : t('devices.unifiedDetail.connection.targetUnavailable')
+  if (!owner) return
+
+  applicationConnectionLoading.value = true
+  try {
+    const ownerResult = await getAssetDetail(owner, locale.value)
+    if (requestId !== applicationConnectionRequestId) return
+    const ownerDetail = ownerResult.data
+    if (!ownerDetail) throw new Error(t('devices.unifiedDetail.connection.targetUnavailable'))
+    const currentGatewayId = readAssetConnectionGatewayId(ownerDetail)
+    applicationConnectionGatewayId.value = currentGatewayId
+    applicationConnectionReadonly.value = !canEditAssetConnection(assetConnectionActions(ownerDetail))
+    applicationConnectionReadonlyReason.value = applicationConnectionReadonly.value ? 'permission' : ''
+    applicationConnectionReadonlyValue.value = ''
+    try {
+      const gateways = await fetchAllAssetConnectionGateways((page, pageSize) => listGateways({ page, pageSize }))
+      if (requestId === applicationConnectionRequestId) {
+        applicationConnectionOptions.value = buildAssetConnectionGatewayOptions(
+          gateways,
+          currentGatewayId,
+          t('devices.unifiedDetail.connection.unavailable'),
+        )
+      }
+    } catch {
+      if (requestId === applicationConnectionRequestId) applicationConnectionOptions.value = []
+    }
+  } catch {
+    if (requestId === applicationConnectionRequestId) {
+      applicationConnectionGatewayId.value = ''
+      applicationConnectionOptions.value = []
+      applicationConnectionReadonly.value = true
+      applicationConnectionReadonlyReason.value = 'owner'
+      applicationConnectionReadonlyValue.value = t('devices.unifiedDetail.connection.targetUnavailable')
+    }
+  } finally {
+    if (requestId === applicationConnectionRequestId) applicationConnectionLoading.value = false
+  }
+}
+
+async function switchApplicationConnection(nextGatewayId = applicationConnectionGatewayId.value): Promise<void> {
+  const owner = applicationConnectionAssetRef.value
+  if (!owner || applicationConnectionReadonly.value || applicationConnectionSwitching.value) return
+  const requestId = applicationConnectionRequestId
+  const ownerKey = assetConnectionRefKey(owner)
+  const previousGatewayId = applicationConnectionGatewayId.value
+  applicationConnectionGatewayId.value = nextGatewayId
+  applicationConnectionSwitching.value = true
+  try {
+    await switchAssetConnection(owner, nextGatewayId || undefined)
+    if (requestId !== applicationConnectionRequestId || assetConnectionRefKey(applicationConnectionAssetRef.value) !== ownerKey) return
+    await loadApplicationConnection()
+    notifySelectionMessage(t('devices.unifiedDetail.connection.switched'), 'success')
+  } catch (cause) {
+    if (requestId !== applicationConnectionRequestId || assetConnectionRefKey(applicationConnectionAssetRef.value) !== ownerKey) return
+    // 失败后的重新读取会拿到服务端回切后的旧 Gateway，避免前端继续显示未生效的候选值。
+    await loadApplicationConnection()
+    if (requestId === applicationConnectionRequestId && assetConnectionRefKey(applicationConnectionAssetRef.value) === ownerKey && !applicationConnectionGatewayId.value) {
+      applicationConnectionGatewayId.value = previousGatewayId
+    }
+    notifySelectionMessage(
+      cause instanceof Error ? cause.message : t('devices.unifiedDetail.connection.failed'),
+      'danger',
+    )
+  } finally {
+    applicationConnectionSwitching.value = false
+  }
+}
+
+function assetConnectionRefKey(value: UnifiedAssetRef | null): string {
+  return value ? `${value.rootType}:${value.id}` : ''
+}
+
 async function refreshAssetDetail(serviceAssetId: string) {
   if (!serviceAssetId) {
     selectedAssetDetail.value = null
@@ -2318,10 +2467,12 @@ async function refreshAssetDetail(serviceAssetId: string) {
   }
   detailLoading.value = true
   detailError.value = ''
+  resetApplicationConnectionState()
   void loadAssetSnapshots(serviceAssetId)
   try {
     const result = await getApplicationDetail(serviceAssetId)
     selectedAssetDetail.value = result.data ?? null
+    void loadApplicationConnection()
     try {
       const linkage = await getApplicationAssetLinkageStatus(serviceAssetId)
       linkageStatus.value = linkage.data ?? null
@@ -2330,6 +2481,7 @@ async function refreshAssetDetail(serviceAssetId: string) {
     }
   } catch (cause) {
     selectedAssetDetail.value = null
+    resetApplicationConnectionState()
     if (cause instanceof ApiClientError) {
       detailError.value = cause.message
       return
@@ -2862,6 +3014,18 @@ async function deleteSelectedAssetCards(): Promise<void> {
 
 function notifySelectionMessage(message: string, tone: 'success' | 'warning' | 'danger' | 'info'): void {
   window.dispatchEvent(new CustomEvent('gcac:toast', { detail: { message, tone } }))
+}
+
+function resetApplicationConnectionState(): void {
+  applicationConnectionRequestId += 1
+  applicationConnectionGatewayId.value = ''
+  applicationConnectionOptions.value = []
+  applicationConnectionAssetRef.value = null
+  applicationConnectionLoading.value = false
+  applicationConnectionSwitching.value = false
+  applicationConnectionReadonly.value = true
+  applicationConnectionReadonlyReason.value = ''
+  applicationConnectionReadonlyValue.value = ''
 }
 
 function toAssetOverviewCard(asset: ApiRecord): AssetOverviewCard {
@@ -4509,6 +4673,23 @@ function managedTargetLabel(target: ApiRecord): string {
       :description="t('assets.detail.description')"
       size="xxl"
     >
+      <template #header-actions>
+        <GcAssetConnectionSelector
+          v-if="selectedServiceAsset"
+          v-model="applicationConnectionGatewayId"
+          :gateways="applicationConnectionOptions"
+          :label="t('devices.unifiedDetail.connection.label')"
+          :direct-label="t('devices.unifiedDetail.connection.direct')"
+          :loading-label="t('devices.unifiedDetail.connection.loading')"
+          :unavailable-label="t('devices.unifiedDetail.connection.unavailable')"
+          :loading="applicationConnectionLoading"
+          :disabled="applicationConnectionSwitching || detailLoading"
+          :readonly="applicationConnectionReadonly"
+          :readonly-value="applicationConnectionReadonlyValue"
+          :hint="applicationConnectionHint"
+          @change="switchApplicationConnection"
+        />
+      </template>
       <section v-if="selectedServiceAsset" class="application-detail-modal">
         <header class="application-detail-modal__hero">
           <div class="application-detail-modal__hero-copy">

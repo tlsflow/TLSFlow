@@ -69,3 +69,12 @@ export function refreshManagedDeviceDiscovery(deviceId: string, authorization?: 
     timeoutMs: 90_000,
   })
 }
+
+export function switchManagedDeviceConnection(deviceId: string, gatewayId?: string): Promise<ApiRecordResult> {
+  return apiClient.post<ApiRecord>(`${toClientPath(DEVICES_PATH)}/${encodeURIComponent(deviceId)}/connection`, {
+    ...(gatewayId ? { gatewayId } : {}),
+  }, {
+    idempotencyKey: createIdempotencyKey('managed_device_connection'),
+    timeoutMs: 120_000,
+  })
+}

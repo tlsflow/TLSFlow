@@ -140,6 +140,12 @@ describe('统一资产中心入口契约', () => {
     expect(assetsViewSource).not.toContain('listDevices(')
     expect(assetsViewSource).not.toContain('listServiceAssets(')
   })
+
+  it('允许云账号进入统一详情，但不把云账号交给设备编辑表单', () => {
+    expect(assetsViewSource).toContain("rootType !== 'DEVICE' && rootType !== 'SERVICE_ASSET' && rootType !== 'CLOUD_ACCOUNT'")
+    expect(assetsViewSource).toContain('function supportsUnifiedAssetEdit(row: ViewRow): boolean')
+    expect(assetsViewSource).toContain('!supportsUnifiedAssetEdit(row) || !includesAction(row, \'EDIT\')')
+  })
 })
 
 describe('手动应用受管目标资产契约', () => {

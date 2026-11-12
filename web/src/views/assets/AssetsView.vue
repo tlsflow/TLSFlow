@@ -10,6 +10,7 @@ import DeviceOnboardingWizard from '@/views/devices/DeviceOnboardingWizard.vue'
 import UnifiedAssetDetailModal from './UnifiedAssetDetailModal.vue'
 import UnifiedAssetEditModal from './UnifiedAssetEditModal.vue'
 import { readString, type ViewRow } from '@/composables/useBusinessPage'
+import { readAssetConnectionGatewayId } from '@/utils/asset-connection'
 
 const PRODUCT_FAMILY_LABEL_KEYS: Readonly<Record<string, string>> = {
   'agent_host': 'devices.products.agentHost',
@@ -65,19 +66,22 @@ function includesAction(row: ViewRow, action: string): boolean {
 }
 
 function assetUsesGateway(row: ViewRow): boolean {
-  const record = row.raw
-  const metadata = asRecord(record.metadata)
-  return Boolean(String(record.gatewayId ?? metadata.gatewayId ?? '').trim())
+  return Boolean(readAssetConnectionGatewayId(row.raw))
 }
 
 function assetRefOf(row: ViewRow): UnifiedAssetRef {
   const ref = asRecord(row.raw.assetRef)
   const rootType = ref.rootType
   const id = String(ref.id ?? row.id).trim()
-  if ((rootType !== 'DEVICE' && rootType !== 'SERVICE_ASSET') || !id) {
+  if ((rootType !== 'DEVICE' && rootType !== 'SERVICE_ASSET' && rootType !== 'CLOUD_ACCOUNT') || !id) {
     throw new Error(t('assets.inventory.errors.deleteTargetMissing'))
   }
   return { rootType, id }
+}
+
+function supportsUnifiedAssetEdit(row: ViewRow): boolean {
+  const rootType = asRecord(row.raw.assetRef).rootType
+  return rootType === 'DEVICE' || rootType === 'SERVICE_ASSET'
 }
 
 async function openDetail(row: ViewRow) {
@@ -157,7 +161,7 @@ const config = computed<BusinessPageConfig>(() => ({
   title: t('assets.inventory.title'),
   description: t('assets.inventory.description'),
   readPermission: 'service_asset.read',
-  readPermissions: ['host.read', 'service_asset.read', 'application.read'],
+  readPermissions: ['host.read', 'service_asset.read', 'application.read', 'cloud_account_asset.read'],
   primaryPermission: 'host.create',
   primaryActionLabel: t('assets.inventory.actions.add'),
   primaryAction: () => { onboardingOpen.value = true },
@@ -258,15 +262,15 @@ const config = computed<BusinessPageConfig>(() => ({
   },
   actions: [],
   rowActions: [{
-    label: t('assets.inventory.actions.detail'), permission: 'host.read', permissions: ['host.read', 'service_asset.read', 'application.read'], reloadAfterRun: false,
+    label: t('assets.inventory.actions.detail'), permission: 'host.read', permissions: ['host.read', 'service_asset.read', 'application.read', 'cloud_account_asset.read'], reloadAfterRun: false,
     hidden: (row) => !row.raw.availableActions || !Array.isArray(row.raw.availableActions) || !(row.raw.availableActions as unknown[]).includes('VIEW'), run: openDetail,
   }, {
-    label: t('assets.inventory.actions.operation'), permission: 'host.read', permissions: ['host.update', 'host.delete', 'service_asset.manage', 'application.update'], reloadAfterRun: false,
+    label: t('assets.inventory.actions.operation'), permission: 'host.read', permissions: ['host.update', 'host.delete', 'service_asset.manage', 'application.update', 'cloud_account_asset.control', 'cloud_account_asset.delete'], reloadAfterRun: false,
     hidden: (row) => !row.raw.availableActions || !Array.isArray(row.raw.availableActions) || !(row.raw.availableActions as unknown[]).some((item) => ['EDIT', 'DELETE'].includes(String(item))),
     menu: [{
-       label: t('assets.inventory.actions.edit'), permission: 'host.update', permissions: ['host.update', 'service_asset.manage', 'application.update'], reloadAfterRun: false, hidden: (row) => !includesAction(row, 'EDIT'), run: async (row) => { openEdit(row) },
+       label: t('assets.inventory.actions.edit'), permission: 'host.update', permissions: ['host.update', 'service_asset.manage', 'application.update', 'cloud_account_asset.control'], reloadAfterRun: false, hidden: (row) => !supportsUnifiedAssetEdit(row) || !includesAction(row, 'EDIT'), run: async (row) => { openEdit(row) },
     }, {
-       label: t('assets.inventory.actions.delete'), permission: 'host.delete', permissions: ['host.delete', 'service_asset.manage', 'application.update'], danger: true, confirmText: 'DELETE',
+       label: t('assets.inventory.actions.delete'), permission: 'host.delete', permissions: ['host.delete', 'service_asset.manage', 'application.update', 'cloud_account_asset.delete'], danger: true, confirmText: 'DELETE',
       riskText: t('assets.inventory.deleteImpact'), hidden: (row) => !includesAction(row, 'DELETE'), run: deleteAsset,
     }, {
       label: t('assets.inventory.actions.upgrade'), permission: 'host.update', reloadAfterRun: true,

@@ -9,6 +9,8 @@ const serviceAssetId = ref('')
 const emit = defineEmits<{ completed: [] }>()
 
 function show(assetRef: UnifiedAssetRef): void {
+  // 云账号暂时没有复用设备/云服务编辑表单，不能把空 ID 传给表单造成误更新。
+  if (assetRef.rootType === 'CLOUD_ACCOUNT') return
   deviceId.value = assetRef.rootType === 'DEVICE' ? assetRef.id : ''
   serviceAssetId.value = assetRef.rootType === 'SERVICE_ASSET' ? assetRef.id : ''
   open.value = true

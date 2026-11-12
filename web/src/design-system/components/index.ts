@@ -41,6 +41,7 @@ export { default as GcEffectiveCapabilityCard } from './GcEffectiveCapabilityCar
 export { default as GcCompatiblePluginSelector } from './GcCompatiblePluginSelector.vue'
 export { default as GcExecutionModeSelector } from './GcExecutionModeSelector.vue'
 export { default as GcWorkflowExecutionForm } from './GcWorkflowExecutionForm.vue'
+export { default as GcAssetConnectionSelector } from './GcAssetConnectionSelector.vue'
 export { default as GcPluginWorkflowSourceSelector } from './GcPluginWorkflowSourceSelector.vue'
 export { default as DeploymentInputForm } from './DeploymentInputForm.vue'
 export type { ExecutionModeOption } from './GcExecutionModeSelector.vue'

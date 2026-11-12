@@ -3,11 +3,13 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { listCertificateVersions } from '@/api/modules/certificates.api'
 import { executeManagedDeviceCapability, getManagedDevice } from '@/api/modules/devices.api'
-import { discoverServiceAssetResources } from '@/api/modules/providers.api'
-import { getAssetDetail, getServiceAssetDetail, type UnifiedAssetRef } from '@/api/modules/assets.api'
+import { listGateways } from '@/api/modules/gateways.api'
+import { discoverCloudAccountResources, discoverServiceAssetResources } from '@/api/modules/providers.api'
+import { getAssetDetail, switchAssetConnection, type UnifiedAssetRef } from '@/api/modules/assets.api'
 import type { ApiRecord } from '@/api/modules/common'
-import { GcModal, GcStatusTag, type DevicePresentationSchema } from '@/design-system/components'
+import { GcAssetConnectionSelector, GcModal, GcStatusTag, type DevicePresentationSchema } from '@/design-system/components'
 import { formatBrowserLocalTime } from '@/utils/browser-local-time'
+import { buildAssetConnectionGatewayOptions, canEditAssetConnection, fetchAllAssetConnectionGateways, readAssetConnectionGatewayId, type AssetConnectionGatewayOption } from '@/utils/asset-connection'
 import CertificateDetailPanel from '@/views/certificates/CertificateDetailPanel.vue'
 import { DeviceDetailAdapterRegistry } from './device-detail.adapter'
 import { deviceDetailTabRegistry } from './device-detail.providers'
@@ -20,9 +22,13 @@ const loading = ref(false)
 const rediscovering = ref(false)
 const error = ref('')
 const discoveryFeedback = ref<{ tone: 'success' | 'warning' | 'danger' | 'info'; message: string } | null>(null)
+const connectionGatewayId = ref('')
+const connectionOptions = ref<AssetConnectionGatewayOption[]>([])
+const connectionOptionsLoading = ref(false)
+const connectionSwitching = ref(false)
 const detail = ref<ApiRecord | null>(null)
 const openedDeviceId = ref('')
-const openedResourceKind = ref<'DEVICE' | 'SERVICE_ASSET'>('DEVICE')
+const openedResourceKind = ref<UnifiedAssetRef['rootType']>('DEVICE')
 const activeTab = ref('overview')
 const loadedIncludes = ref(new Set<string>())
 const sitesByFrameworkId = ref(new Map<string, ApiRecord[]>())
@@ -34,6 +40,9 @@ const selectedCertificateAssetRoute = ref<{ assetId: string; versionId: string }
 const certificateAssetError = ref('')
 const certificateContextUsages = ref<ApiRecord[]>([])
 let certificateLookupRequest = 0
+let detailRequestId = 0
+let connectionOptionsRequestId = 0
+let connectionSwitchRequestId = 0
 const adapterRegistry = new DeviceDetailAdapterRegistry()
 const context = computed(() => detail.value ? adapterRegistry.buildContext(detail.value) : null)
 const tabs = computed(() => context.value ? deviceDetailTabRegistry.resolve(context.value) : [])
@@ -50,6 +59,10 @@ const pluginPresentation = computed(() => {
   return value && typeof value === 'object' ? value as DevicePresentationSchema : null
 })
 const pluginMessages = computed(() => asRecord(pluginUi.value.messages) as Record<string, string>)
+const detailActions = computed(() => [
+  ...(Array.isArray(detail.value?.availableActions) ? detail.value.availableActions : []),
+  ...(Array.isArray(detail.value?.allowedActions) ? detail.value.allowedActions : []),
+])
 const pluginActions = computed(() => {
   const actions = pluginPresentation.value?.actions ?? []
   return openedResourceKind.value === 'SERVICE_ASSET'
@@ -57,11 +70,60 @@ const pluginActions = computed(() => {
     : actions.filter(action => action.capabilityKey !== 'device.discover')
 })
 const canRediscover = computed(() => {
-  const allowedActions = Array.isArray(detail.value?.allowedActions) ? detail.value.allowedActions : []
+  const allowedActions = [
+    ...(Array.isArray(detail.value?.allowedActions) ? detail.value.allowedActions : []),
+    ...(Array.isArray(detail.value?.availableActions) ? detail.value.availableActions : []),
+  ]
   const pluginCapabilities = Array.isArray(pluginUi.value.capabilities) ? pluginUi.value.capabilities : []
-  return openedResourceKind.value === 'SERVICE_ASSET'
+  return openedResourceKind.value === 'SERVICE_ASSET' || openedResourceKind.value === 'CLOUD_ACCOUNT'
     ? allowedActions.includes('cloud.service.discover') || pluginCapabilities.includes('cloud.service.discover')
     : allowedActions.includes('device.discover') || pluginCapabilities.includes('device.discover')
+})
+type ConnectionAssetType = 'AGENT' | 'NETWORK_DEVICE' | 'CLOUD_SERVICE' | 'CLOUD_ACCOUNT'
+const connectionAssetType = computed<ConnectionAssetType | undefined>(() => {
+  if (!detail.value) return undefined
+  if (openedResourceKind.value === 'CLOUD_ACCOUNT') return 'CLOUD_ACCOUNT'
+  if (openedResourceKind.value === 'SERVICE_ASSET') {
+    return String(detail.value.assetKind ?? '').toUpperCase() === 'CLOUD_SERVICE' ? 'CLOUD_SERVICE' : undefined
+  }
+  const rawExtensionType = String(asRecord(detail.value.extension).type ?? '').toUpperCase()
+  const summaryExtensionType = String(detail.value.extensionType ?? '').toUpperCase()
+  const extensionType = rawExtensionType && rawExtensionType !== 'GENERIC' ? rawExtensionType : summaryExtensionType
+  if (extensionType === 'AGENT') return 'AGENT'
+  if (String(detail.value.category ?? '').toUpperCase() === 'CLOUD') return 'CLOUD_SERVICE'
+  if (extensionType === 'PLUGIN'
+    || extensionType === 'NETWORK_APPLIANCE'
+    || extensionType === 'SECURITY_APPLIANCE'
+    || String(detail.value.category ?? '').toUpperCase() === 'NETWORK_APPLIANCE'
+    || String(detail.value.category ?? '').toUpperCase() === 'SECURITY_APPLIANCE'
+    || String(detail.value.managementMethod ?? '').toUpperCase() === 'PLUGIN') return 'NETWORK_DEVICE'
+  return undefined
+})
+const isConnectionConfigurable = computed(() => connectionAssetType.value !== undefined)
+const networkConnectionCapabilityAvailable = computed(() => {
+  if (connectionAssetType.value !== 'NETWORK_DEVICE' && connectionAssetType.value !== 'CLOUD_SERVICE') return true
+  const candidates = [
+    pluginUi.value.capabilities,
+    detail.value?.capabilities,
+    detail.value?.allowedActions,
+  ]
+  const acceptedCapabilities = connectionAssetType.value === 'CLOUD_SERVICE'
+    ? ['cloud.service.connection-test', 'device.connection.test']
+    : ['device.connection.test', 'cloud.service.connection-test']
+  return candidates.some((value) => Array.isArray(value) && value.map(String).some((item) => acceptedCapabilities.includes(item)))
+})
+const connectionReadonly = computed(() => {
+  return !canEditAssetConnection(detailActions.value)
+    || !networkConnectionCapabilityAvailable.value
+})
+const connectionReadonlyHint = computed(() => {
+  if (!canEditAssetConnection(detailActions.value)) return t('devices.unifiedDetail.connection.permissionDenied')
+  if (!networkConnectionCapabilityAvailable.value) return t('devices.unifiedDetail.connection.capabilityUnavailable')
+  return ''
+})
+const connectionAssetRef = computed<UnifiedAssetRef | undefined>(() => {
+  if (!openedDeviceId.value || !isConnectionConfigurable.value) return undefined
+  return { rootType: openedResourceKind.value, id: openedDeviceId.value }
 })
 const title = computed(() => String(detail.value?.displayName ?? t('devices.detail.title')))
 const status = computed(() => String(detail.value?.category === 'CLOUD'
@@ -93,20 +155,23 @@ watch(tabs, (next) => {
 })
 
 async function open(deviceId: string) {
-  await openWithLoader(deviceId, () => getManagedDevice(deviceId, locale.value, ['frameworks']), false)
+  await openUnified({ rootType: 'DEVICE', id: deviceId })
 }
 
 async function openServiceAsset(serviceAssetId: string) {
-  await openWithLoader(serviceAssetId, () => getServiceAssetDetail(serviceAssetId), true)
+  await openUnified({ rootType: 'SERVICE_ASSET', id: serviceAssetId })
 }
 
 async function openUnified(assetRef: UnifiedAssetRef) {
-  await openWithLoader(assetRef.id, () => getAssetDetail(assetRef), assetRef.rootType === 'SERVICE_ASSET')
+  await openWithLoader(assetRef.id, () => getAssetDetail(assetRef, locale.value), assetRef.rootType)
 }
 
-async function openWithLoader(resourceId: string, loadDetail: () => Promise<{ data?: ApiRecord }>, loadAllResources: boolean) {
+async function openWithLoader(resourceId: string, loadDetail: () => Promise<{ data?: ApiRecord }>, resourceKind: UnifiedAssetRef['rootType']) {
+  const requestId = ++detailRequestId
+  connectionOptionsRequestId += 1
+  connectionSwitchRequestId += 1
   openedDeviceId.value = resourceId
-  openedResourceKind.value = loadAllResources ? 'SERVICE_ASSET' : 'DEVICE'
+  openedResourceKind.value = resourceKind
   opened.value = true
   activeTab.value = 'overview'
   loading.value = true
@@ -115,16 +180,85 @@ async function openWithLoader(resourceId: string, loadDetail: () => Promise<{ da
   detail.value = null
   loadedIncludes.value = new Set()
   sitesByFrameworkId.value = new Map()
+  connectionGatewayId.value = ''
+  connectionOptions.value = []
+  connectionOptionsLoading.value = false
+  connectionSwitching.value = false
   try {
     // 框架是设备识别的轻量概览，首包返回；日志、证书和站点仍由相应标签按需读取。
     const response = await loadDetail()
+    if (requestId !== detailRequestId) return
     detail.value = response.data ?? null
-    if (detail.value) loadedIncludes.value = loadAllResources ? new Set(DETAIL_RESOURCE_INCLUDES) : new Set(['frameworks'])
+    connectionGatewayId.value = readAssetConnectionGatewayId(response.data)
+    await loadConnectionOptions(requestId)
+    if (requestId !== detailRequestId) return
+    if (detail.value) loadedIncludes.value = resourceKind === 'DEVICE' ? new Set(['frameworks']) : new Set(DETAIL_RESOURCE_INCLUDES)
     if (!detail.value) error.value = t('devices.errors.detailLoadFailed')
   } catch {
-    error.value = t('devices.errors.detailLoadFailed')
+    if (requestId === detailRequestId) error.value = t('devices.errors.detailLoadFailed')
   } finally {
-    loading.value = false
+    if (requestId === detailRequestId) loading.value = false
+  }
+}
+
+async function switchConnection(nextGatewayId = connectionGatewayId.value) {
+  const assetRef = connectionAssetRef.value
+  if (!assetRef || connectionSwitching.value) return
+  const requestId = detailRequestId
+  const switchRequestId = ++connectionSwitchRequestId
+  const previousGatewayId = connectionGatewayId.value
+  connectionGatewayId.value = nextGatewayId
+  connectionSwitching.value = true
+  discoveryFeedback.value = null
+  try {
+    const result = await switchAssetConnection(assetRef, nextGatewayId || undefined)
+    if (requestId !== detailRequestId || switchRequestId !== connectionSwitchRequestId) return
+    connectionGatewayId.value = readAssetConnectionGatewayId(result.data) || connectionGatewayId.value
+    discoveryFeedback.value = { tone: 'success', message: t('devices.unifiedDetail.connection.switched') }
+    const refreshed = await getAssetDetail(assetRef, locale.value)
+    if (requestId !== detailRequestId || switchRequestId !== connectionSwitchRequestId) return
+    if (refreshed.data) {
+      detail.value = refreshed.data
+      connectionGatewayId.value = readAssetConnectionGatewayId(refreshed.data)
+      await loadConnectionOptions(requestId)
+    }
+  } catch (cause) {
+    if (requestId !== detailRequestId || switchRequestId !== connectionSwitchRequestId) return
+    discoveryFeedback.value = { tone: 'danger', message: cause instanceof Error ? cause.message : t('devices.unifiedDetail.connection.failed') }
+    const refreshed = await getAssetDetail(assetRef, locale.value).catch(() => undefined)
+    if (requestId !== detailRequestId || switchRequestId !== connectionSwitchRequestId) return
+    if (refreshed?.data) {
+      detail.value = refreshed.data
+      connectionGatewayId.value = readAssetConnectionGatewayId(refreshed.data)
+      await loadConnectionOptions(requestId)
+    } else {
+      // 服务端预检失败时通常已回滚；详情读取也失败时至少恢复本次操作前的本地值，
+      // 不能把未生效的候选 Gateway 留在选择器里伪装成当前配置。
+      connectionGatewayId.value = previousGatewayId
+    }
+  } finally {
+    if (requestId === detailRequestId && switchRequestId === connectionSwitchRequestId) connectionSwitching.value = false
+  }
+}
+
+async function loadConnectionOptions(requestId = detailRequestId) {
+  if (!isConnectionConfigurable.value) return
+  const currentGatewayId = connectionGatewayId.value
+  const optionsRequestId = ++connectionOptionsRequestId
+  const resourceKey = `${openedResourceKind.value}:${openedDeviceId.value}`
+  connectionOptionsLoading.value = true
+  try {
+    const items = await fetchAllAssetConnectionGateways((page, pageSize) => listGateways({ page, pageSize }))
+    if (requestId !== detailRequestId || optionsRequestId !== connectionOptionsRequestId || resourceKey !== `${openedResourceKind.value}:${openedDeviceId.value}`) return
+    connectionOptions.value = buildAssetConnectionGatewayOptions(
+      items,
+      currentGatewayId,
+      t('devices.unifiedDetail.connection.unavailable'),
+    )
+  } catch {
+    if (requestId === detailRequestId && optionsRequestId === connectionOptionsRequestId) connectionOptions.value = []
+  } finally {
+    if (requestId === detailRequestId && optionsRequestId === connectionOptionsRequestId) connectionOptionsLoading.value = false
   }
 }
 
@@ -134,7 +268,7 @@ async function selectTab(tab: string) {
 }
 
 async function loadTabResources(tab: string) {
-  if (openedResourceKind.value === 'SERVICE_ASSET') return
+  if (openedResourceKind.value !== 'DEVICE') return
   const frameworkId = frameworkIdForDetailTab(tab)
   if (frameworkId) {
     const cachedSites = sitesByFrameworkId.value.get(frameworkId)
@@ -171,14 +305,16 @@ async function executePluginAction(capabilityKey: string) {
   rediscovering.value = true
   discoveryFeedback.value = null
   try {
-    if (openedResourceKind.value === 'SERVICE_ASSET') {
+    if (openedResourceKind.value === 'CLOUD_ACCOUNT') {
+      await discoverCloudAccountResources(openedDeviceId.value)
+    } else if (openedResourceKind.value === 'SERVICE_ASSET') {
       await discoverServiceAssetResources(openedDeviceId.value)
     } else {
       await executeManagedDeviceCapability(openedDeviceId.value, capabilityKey)
     }
-    const refreshed = openedResourceKind.value === 'SERVICE_ASSET'
-      ? await getAssetDetail({ rootType: 'SERVICE_ASSET', id: openedDeviceId.value })
-      : await getManagedDevice(openedDeviceId.value, locale.value)
+    const refreshed = openedResourceKind.value === 'DEVICE'
+      ? await getManagedDevice(openedDeviceId.value, locale.value)
+      : await getAssetDetail({ rootType: openedResourceKind.value, id: openedDeviceId.value }, locale.value)
     if (refreshed.data) {
       detail.value = refreshed.data
       loadedIncludes.value = new Set(DETAIL_RESOURCE_INCLUDES)
@@ -187,7 +323,7 @@ async function executePluginAction(capabilityKey: string) {
     discoveryFeedback.value = {
       tone: 'success',
       message: t(
-        openedResourceKind.value === 'SERVICE_ASSET'
+        openedResourceKind.value === 'SERVICE_ASSET' || openedResourceKind.value === 'CLOUD_ACCOUNT'
           ? 'devices.unifiedDetail.discovery.cloudSuccess'
           : capabilityKey === 'device.discover'
             ? 'devices.unifiedDetail.discovery.success'
@@ -302,11 +438,25 @@ defineExpose({ open, openServiceAsset, openUnified })
     size="xxl"
   >
     <template #header-actions>
+      <GcAssetConnectionSelector
+        v-if="isConnectionConfigurable"
+        v-model="connectionGatewayId"
+        :gateways="connectionOptions"
+        :label="t('devices.unifiedDetail.connection.label')"
+        :direct-label="t('devices.unifiedDetail.connection.direct')"
+        :loading-label="t('devices.unifiedDetail.connection.loading')"
+        :unavailable-label="t('devices.unifiedDetail.connection.unavailable')"
+        :loading="connectionOptionsLoading"
+        :disabled="connectionSwitching || rediscovering"
+        :readonly="connectionReadonly"
+        :hint="connectionReadonlyHint"
+        @change="switchConnection"
+      />
       <button
         v-if="canRediscover"
         class="gc-button"
         type="button"
-        :disabled="rediscovering"
+        :disabled="rediscovering || connectionSwitching"
         @click="executePluginAction('device.discover')"
       >
         {{ rediscovering ? t('devices.unifiedDetail.discovery.refreshing') : t('devices.unifiedDetail.discovery.action') }}

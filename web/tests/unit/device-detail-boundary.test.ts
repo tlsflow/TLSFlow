@@ -228,7 +228,7 @@ describe('统一设备详情动作边界', () => {
     expect(devicesSource).toContain('<UnifiedAssetDetailModal ref="assetDetailModal" />')
     expect(devicesSource).toContain('assetRefOf(row)')
     expect(modalSource).toContain('getManagedDevice')
-    expect(modalSource).toContain('getServiceAssetDetail')
+    expect(modalSource).toContain('getAssetDetail')
     expect(modalSource).toContain('function pluginLabel')
     expect(modalSource).not.toContain('metadata.pluginVersion ??')
     expect(assetsSource).not.toContain('asset-detail-modal')
@@ -250,7 +250,8 @@ describe('统一设备详情动作边界', () => {
 
   it('应用资产向导进入部署模式时刷新当前 ACTIVE 发现数据', () => {
     const source = readFileSync(resolve(process.cwd(), 'src/views/applications/ApplicationsView.vue'), 'utf8')
-    expect(source).toContain("filters: { deviceId: hostId, status: 'ACTIVE' }")
+    expect(source).toContain("status: 'ACTIVE'")
+    expect(source).toContain('deviceId: hostId')
     expect(source).toContain('await refreshManagedTargetSelection()')
     expect(source).toContain('await refreshAssetTargets()')
     expect(source).toContain('await loadManagedTargets(assetDraft.siteAssetId)')
