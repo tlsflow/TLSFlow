@@ -1,0 +1,11 @@
+{
+  "plugin.cloud.duojiyun.name": "多吉云 CDN",
+  "plugin.cloud.duojiyun.description": "多吉云 CDN 域名发现插件",
+  "plugin.cloud.duojiyun.cloudService": "云服务对象",
+  "plugin.cloud.duojiyun.credential": "云账号凭据",
+  "plugin.cloud.duojiyun.region": "区域",
+  "plugin.cloud.duojiyun.accessKey": "Access Key (AK)",
+  "plugin.cloud.duojiyun.secretKey": "Secret Key (SK)",
+  "plugin.cloud.duojiyun.resourceSection": "资源接入",
+  "plugin.cloud.duojiyun.displayName": "资源名称"
+}

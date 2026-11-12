@@ -1,0 +1,7 @@
+{
+  "apiVersion": "gcac.plugin-presentation/v1",
+  "pluginId": "cloud.duojiyun",
+  "standardObject": "CloudResource",
+  "columns": ["resourceId", "resourceType", "region", "status"],
+  "secretFields": ["secretRef", "secretKey", "privateKey"]
+}

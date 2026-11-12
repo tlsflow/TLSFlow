@@ -1,0 +1,29 @@
+{
+  "protocol": "gcac.cloud-account-onboarding/v2",
+  "assetKind": "CLOUD_ACCOUNT",
+  "providerKey": "cloud.duojiyun",
+  "display": {
+    "nameKey": "plugin.cloud.duojiyun.name",
+    "descriptionKey": "plugin.cloud.duojiyun.description",
+    "logoResource": "logos/logo-square.svg"
+  },
+  "credentialContractResource": "credential-contracts/cloud-account.json",
+  "capabilities": {
+    "connectionTest": "cloud.service.connection-test",
+    "discover": "cloud.service.discover"
+  },
+  "submit": {
+    "target": "CLOUD_ACCOUNT_ASSET",
+    "scopeSchema": "cloud.duojiyun.cdn"
+  },
+  "projection": {
+    "apiVersion": "gcac.cloud-service/v1",
+    "resourceMapping": "duojiyun.cdn"
+  },
+  "defaults": {
+    "request": {
+      "method": "GET",
+      "uri": "/cdn/domain/list.json"
+    }
+  }
+}
