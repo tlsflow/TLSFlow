@@ -1,0 +1,14 @@
+{
+  "protocol": "gcac.application-onboarding/v1",
+  "platformKey": "cloud.tencent.cdn",
+  "displayNameKey": "plugin.cloud.tencent.name",
+  "platformMetadata": { "capabilityVersion": "v1", "compatibilityKeys": ["plugin.cloud.tencent.onboarding.compatibility"], "requiredInformationKeys": ["plugin.cloud.tencent.onboarding.requiredCredential"] },
+  "supportStatus": "SUPPORTED",
+  "deploymentMode": "DIRECT_WORKFLOW",
+  "deviceSelection": "NONE",
+  "forms": {},
+  "capabilities": { "connectionTest": "cloud.service.connection-test", "discovery": "cloud.service.discover", "workflowExecution": "certificate.deploy" },
+  "targetProjection": { "targetType": "cloud.tencent.cdn.certificate", "displayFields": ["displayName", "frameworkType"], "identityFields": ["managedTargetId", "configFingerprint"], "selectableWhen": "selectable" },
+  "certificate": { "acceptedFormats": ["PEM"], "requiredArtifacts": ["leaf", "privateKey"], "defaultVersion": "LATEST_VALID" },
+  "commit": { "executionSource": "WORKFLOW", "inputContract": "certificate.deploy.v1" }
+}

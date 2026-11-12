@@ -1,7 +1,29 @@
 {
   "provider": "cloud.tencent",
-  "algorithm": "TENCENT-TC3-HMAC-SHA256",
-  "timestamp": "2026-08-11T00:00:00Z",
-  "action": "DescribeCertificates",
-  "expected": "由批次 Runner Fixture 使用开发信任材料校验"
+  "algorithm": "TC3-HMAC-SHA256",
+  "source": "https://cloud.tencent.com/document/api/213/30654",
+  "sourceDescription": "腾讯云官方签名方法 v3 文档中的 CVM DescribeInstances 示例",
+  "input": {
+    "secretId": "AKID********************************",
+    "secretKey": "********************************",
+    "service": "cvm",
+    "host": "cvm.tencentcloudapi.com",
+    "region": "ap-guangzhou",
+    "action": "DescribeInstances",
+    "version": "2017-03-12",
+    "timestamp": 1551113065,
+    "date": "2019-02-25",
+    "contentType": "application/json; charset=utf-8",
+    "payload": "{\"Limit\": 1, \"Filters\": [{\"Values\": [\"\\u672a\\u547d\\u540d\"], \"Name\": \"instance-name\"}]}"
+  },
+  "expected": {
+    "hashedRequestPayload": "35e9c5b0e3ae67532d3c9f17ead6c90222632e5b1ff7f6e89887f1398934f064",
+    "canonicalRequest": "POST\n/\n\ncontent-type:application/json; charset=utf-8\nhost:cvm.tencentcloudapi.com\nx-tc-action:describeinstances\n\ncontent-type;host;x-tc-action\n35e9c5b0e3ae67532d3c9f17ead6c90222632e5b1ff7f6e89887f1398934f064",
+    "hashedCanonicalRequest": "7019a55be8395899b900fb5564e4200d984910f34794a27cb3fb7d10ff6a1e84",
+    "stringToSign": "TC3-HMAC-SHA256\n1551113065\n2019-02-25/cvm/tc3_request\n7019a55be8395899b900fb5564e4200d984910f34794a27cb3fb7d10ff6a1e84",
+    "secretDateHex": "da98fb70dcf6b112dc21038d1eeeb3a95c74b4dcb12c1131f864f6066bd02be0",
+    "secretServiceHex": "8d70cbefb03939f929db64d32dc2ba89b1095620119fe3e050e2b18c5bd2752f",
+    "secretSigningHex": "b596b923aad85185e2d1f6659d2a062e0a86731226e021e61bfe06f7ed05f5af",
+    "signature": "10b1a37a7301a02ca19a647ad722d5e43b4b3cff309d421d85b46093f6ab6c4f"
+  }
 }

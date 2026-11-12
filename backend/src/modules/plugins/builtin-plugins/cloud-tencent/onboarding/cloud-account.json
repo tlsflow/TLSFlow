@@ -1,0 +1,12 @@
+{
+  "protocol": "gcac.cloud-account-onboarding/v2",
+  "assetKind": "CLOUD_ACCOUNT",
+  "providerKey": "cloud.tencent",
+  "display": { "nameKey": "plugin.cloud.tencent.name", "descriptionKey": "plugin.cloud.tencent.description", "logoResource": "logos/logo-square.svg" },
+  "platformMetadata": { "capabilityVersion": "v1", "compatibilityKeys": ["plugin.cloud.tencent.onboarding.compatibility"], "requiredInformationKeys": ["plugin.cloud.tencent.onboarding.requiredCredential"] },
+  "credentialContractResource": "credential-contracts/cloud-account.json",
+  "capabilities": { "connectionTest": "cloud.service.connection-test", "discover": "cloud.service.discover" },
+  "submit": { "target": "CLOUD_ACCOUNT_ASSET", "scopeSchema": "cloud.tencent.cdn" },
+  "projection": { "apiVersion": "gcac.cloud-service/v1", "resourceMapping": "tencent.cdn" },
+  "defaults": { "request": { "service": "cdn", "action": "DescribeDomains", "apiVersion": "2018-06-06", "requests": [{ "service": "cdn", "action": "DescribeDomains", "apiVersion": "2018-06-06", "body": { "Offset": 0, "Limit": 1000 } }, { "service": "cdn", "action": "DescribeDomainsConfig", "apiVersion": "2018-06-06", "body": { "Offset": 0, "Limit": 100 } }] } }
+}

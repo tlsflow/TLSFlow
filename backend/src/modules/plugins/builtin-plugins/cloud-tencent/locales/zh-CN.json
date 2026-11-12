@@ -1,9 +1,13 @@
 {
-  "plugin.cloud.tencent.name": "腾讯云",
-  "plugin.cloud.tencent.description": "腾讯云云服务控制面插件",
+  "plugin.cloud.tencent.name": "腾讯云 CDN",
+  "plugin.cloud.tencent.description": "腾讯云 CDN 证书管理插件",
   "plugin.cloud.tencent.cloudService": "云服务对象",
   "plugin.cloud.tencent.credential": "云账号凭据",
   "plugin.cloud.tencent.region": "地域",
   "plugin.cloud.tencent.secretId": "SecretId",
-  "plugin.cloud.tencent.secretKey": "SecretKey"
+  "plugin.cloud.tencent.secretKey": "SecretKey",
+  "plugin.cloud.tencent.onboarding.compatibility": "腾讯云 CDN 域名服务",
+  "plugin.cloud.tencent.onboarding.requiredCredential": "已保存的腾讯云账号凭据",
+  "plugin.cloud.tencent.resourceSection": "资源接入",
+  "plugin.cloud.tencent.displayName": "资产名称"
 }

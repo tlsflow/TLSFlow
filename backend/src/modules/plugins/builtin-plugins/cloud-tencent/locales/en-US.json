@@ -1,9 +1,13 @@
 {
-  "plugin.cloud.tencent.name": "Tencent Cloud",
-  "plugin.cloud.tencent.description": "Tencent Cloud control-plane plugin",
+  "plugin.cloud.tencent.name": "Tencent Cloud CDN",
+  "plugin.cloud.tencent.description": "Tencent Cloud CDN certificate management plugin",
   "plugin.cloud.tencent.cloudService": "Cloud service object",
   "plugin.cloud.tencent.credential": "Cloud account credential",
   "plugin.cloud.tencent.region": "Region",
   "plugin.cloud.tencent.secretId": "SecretId",
-  "plugin.cloud.tencent.secretKey": "SecretKey"
+  "plugin.cloud.tencent.secretKey": "SecretKey",
+  "plugin.cloud.tencent.onboarding.compatibility": "Tencent Cloud CDN domain service",
+  "plugin.cloud.tencent.onboarding.requiredCredential": "Saved Tencent Cloud credential",
+  "plugin.cloud.tencent.resourceSection": "Resource onboarding",
+  "plugin.cloud.tencent.displayName": "Asset name"
 }

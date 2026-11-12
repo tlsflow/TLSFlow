@@ -1,1 +1,33 @@
-{"apiVersion":"gcac.plugin-action-contract/v1","actionId":"cloud.service.connection-test.v1","capability":"cloud.service.connection-test","actionContractVersion":"v1","inputSchema":{"type":"object","properties":{"cloudServiceRef":{"type":"string","minLength":1,"maxLength":512},"credential":{"type":"object","properties":{"secretRef":{"type":"string","pattern":"^secret://[A-Za-z0-9._:/#-]{1,512}$"}},"required":["secretRef"],"additionalProperties":false},"request":{"type":"object","properties":{"method":{"type":"string","enum":["GET","POST"]},"uri":{"type":"string","pattern":"^/"},"action":{"type":"string","minLength":1,"maxLength":256},"apiVersion":{"type":"string","minLength":1,"maxLength":64},"timestamp":{"type":"string","format":"date-time"},"query":{"type":"object","additionalProperties":{"type":["string","number","boolean"]}},"body":{"type":"object"}},"required":["uri"],"additionalProperties":false}},"required":["cloudServiceRef","credential","request"],"additionalProperties":false},"outputSchema":{"type":"object","properties":{"provider":{"type":"string","minLength":1},"operation":{"type":"string","minLength":1},"signatureAlgorithm":{"type":"string","minLength":1},"signatureVerified":{"type":"boolean"},"status":{"type":"string","enum":["SUCCEEDED","ACCEPTED"]},"descriptor":{"type":"string","minLength":1},"resources":{"type":"array","items":{"type":"object","additionalProperties":true}}},"required":["provider","operation","signatureAlgorithm","signatureVerified","status"],"additionalProperties":false},"writeEffect":false,"hostPermissions":["secret.resolve","network.http","cloud.service.get"]}
+{
+  "apiVersion": "gcac.plugin-action-contract/v1",
+  "actionId": "cloud.service.connection-test.v1",
+  "capability": "cloud.service.connection-test",
+  "actionContractVersion": "v1",
+  "inputSchema": {
+    "type": "object",
+    "required": ["cloudServiceRef", "credential", "request"],
+    "properties": {
+      "cloudServiceRef": { "type": "string", "minLength": 1, "maxLength": 512 },
+      "credential": { "$ref": "#/definitions/tencentCredential" },
+      "request": { "$ref": "#/definitions/tencentRequest" }
+    },
+    "definitions": {
+      "tencentCredential": {
+        "type": "object",
+        "required": ["secretRefs"],
+        "properties": { "secretRefs": { "type": "object", "required": ["secretId", "secretKey"], "properties": { "secretId": { "type": "string", "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$" }, "secretKey": { "type": "string", "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$" } }, "additionalProperties": false } },
+        "additionalProperties": false
+      },
+      "tencentRequest": {
+        "type": "object",
+        "required": ["action"],
+        "properties": { "service": { "type": "string", "enum": ["cdn", "ssl"] }, "action": { "type": "string", "minLength": 1, "maxLength": 256 }, "apiVersion": { "type": "string", "minLength": 1, "maxLength": 64 }, "region": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" }, "timestamp": { "type": "string", "format": "date-time" }, "body": { "type": "object" }, "bodyText": { "type": "string", "maxLength": 1048576 }, "requests": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/definitions/tencentRequest" } } },
+        "additionalProperties": false
+      }
+    },
+    "additionalProperties": false
+  },
+  "outputSchema": { "type": "object", "required": ["provider", "operation", "signatureAlgorithm", "signatureVerified", "status"], "properties": { "provider": { "const": "cloud.tencent" }, "operation": { "type": "string" }, "signatureAlgorithm": { "const": "TENCENT-TC3-HMAC-SHA256" }, "signatureVerified": { "type": "boolean" }, "status": { "enum": ["SUCCEEDED", "ACCEPTED"] }, "requestId": { "type": "string" } }, "additionalProperties": false },
+  "writeEffect": false,
+  "hostPermissions": ["crypto.hmac", "crypto.public-identifier", "network.http", "cloud.service.get"]
+}

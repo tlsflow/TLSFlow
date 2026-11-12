@@ -1,8 +1,8 @@
 {
   "provider": "cloud.tencent",
-  "productFamily": "cloud.tencent.ssl",
+  "productFamily": "cloud.tencent.cdn",
   "readOnly": true,
   "standardObject": "CloudResource",
   "identityFields": ["resourceId", "resourceType", "region"],
-  "responseFields": { "resources": "resources", "resourceId": "id", "resourceType": "type", "region": "region" }
+  "responseFields": { "resources": "Response.Domains", "resourceId": "Domain", "resourceType": "cdn.domain", "region": "Area" }
 }

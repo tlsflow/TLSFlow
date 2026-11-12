@@ -1,0 +1,37 @@
+{
+  "apiVersion": "gcac.workflow/v1",
+  "kind": "CurlSshWorkflow",
+  "metadata": { "name": "cloud-tencent-certificate-deploy", "category": "certificate", "version": "2.0.12", "platforms": ["cloud"], "updateMethods": ["curl"], "maintainer": "GCAC" },
+  "inputContract": {
+    "apiVersion": "gcac.deployment-input/v1",
+    "variables": {
+      "target": { "type": "string", "required": true, "configurationMode": "runtime", "source": { "kind": "derived", "resolver": "deployment_target_name" }, "lifecycle": "pre_execution", "bindingPolicy": "fixed" },
+      "certificateName": { "type": "string", "required": true, "configurationMode": "runtime", "source": { "kind": "derived", "resolver": "certificate_resource_name" }, "lifecycle": "pre_execution", "bindingPolicy": "fixed" }
+    },
+    "connections": {},
+    "credentials": { "cloud": { "allowedKinds": ["CLOUD_PROVIDER"], "required": true, "configurationMode": "required", "lifecycle": "pre_execution" } },
+    "artifacts": { "certificate": { "kind": "certificate", "required": true, "configurationMode": "required", "lifecycle": "runtime_injected", "artifactContract": { "outputs": { "leafPem": { "role": "public_certificate", "required": true, "format": "PEM", "encoding": "UTF-8" }, "privateKeyPem": { "role": "private_key", "required": true, "format": "PEM", "encoding": "UTF-8", "sensitive": true }, "orderedChainPem": { "role": "certificate_chain", "required": false, "format": "PEM", "encoding": "UTF-8" }, "fingerprintSha256": { "role": "fingerprint_sha256", "required": true } } } } }
+  },
+  "steps": [{
+    "name": "deployCertificate",
+    "type": "plugin.action",
+    "stage": "install",
+    "pluginId": "cloud.tencent",
+    "capability": "cloud.service.execute",
+    "actionId": "cloud.service.execute.v1",
+    "actionContractVersion": "v1",
+    "input": {
+      "target": "{{variables.target}}",
+      "certificateName": "{{variables.certificateName}}",
+      "credential": { "secretRefs": { "secretId": "{{credentials.cloud.secretRefs.secretId}}", "secretKey": "{{credentials.cloud.secretRefs.secretKey}}" } },
+      "leafPem": "{{artifacts.certificate.outputs.leafPem}}",
+      "privateKeyPem": "{{artifacts.certificate.outputs.privateKeyPem}}",
+      "orderedChainPem": "{{artifacts.certificate.outputs.orderedChainPem}}"
+    },
+    "inputSchemaSha256": "sha256:0bd75050314a355d7f310c2cab7100f9a0b6a69b82c1d49cddfb3944bebdfbb2",
+    "outputSchemaSha256": "sha256:e93e13fae70d3d5c0f8eda2687834943a188f5f2a766c098d42bd80731098324",
+    "timeoutSeconds": 60,
+    "writeEffect": true,
+    "idempotencyKeyRef": "{{artifacts.certificate.outputs.fingerprintSha256}}"
+  }]
+}

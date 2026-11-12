@@ -1,16 +1,14 @@
 {
-  "apiVersion": "gcac.plugin-form/v1",
-  "pluginId": "cloud.tencent",
-  "fields": [
-    { "key": "cloudServiceRef", "type": "objectRef", "required": true, "labelKey": "plugin.cloud.tencent.cloudService" },
-    { "key": "credential.secretRef", "type": "secretRef", "required": true, "labelKey": "plugin.cloud.tencent.credential" },
-    { "key": "region", "type": "string", "required": true, "labelKey": "plugin.cloud.tencent.region" }
-  ],
-  "credentialContract": {
-    "kind": "CLOUD_PROVIDER",
-    "slots": [
-      { "name": "secretId", "secretType": "api_token", "required": true, "labelKey": "plugin.cloud.tencent.secretId" },
-      { "name": "secretKey", "secretType": "api_token", "required": true, "labelKey": "plugin.cloud.tencent.secretKey" }
-    ]
-  }
+  "schemaVersion": "gcac.plugin-form/v1",
+  "mode": "BOTH",
+  "sections": [
+    {
+      "id": "resource",
+      "titleKey": "plugin.cloud.tencent.resourceSection",
+      "fields": [
+        { "key": "displayName", "type": "text", "labelKey": "plugin.cloud.tencent.displayName", "required": true, "validation": { "minLength": 1, "maxLength": 128 } },
+        { "key": "credentialId", "type": "credential_ref", "labelKey": "plugin.cloud.tencent.credential", "required": true, "acceptedCredentialKinds": ["CLOUD_PROVIDER"], "purpose": "cloud-service-onboarding", "sensitive": true }
+      ]
+    }
+  ]
 }
