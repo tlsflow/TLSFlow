@@ -62,7 +62,9 @@ services:
       backend:
         condition: service_started
     ports:
-      - "${GCAC_PORT:-8085}:80"
+      - "${GCAC_PORT:-8085}:443"
+    volumes:
+      - ${GCAC_DATA_ROOT:-./data}/nginx-certs:/etc/nginx/certs
     restart: unless-stopped
 
   browser-runtime:
