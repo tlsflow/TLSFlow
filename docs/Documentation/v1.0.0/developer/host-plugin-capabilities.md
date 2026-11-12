@@ -136,7 +136,7 @@ Runner 与一个租户和一个插件版本绑定。宿主先完成 `hello` 握�
 
 ### Runner Host API 精确合同
 
-IPC `host_call` 的方法白名单只有以下 8 项。每次调用都要在 IPC 包络中提供 `grantRefs`、`idempotencyKey`、`deadlineAt`、`timeoutMs` 和当前步骤身份；方法输入还必须携带方法所需的 `grantId` 或引用。`timeoutMs` 不得超过方法注册上限，输出不得超过 `maxOutputBytes`。
+IPC `host_call` 的方法白名单只有以下 9 项。每次调用都要在 IPC 包络中提供 `grantRefs`、`idempotencyKey`、`deadlineAt`、`timeoutMs` 和当前步骤身份；方法输入还必须携带方法所需的 `grantId` 或引用。`timeoutMs` 不得超过方法注册上限，输出不得超过 `maxOutputBytes`。
 
 | 方法 | 必要输入 | 成功数据 | Grant/权限 | 风险和外部状态 |
 | --- | --- | --- | --- | --- |
@@ -144,7 +144,8 @@ IPC `host_call` 的方法白名单只有以下 8 项。每次调用都要在 IPC
 | `artifact.grant.read` | `grantId`、`artifactRef` | 受限 Artifact 内容/摘要 | `artifact.read` | HIGH，不自动重试 |
 | `secret.grant.resolve` | `grantId`、`secretRef`、`purpose` | 临时 Secret 结果 | `secret.resolve` | CRITICAL，不自动重试 |
 | `crypto.sign` | `grantId`、`secretRef`、`data`、`hashAlgorithm`、`signatureAlgorithm` | 签名结果，不返回私钥 | `crypto.sign` | CRITICAL，不自动重试 |
-| `crypto.hmac` | `grantId`、`secretRef`、`publicValueRef`、`publicValuePlaceholder`、`data`、`hashAlgorithm` | `signatureBase64`、`publicValue` | `crypto.hmac` | CRITICAL；密钥只在宿主解密边界使用 |
+| `crypto.hmac` | `grantId`、`contractVersion`、有界 `operations`、`resultNodeId`、`resultEncoding` | 最终 HMAC 的显式编码 | `crypto.hmac` | CRITICAL；最多 32 节点、解码材料最多 1 MiB、SecretRef 必须固定版本 |
+| `crypto.public-identifier` | `grantId`、固定版本 `secretRef`、`fieldClass=PUBLIC_IDENTIFIER` | `publicValue`、`fieldClass` | `crypto.public-identifier` | CRITICAL；只允许凭据合同声明的公开标识，拒绝受保护密钥类型 |
 | `http.request` | HTTPS `url`、`method`、`headers`，可选 `directoryUrl`、`body` | `statusCode`、`headers`、`body`、`bodyText` | `network.http` | HIGH；超时可能 UNKNOWN |
 | `execution.isCancelled` | `executionId`、`executionStepId` | 取消状态 | `execution.cancel.read` / `execution.cancel` | 只读 |
 | `audit.append` | `eventType`、`action`、`resourceType`、`resourceId`、`result` | `ok` | `audit.append` | 只追加，不可修改历史 |
@@ -165,17 +166,19 @@ IPC `host_call` 的方法白名单只有以下 8 项。每次调用都要在 IPC
 }
 ```
 
-`crypto.hmac` 的 `publicValueRef` 是公开标识的 Secret 引用（例如 AccessKeyId），`secretRef` 是 HMAC 密钥；`publicValuePlaceholder` 必须出现在待签名 `data` 中。宿主返回公开值和签名，不返回密钥：
+新插件使用 `crypto.public-identifier` 读取已声明的公开标识，再使用 `crypto.hmac` 的 `gcac.crypto-hmac/v1` 有界序列合同；节点只允许 `literal`、`secret`、`concat`、`hmac`，引用必须指向前序节点，结果节点必须是最后一个 HMAC。宿主只返回最终编码签名，不返回中间节点或密钥。旧 `publicValueRef`/占位符格式只作为迁移输入：
 
 ```json
 {
   "grantId": "grant-cloud-1",
-  "secretRef": "secret://api_token/access-key-secret#current",
-  "publicValueRef": "secret://api_token/access-key-id#current",
-  "publicValuePlaceholder": "__PUBLIC__",
-  "data": "GET&/__PUBLIC__&Action=Describe&Timestamp=2026-08-24T00%3A00%3A00Z",
-  "hashAlgorithm": "SHA-256",
-  "keySuffix": "&signatureNonce"
+  "contractVersion": "gcac.crypto-hmac/v1",
+  "operations": [
+    { "id": "key", "op": "secret", "secretRef": "secret://api_token/access-key-secret#v1", "encoding": "utf8" },
+    { "id": "data", "op": "literal", "encoding": "utf8", "value": "GET&/&Action=Describe" },
+    { "id": "signature", "op": "hmac", "algorithm": "SHA-256", "keyRef": "key", "dataRef": "data" }
+  ],
+  "resultNodeId": "signature",
+  "resultEncoding": "base64"
 }
 ```
 

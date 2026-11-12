@@ -136,7 +136,7 @@ Execution status is only `SUCCESS`, `FAILED`, `UNKNOWN`, `CANCELLED`. Cancellati
 
 ### Runner Host API Precise Contract
 
-IPC `host_call` method whitelist includes only the following 8 items. Each call must provide `grantRefs`, `idempotencyKey`, `deadlineAt`, `timeoutMs`, and current step identity in the IPC envelope; method input must also carry the method-required `grantId` or reference. `timeoutMs` must not exceed method registration limit, output must not exceed `maxOutputBytes`.
+IPC `host_call` method whitelist includes only the following 9 items. Each call must provide `grantRefs`, `idempotencyKey`, `deadlineAt`, `timeoutMs`, and current step identity in the IPC envelope; method input must also carry the method-required `grantId` or reference. `timeoutMs` must not exceed method registration limit, output must not exceed `maxOutputBytes`.
 
 | Method | Required Input | Success Data | Grant/Permission | Risk and External State |
 | --- | --- | --- | --- | --- |
@@ -144,7 +144,8 @@ IPC `host_call` method whitelist includes only the following 8 items. Each call 
 | `artifact.grant.read` | `grantId`, `artifactRef` | Restricted Artifact content/digest | `artifact.read` | HIGH, no auto-retry |
 | `secret.grant.resolve` | `grantId`, `secretRef`, `purpose` | Temporary Secret result | `secret.resolve` | CRITICAL, no auto-retry |
 | `crypto.sign` | `grantId`, `secretRef`, `data`, `hashAlgorithm`, `signatureAlgorithm` | Signature result, never returns private key | `crypto.sign` | CRITICAL, no auto-retry |
-| `crypto.hmac` | `grantId`, `secretRef`, `publicValueRef`, `publicValuePlaceholder`, `data`, `hashAlgorithm` | `signatureBase64`, `publicValue` | `crypto.hmac` | CRITICAL; key used only within host decryption boundary |
+| `crypto.hmac` | `grantId`, `contractVersion`, bounded `operations`, `resultNodeId`, `resultEncoding` | Final HMAC in explicit encoding | `crypto.hmac` | CRITICAL; max 32 nodes, max 1 MiB decoded material, fixed Secret versions |
+| `crypto.public-identifier` | `grantId`, fixed-version `secretRef`, `fieldClass=PUBLIC_IDENTIFIER` | `publicValue`, `fieldClass` | `crypto.public-identifier` | CRITICAL; only contract-declared public identifiers; protected key types rejected |
 | `http.request` | HTTPS `url`, `method`, `headers`, optional `directoryUrl`, `body` | `statusCode`, `headers`, `body`, `bodyText` | `network.http` | HIGH; timeout may result in UNKNOWN |
 | `execution.isCancelled` | `executionId`, `executionStepId` | Cancellation status | `execution.cancel.read` / `execution.cancel` | Read-only |
 | `audit.append` | `eventType`, `action`, `resourceType`, `resourceId`, `result` | `ok` | `audit.append` | Append-only, cannot modify history |
@@ -165,17 +166,19 @@ All failure results must conform to the following structure, with `secretRedacte
 }
 ```
 
-For `crypto.hmac`, `publicValueRef` is the Secret reference for the public identifier (e.g., AccessKeyId), `secretRef` is the HMAC key; `publicValuePlaceholder` must appear in the data to be signed. The host returns the public value and signature, never the key:
+New plugins use `crypto.public-identifier` to read a contract-declared public identifier, then call `crypto.hmac` with the bounded `gcac.crypto-hmac/v1` sequence contract. Nodes are limited to `literal`, `secret`, `concat`, and `hmac`; references must point to earlier nodes, and the result node must be the final HMAC. The host returns only the final encoded signature, never intermediate nodes or keys. The legacy `publicValueRef`/placeholder form is migration input only:
 
 ```json
 {
   "grantId": "grant-cloud-1",
-  "secretRef": "secret://api_token/access-key-secret#current",
-  "publicValueRef": "secret://api_token/access-key-id#current",
-  "publicValuePlaceholder": "__PUBLIC__",
-  "data": "GET&/__PUBLIC__&Action=Describe&Timestamp=2026-08-24T00%3A00%3A00Z",
-  "hashAlgorithm": "SHA-256",
-  "keySuffix": "&signatureNonce"
+  "contractVersion": "gcac.crypto-hmac/v1",
+  "operations": [
+    { "id": "key", "op": "secret", "secretRef": "secret://api_token/access-key-secret#v1", "encoding": "utf8" },
+    { "id": "data", "op": "literal", "encoding": "utf8", "value": "GET&/&Action=Describe" },
+    { "id": "signature", "op": "hmac", "algorithm": "SHA-256", "keyRef": "key", "dataRef": "data" }
+  ],
+  "resultNodeId": "signature",
+  "resultEncoding": "base64"
 }
 ```
 
