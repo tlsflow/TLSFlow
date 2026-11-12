@@ -1,0 +1,15 @@
+{
+  "statusCode": 200,
+  "body": {
+    "Result": {
+      "BindList": [
+        {
+          "DomainName": "dcdn.example.com",
+          "CertId": "cert-fixture-dcdn",
+          "DeployStatus": "success",
+          "Region": "cn-north-1"
+        }
+      ]
+    }
+  }
+}

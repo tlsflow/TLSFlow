@@ -1,0 +1,46 @@
+{
+  "protocol": "gcac.cloud-account-onboarding/v2",
+  "assetKind": "CLOUD_ACCOUNT",
+  "providerKey": "cloud.volcengine.dcdn",
+  "display": {
+    "nameKey": "plugin.cloud.volcengine.dcdn.name",
+    "descriptionKey": "plugin.cloud.volcengine.dcdn.description",
+    "logoResource": "logos/logo-square.svg"
+  },
+  "platformMetadata": {
+    "capabilityVersion": "v1",
+    "compatibilityKeys": [
+      "plugin.cloud.volcengine.dcdn.onboarding.compatibility"
+    ],
+    "requiredInformationKeys": [
+      "plugin.cloud.volcengine.dcdn.onboarding.requiredCredential"
+    ]
+  },
+  "credentialContractResource": "credential-contracts/cloud-account.json",
+  "capabilities": {
+    "connectionTest": "cloud.service.connection-test",
+    "discover": "cloud.service.discover"
+  },
+  "submit": {
+    "target": "CLOUD_ACCOUNT_ASSET",
+    "scopeSchema": "cloud.volcengine.dcdn"
+  },
+  "projection": {
+    "apiVersion": "gcac.cloud-service/v1",
+    "resourceMapping": "volcengine.dcdn"
+  },
+  "defaults": {
+    "request": {
+      "service": "dcdn",
+      "action": "ListCertBind",
+      "apiVersion": "2021-04-01",
+      "uri": "/",
+      "region": "cn-north-1",
+      "query": {
+        "Action": "ListCertBind",
+        "Version": "2021-04-01"
+      },
+      "body": {}
+    }
+  }
+}

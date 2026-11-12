@@ -1,0 +1,14 @@
+{
+  "plugin.cloud.volcengine.dcdn.name": "Volcengine DCDN",
+  "plugin.cloud.volcengine.dcdn.description": "Volcengine DCDN certificate management plugin",
+  "plugin.cloud.volcengine.dcdn.cloudService": "Cloud service object",
+  "plugin.cloud.volcengine.dcdn.credential": "Cloud account credential",
+  "plugin.cloud.volcengine.dcdn.region": "Region",
+  "plugin.cloud.volcengine.dcdn.accessKey": "Access Key",
+  "plugin.cloud.volcengine.dcdn.secretKey": "Secret Key",
+  "plugin.cloud.volcengine.dcdn.resourceSection": "Volcengine DCDN certificate resource",
+  "plugin.cloud.volcengine.dcdn.displayName": "Resource name",
+  "plugin.cloud.volcengine.dcdn.dcdn": "Dynamic Content Delivery Network (DCDN)",
+  "plugin.cloud.volcengine.dcdn.onboarding.compatibility": "Volcengine DCDN",
+  "plugin.cloud.volcengine.dcdn.onboarding.requiredCredential": "Saved Volcengine credential"
+}

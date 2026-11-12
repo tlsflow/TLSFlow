@@ -1,0 +1,129 @@
+{
+  "apiVersion": "gcac.workflow/v1",
+  "kind": "CurlSshWorkflow",
+  "metadata": {
+    "name": "cloud-volcengine-dcdn-certificate-deploy",
+    "category": "certificate",
+    "version": "1.0.7",
+    "platforms": [
+      "cloud"
+    ],
+    "updateMethods": [
+      "curl"
+    ],
+    "maintainer": "GCAC"
+  },
+  "inputContract": {
+    "apiVersion": "gcac.deployment-input/v1",
+    "variables": {
+      "target": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "runtime",
+        "source": {
+          "kind": "derived",
+          "resolver": "deployment_target_name"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "fixed"
+      },
+      "region": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "required",
+        "source": {
+          "kind": "binding"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "required_binding"
+      },
+      "certificateName": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "runtime",
+        "source": {
+          "kind": "derived",
+          "resolver": "certificate_resource_name"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "fixed"
+      }
+    },
+    "connections": {},
+    "credentials": {
+      "cloud": {
+        "allowedKinds": [
+          "CLOUD_PROVIDER"
+        ],
+        "required": true,
+        "configurationMode": "required",
+        "lifecycle": "pre_execution"
+      }
+    },
+    "artifacts": {
+      "certificate": {
+        "kind": "certificate",
+        "required": true,
+        "configurationMode": "required",
+        "lifecycle": "runtime_injected",
+        "artifactContract": {
+          "outputs": {
+            "leafPem": {
+              "role": "public_certificate",
+              "required": true,
+              "format": "PEM",
+              "encoding": "UTF-8"
+            },
+            "privateKeyPem": {
+              "role": "private_key",
+              "required": true,
+              "format": "PEM",
+              "encoding": "UTF-8",
+              "sensitive": true
+            },
+            "orderedChainPem": {
+              "role": "certificate_chain",
+              "required": false,
+              "format": "PEM",
+              "encoding": "UTF-8"
+            },
+            "fingerprintSha256": {
+              "role": "fingerprint_sha256",
+              "required": true
+            }
+          }
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "name": "deployCertificate",
+      "type": "plugin.action",
+      "stage": "install",
+      "pluginId": "cloud.volcengine.dcdn",
+      "capability": "cloud.service.execute",
+      "actionId": "cloud.service.execute.v1",
+      "actionContractVersion": "v1",
+      "input": {
+        "target": "{{variables.target}}",
+        "region": "{{variables.region}}",
+        "certificateName": "{{variables.certificateName}}",
+        "credential": {
+          "secretRefs": {
+            "secretId": "{{credentials.cloud.secretRefs.accessKey}}",
+            "secretKey": "{{credentials.cloud.secretRefs.secretKey}}"
+          }
+        },
+        "leafPem": "{{artifacts.certificate.outputs.leafPem}}",
+        "privateKeyPem": "{{artifacts.certificate.outputs.privateKeyPem}}",
+        "orderedChainPem": "{{artifacts.certificate.outputs.orderedChainPem}}"
+      },
+      "inputSchemaSha256": "sha256:f96d6faade21646c2abcb2f1c84bee05f81534853f0e03a9eda5159c0c1b6cd7",
+      "outputSchemaSha256": "sha256:1c7ef5170fa2155ce6492d9328e1805435808094f9d939cd8bb44b6535a538bd",
+      "timeoutSeconds": 120,
+      "writeEffect": true,
+      "idempotencyKeyRef": "{{artifacts.certificate.outputs.fingerprintSha256}}"
+    }
+  ]
+}

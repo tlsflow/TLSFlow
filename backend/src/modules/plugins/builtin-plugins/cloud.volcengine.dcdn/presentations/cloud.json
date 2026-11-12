@@ -1,0 +1,15 @@
+{
+  "apiVersion": "gcac.plugin-presentation/v1",
+  "pluginId": "cloud.volcengine.dcdn",
+  "standardObject": "CloudResource",
+  "columns": [
+    "resourceId",
+    "resourceType",
+    "region",
+    "status"
+  ],
+  "secretFields": [
+    "accessKey",
+    "secretKey"
+  ]
+}

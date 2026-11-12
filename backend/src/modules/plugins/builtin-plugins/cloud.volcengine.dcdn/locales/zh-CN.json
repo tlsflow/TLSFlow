@@ -1,0 +1,14 @@
+{
+  "plugin.cloud.volcengine.dcdn.name": "火山引擎 DCDN",
+  "plugin.cloud.volcengine.dcdn.description": "火山引擎 DCDN 云服务证书管理插件",
+  "plugin.cloud.volcengine.dcdn.cloudService": "云服务对象",
+  "plugin.cloud.volcengine.dcdn.credential": "云账号凭据",
+  "plugin.cloud.volcengine.dcdn.region": "地域",
+  "plugin.cloud.volcengine.dcdn.accessKey": "Access Key",
+  "plugin.cloud.volcengine.dcdn.secretKey": "Secret Key",
+  "plugin.cloud.volcengine.dcdn.resourceSection": "火山引擎 DCDN 证书资源",
+  "plugin.cloud.volcengine.dcdn.displayName": "资源名称",
+  "plugin.cloud.volcengine.dcdn.dcdn": "动态内容分发网络 DCDN",
+  "plugin.cloud.volcengine.dcdn.onboarding.compatibility": "火山引擎 DCDN",
+  "plugin.cloud.volcengine.dcdn.onboarding.requiredCredential": "已保存的火山引擎账号凭据"
+}

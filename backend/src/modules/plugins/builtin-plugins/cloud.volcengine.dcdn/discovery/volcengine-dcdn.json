@@ -1,0 +1,17 @@
+{
+  "provider": "cloud.volcengine.dcdn",
+  "productFamily": "cloud.volcengine.dcdn",
+  "readOnly": true,
+  "standardObject": "CloudResource",
+  "identityFields": [
+    "resourceId",
+    "resourceType",
+    "region"
+  ],
+  "responseFields": {
+    "resources": "Result.BindList",
+    "resourceId": "DomainName",
+    "resourceType": "dcdn.domain",
+    "region": "Region"
+  }
+}
