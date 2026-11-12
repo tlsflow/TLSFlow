@@ -1,0 +1,13 @@
+{
+  "plugin.cloud.tencent.edgeone.name": "腾讯云 EdgeOne",
+  "plugin.cloud.tencent.edgeone.description": "腾讯云 EdgeOne 证书管理插件",
+  "plugin.cloud.tencent.edgeone.cloudService": "EdgeOne 云服务对象",
+  "plugin.cloud.tencent.edgeone.credential": "腾讯云账号凭据",
+  "plugin.cloud.tencent.edgeone.region": "地域",
+  "plugin.cloud.tencent.edgeone.secretId": "SecretId",
+  "plugin.cloud.tencent.edgeone.secretKey": "SecretKey",
+  "plugin.cloud.tencent.edgeone.onboarding.compatibility": "腾讯云 EdgeOne 站点与加速域名",
+  "plugin.cloud.tencent.edgeone.onboarding.requiredCredential": "已保存的腾讯云 EdgeOne 凭据",
+  "plugin.cloud.tencent.edgeone.resourceSection": "EdgeOne 资源",
+  "plugin.cloud.tencent.edgeone.displayName": "EdgeOne 资源名称"
+}

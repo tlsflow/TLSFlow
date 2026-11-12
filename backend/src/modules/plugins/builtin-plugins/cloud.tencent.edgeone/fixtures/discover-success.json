@@ -1,0 +1,1 @@
+{ "statusCode": 200, "body": { "Response": { "InstanceList": [{ "Host": "example.com", "CertId": "cert-fixture-edgeone", "ZoneId": "zone-fixture-edgeone", "Status": "enabled" }], "TotalCount": 1, "RequestId": "fixture-edgeone-discover" } } }

@@ -1,0 +1,13 @@
+{
+  "plugin.cloud.tencent.edgeone.name": "Tencent Cloud EdgeOne",
+  "plugin.cloud.tencent.edgeone.description": "Tencent Cloud EdgeOne certificate management plugin",
+  "plugin.cloud.tencent.edgeone.cloudService": "EdgeOne cloud service object",
+  "plugin.cloud.tencent.edgeone.credential": "Tencent Cloud credential",
+  "plugin.cloud.tencent.edgeone.region": "Region",
+  "plugin.cloud.tencent.edgeone.secretId": "SecretId",
+  "plugin.cloud.tencent.edgeone.secretKey": "SecretKey",
+  "plugin.cloud.tencent.edgeone.onboarding.compatibility": "Tencent Cloud EdgeOne site and host",
+  "plugin.cloud.tencent.edgeone.onboarding.requiredCredential": "Saved Tencent Cloud EdgeOne credential",
+  "plugin.cloud.tencent.edgeone.resourceSection": "EdgeOne resources",
+  "plugin.cloud.tencent.edgeone.displayName": "EdgeOne resource name"
+}

@@ -1,0 +1,8 @@
+{
+  "provider": "cloud.tencent.edgeone",
+  "productFamily": "cloud.tencent.edgeone",
+  "readOnly": true,
+  "standardObject": "CloudResource",
+  "identityFields": ["resourceId", "resourceType", "region"],
+  "responseFields": { "resources": "Response.InstanceList", "resourceId": "Host", "resourceType": "edgeone.host", "region": "global", "metadata": { "zoneId": "ZoneId", "certificateId": "CertId", "status": "Status" } }
+}

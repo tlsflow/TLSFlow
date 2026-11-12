@@ -1,0 +1,12 @@
+{
+  "protocol": "gcac.cloud-account-onboarding/v2",
+  "assetKind": "CLOUD_ACCOUNT",
+  "providerKey": "cloud.tencent.edgeone",
+  "display": { "nameKey": "plugin.cloud.tencent.edgeone.name", "descriptionKey": "plugin.cloud.tencent.edgeone.description", "logoResource": "logos/logo-square.svg" },
+  "platformMetadata": { "capabilityVersion": "v1", "compatibilityKeys": ["plugin.cloud.tencent.edgeone.onboarding.compatibility"], "requiredInformationKeys": ["plugin.cloud.tencent.edgeone.onboarding.requiredCredential"] },
+  "credentialContractResource": "credential-contracts/cloud-account.json",
+  "capabilities": { "connectionTest": "cloud.service.connection-test", "discover": "cloud.service.discover" },
+  "submit": { "target": "CLOUD_ACCOUNT_ASSET", "scopeSchema": "cloud.tencent.edgeone" },
+  "projection": { "apiVersion": "gcac.cloud-service/v1", "resourceMapping": "tencent.edgeone" },
+  "defaults": { "request": { "service": "ssl", "action": "DescribeHostTeoInstanceList", "apiVersion": "2019-12-05", "body": { "Offset": 0, "Limit": 100 } } }
+}

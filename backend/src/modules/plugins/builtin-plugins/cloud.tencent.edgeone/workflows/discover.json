@@ -1,0 +1,16 @@
+{
+  "apiVersion": "gcac.workflow/v1",
+  "kind": "CurlSshWorkflow",
+  "metadata": { "name": "cloud-tencent-edgeone-discover", "category": "cloud", "version": "1.0.3", "platforms": ["cloud"], "updateMethods": ["curl"], "maintainer": "GCAC" },
+  "inputContract": {
+    "apiVersion": "gcac.deployment-input/v1",
+    "variables": {
+      "cloudServiceRef": { "type": "string", "required": true, "configurationMode": "required", "source": { "kind": "binding" }, "lifecycle": "pre_execution", "bindingPolicy": "required_binding" },
+      "secretIdSecretRef": { "type": "string", "required": true, "configurationMode": "required", "source": { "kind": "binding" }, "lifecycle": "pre_execution", "bindingPolicy": "required_binding", "sensitive": true },
+      "secretKeySecretRef": { "type": "string", "required": true, "configurationMode": "required", "source": { "kind": "binding" }, "lifecycle": "pre_execution", "bindingPolicy": "required_binding", "sensitive": true },
+      "request": { "type": "object", "required": true, "configurationMode": "required", "source": { "kind": "binding" }, "lifecycle": "pre_execution", "bindingPolicy": "required_binding" },
+      "idempotencyKey": { "type": "string", "required": true, "configurationMode": "runtime", "source": { "kind": "system", "key": "execution.idempotencyKey" }, "lifecycle": "pre_execution", "bindingPolicy": "fixed" }
+    }, "connections": {}, "credentials": {}, "artifacts": {}
+  },
+  "steps": [{ "name": "executeDiscovery", "type": "plugin.action", "stage": "prepare", "pluginId": "cloud.tencent.edgeone", "capability": "cloud.service.discover", "actionId": "cloud.service.discover.v1", "actionContractVersion": "v1", "input": { "cloudServiceRef": "{{variables.cloudServiceRef}}", "credential": { "secretRefs": { "secretId": "{{variables.secretIdSecretRef}}", "secretKey": "{{variables.secretKeySecretRef}}" } }, "request": "{{variables.request}}" }, "inputSchemaSha256": "sha256:814c490428c41a340564c0a4819b587f5652df798c9894b4b8a2517b179a01e0", "outputSchemaSha256": "sha256:6f868a775aec50e02d76116bd65c2342d8e65064136331da1e9701d564499779", "timeoutSeconds": 60, "writeEffect": false, "idempotencyKeyRef": "{{variables.idempotencyKey}}" }]
+}
