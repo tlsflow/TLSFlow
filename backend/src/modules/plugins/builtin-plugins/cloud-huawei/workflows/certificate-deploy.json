@@ -4,7 +4,7 @@
   "metadata": {
     "name": "cloud-huawei-certificate-deploy",
     "category": "certificate",
-    "version": "3.0.5",
+    "version": "3.0.6",
     "platforms": [
       "cloud"
     ],

@@ -2,7 +2,7 @@
   "apiVersion": "gcac.plugin-manifest/v1",
   "kind": "GcacPlugin",
   "pluginId": "cloud.aliyun",
-  "version": "2.0.58",
+  "version": "2.0.59",
   "displayNameKey": "plugin.cloud.aliyun.name",
   "descriptionKey": "plugin.cloud.aliyun.description",
   "productCategory": "CLOUD_PLATFORM",
@@ -20,7 +20,8 @@
       "actionContractId": "cloud.service.connection-test.v1",
       "riskLevel": "LOW",
       "executionLocations": [
-        "CONTROL_PLANE"
+        "CONTROL_PLANE",
+        "GATEWAY"
       ]
     },
     {
@@ -29,7 +30,8 @@
       "actionContractId": "cloud.service.discover.v1",
       "riskLevel": "LOW",
       "executionLocations": [
-        "CONTROL_PLANE"
+        "CONTROL_PLANE",
+        "GATEWAY"
       ]
     },
     {
@@ -63,7 +65,8 @@
       "https://cdn.aliyuncs.com"
     ],
     "executionLocations": [
-      "CONTROL_PLANE"
+      "CONTROL_PLANE",
+      "GATEWAY"
     ],
     "targetTypes": [
       "cloud.aliyun.cdn.certificate"

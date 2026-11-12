@@ -4,7 +4,7 @@
   "metadata": {
     "name": "cloud-baidu-certificate-deploy",
     "category": "certificate",
-    "version": "3.0.7",
+    "version": "3.0.8",
     "platforms": [
       "cloud"
     ],

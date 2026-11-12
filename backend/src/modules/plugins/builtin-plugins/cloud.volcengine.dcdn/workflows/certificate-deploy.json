@@ -4,7 +4,7 @@
   "metadata": {
     "name": "cloud-volcengine-dcdn-certificate-deploy",
     "category": "certificate",
-    "version": "1.0.7",
+    "version": "1.0.8",
     "platforms": [
       "cloud"
     ],

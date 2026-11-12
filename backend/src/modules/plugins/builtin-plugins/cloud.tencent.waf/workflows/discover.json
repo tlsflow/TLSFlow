@@ -1,7 +1,7 @@
 {
   "apiVersion": "gcac.workflow/v1",
   "kind": "CurlSshWorkflow",
-  "metadata": { "name": "cloud-tencent-waf-discover", "category": "cloud", "version": "1.0.3", "platforms": ["cloud"], "updateMethods": ["curl"], "maintainer": "GCAC" },
+  "metadata": { "name": "cloud-tencent-waf-discover", "category": "cloud", "version": "1.0.4", "platforms": ["cloud"], "updateMethods": ["curl"], "maintainer": "GCAC" },
   "inputContract": { "apiVersion": "gcac.deployment-input/v1", "variables": {
     "cloudServiceRef": { "type": "string", "required": true, "configurationMode": "required", "source": { "kind": "binding" }, "lifecycle": "pre_execution", "bindingPolicy": "required_binding" },
     "secretIdSecretRef": { "type": "string", "required": true, "configurationMode": "required", "source": { "kind": "binding" }, "lifecycle": "pre_execution", "bindingPolicy": "required_binding", "sensitive": true },

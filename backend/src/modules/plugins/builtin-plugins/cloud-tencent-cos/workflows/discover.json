@@ -4,7 +4,7 @@
   "metadata": {
     "name": "cloud-tencent-cos-discover",
     "category": "cloud",
-    "version": "1.0.3",
+    "version": "1.0.4",
     "platforms": [
       "cloud"
     ],

@@ -1,7 +1,7 @@
 {
   "apiVersion": "gcac.workflow/v1",
   "kind": "CurlSshWorkflow",
-  "metadata": { "name": "cloud-tencent-waf-certificate-deploy", "category": "certificate", "version": "1.0.3", "platforms": ["cloud"], "updateMethods": ["curl"], "maintainer": "GCAC" },
+  "metadata": { "name": "cloud-tencent-waf-certificate-deploy", "category": "certificate", "version": "1.0.4", "platforms": ["cloud"], "updateMethods": ["curl"], "maintainer": "GCAC" },
   "inputContract": { "apiVersion": "gcac.deployment-input/v1", "variables": {
     "target": { "type": "string", "required": true, "configurationMode": "runtime", "source": { "kind": "derived", "resolver": "deployment_target_name" }, "lifecycle": "pre_execution", "bindingPolicy": "fixed" },
     "certificateName": { "type": "string", "required": true, "configurationMode": "runtime", "source": { "kind": "derived", "resolver": "certificate_resource_name" }, "lifecycle": "pre_execution", "bindingPolicy": "fixed" },

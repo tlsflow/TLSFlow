@@ -4,7 +4,7 @@
   "metadata": {
     "name": "cloud-qiniu-connection-test",
     "category": "cloud",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "platforms": [
       "cloud"
     ],
