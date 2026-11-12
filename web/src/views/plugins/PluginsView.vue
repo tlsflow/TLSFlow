@@ -31,6 +31,14 @@ interface PluginChip {
 }
 
 const { t, te, locale } = useI18n()
+const PLUGIN_PAGE_SIZE_STORAGE_KEY = 'gcac.plugins.page-size'
+const PLUGIN_PAGE_SIZE_OPTIONS = [20, 50, 100] as const
+
+function readStoredPluginPageSize(): number {
+  if (typeof window === 'undefined') return 20
+  const stored = Number.parseInt(window.localStorage.getItem(PLUGIN_PAGE_SIZE_STORAGE_KEY) ?? '', 10)
+  return (PLUGIN_PAGE_SIZE_OPTIONS as readonly number[]).includes(stored) ? stored : 20
+}
 const route = useRoute?.() ?? { query: {} as Record<string, string | string[] | undefined> }
 const loading = ref(false)
 const loadError = ref('')
@@ -40,7 +48,7 @@ const sourceFilter = ref<SourceFilter>('all')
 const validityFilter = ref<ValidityFilter>('all')
 const categoryFilter = ref<'all' | ProductCategory>('all')
 const pluginPage = ref(1)
-const pluginPageSize = ref(20)
+const pluginPageSize = ref(readStoredPluginPageSize())
 const selectedPlugin = ref<PluginRecord | null>(null)
 const detailOpen = ref(false)
 const changingPluginId = ref('')
@@ -124,6 +132,11 @@ onMounted(() => {
 
 watch(locale, () => {
   void loadPlugins()
+})
+
+watch(pluginPageSize, (size) => {
+  if (typeof window !== 'undefined') window.localStorage.setItem(PLUGIN_PAGE_SIZE_STORAGE_KEY, String(size))
+  pluginPage.value = 1
 })
 
 watch([keyword, sourceFilter, validityFilter, categoryFilter], () => {
@@ -653,6 +666,7 @@ function pluginStatusClass(plugin: PluginRecord): string {
       :total="filteredPlugins.length"
       :page="pluginPage"
       :page-size="pluginPageSize"
+      :page-size-options="PLUGIN_PAGE_SIZE_OPTIONS"
       @update:page="pluginPage = $event"
       @update:page-size="(pageSize) => { pluginPageSize = pageSize; pluginPage = 1 }"
     />
