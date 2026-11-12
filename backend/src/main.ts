@@ -31,6 +31,8 @@ const currentFilePath = fileURLToPath(import.meta.url);
 
 loadEnvFile();
 ensureProductionRuntimeSecurityEnvironment();
+const startupConfig = loadAppConfig();
+structuredLogger.setLevel(startupConfig.logLevel);
 
 // 只有直接执行入口文件时才启动监听；测试和模块导入只创建应用实例，不抢占端口。
 if (entryFilePath !== '' && currentFilePath === entryFilePath) {
@@ -44,7 +46,6 @@ if (entryFilePath !== '' && currentFilePath === entryFilePath) {
 }
 
 async function start(): Promise<void> {
-  const startupConfig = loadAppConfig();
   assertUnifiedTaskWorkerConfiguration(process.env);
   const releasePortLock = startupConfig.env === 'development'
     ? acquirePortLock(startupConfig.port)

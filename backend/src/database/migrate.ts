@@ -1,9 +1,11 @@
 import { structuredLogger } from '../common/logging/structured-logger.js';
+import { loadAppConfig } from '../config/app-config.js';
 import { loadEnvFile } from '../config/load-env.js';
 import type { DatabasePort } from './database-port.js';
 import { bootstrapDatabase } from './database-bootstrap.js';
 
 loadEnvFile();
+structuredLogger.setLevel(loadAppConfig().logLevel);
 
 void migrate().catch((error: unknown) => {
   structuredLogger.error('数据库迁移脚本执行失败', {
