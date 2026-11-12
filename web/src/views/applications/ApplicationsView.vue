@@ -284,7 +284,7 @@ const assetListRows = computed<AssetListRow[]>(() =>
     domain: card.name,
     port: firstAssetText(card.asset, ['port']) || t('assets.empty.notSet'),
     protocol: firstAssetText(card.asset, ['protocol']) || t('assets.empty.notSet'),
-    device: assetDeviceLabel(card.asset),
+    device: assetOwnerLabel(card.asset),
     framework: assetFrameworkLabel(card.asset),
     site: assetSiteLabel(card.asset),
     status: assetCertificateStatusKey(card),
@@ -2928,7 +2928,7 @@ function assetPluginLogoUrl(pluginVersionId: string, variant: 'horizontal' | 'sq
 }
 
 function assetPluginLogoFallbackText(asset: ApiRecord): string {
-  const label = assetDeviceLabel(asset)
+  const label = assetOwnerLabel(asset)
   if (label && label !== t('assets.empty.notSet')) return Array.from(label)[0] ?? '?'
   const framework = assetFrameworkLabel(asset)
   if (framework && framework !== t('assets.empty.notSet')) return Array.from(framework)[0] ?? '?'
@@ -2957,8 +2957,10 @@ function assetFrameworkLabel(asset: ApiRecord): string {
   ]) || t('assets.empty.notSet')
 }
 
-function assetDeviceLabel(asset: ApiRecord): string {
+function assetOwnerLabel(asset: ApiRecord): string {
   return firstAssetText(asset, [
+    'targetBinding.assetOwner.displayName',
+    'targetBindingDetail.assetOwner.displayName',
     'targetBinding.deviceDisplayName',
     'targetBindingDetail.deviceDisplayName',
     'deviceDisplayName',
@@ -2987,7 +2989,7 @@ function normalizeAssetSortValue(card: AssetOverviewCard, field: AssetSortField)
     case 'protocol':
       return firstAssetText(card.asset, ['protocol']).toLowerCase()
     case 'device':
-      return assetDeviceLabel(card.asset).toLowerCase()
+      return assetOwnerLabel(card.asset).toLowerCase()
     case 'framework':
       return assetFrameworkLabel(card.asset).toLowerCase()
     case 'site':
@@ -4237,7 +4239,7 @@ function managedTargetLabel(target: ApiRecord): string {
                     :logo-url="assetPluginLogoUrl(card.pluginVersionId, 'horizontal')"
                     :square-logo-url="assetPluginLogoUrl(card.pluginVersionId, 'square')"
                     :fallback-text="assetPluginLogoFallbackText(card.asset)"
-                    :alt="t('plugins.aria.logo', { name: assetDeviceLabel(card.asset) })"
+                    :alt="t('plugins.aria.logo', { name: assetOwnerLabel(card.asset) })"
                     size="onboarding"
                   />
                 </span>
@@ -4260,7 +4262,7 @@ function managedTargetLabel(target: ApiRecord): string {
                 <dl class="asset-page__card-facts">
                   <div>
                     <dt>{{ t('assets.card.fields.device') }}</dt>
-                    <dd v-auto-fit-card-fact-text class="asset-page__card-fact-value asset-page__card-device-name">{{ assetDeviceLabel(card.asset) }}</dd>
+                    <dd v-auto-fit-card-fact-text class="asset-page__card-fact-value asset-page__card-device-name">{{ assetOwnerLabel(card.asset) }}</dd>
                   </div>
                   <div>
                     <dt>{{ t('assets.columns.status') }}</dt>

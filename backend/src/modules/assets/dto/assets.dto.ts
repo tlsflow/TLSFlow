@@ -415,6 +415,8 @@ export interface ApplicationAssetTargetSummaryDto {
   id: string;
   applicationAssetId: string;
   managedTargetId: string;
+  /** 受管目标的统一所有者；设备、云账号和服务资产使用同一展示入口。 */
+  assetOwner?: AssetOwnerDto;
   deviceId?: string;
   deviceDisplayName?: string;
   /** 受管设备当前绑定的插件版本，用于应用资产卡片展示插件 Logo。 */
@@ -784,6 +786,8 @@ export interface RefreshAssetsFromAgentResultDto {
 export interface AssetOwnerDto {
   kind: 'HOST' | 'CLOUD_ACCOUNT' | 'SERVICE_ASSET';
   id: string;
+  /** 列表和选择器可直接使用的所有者名称，不参与所有权判定。 */
+  displayName?: string;
 }
 
 export interface DiscoveryIngestResultDto {

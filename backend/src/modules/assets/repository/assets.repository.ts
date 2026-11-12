@@ -1332,6 +1332,27 @@ export class PgAssetsRepository implements AssetsRepository {
     const pluginVersionId = devicePluginRow?.plugin_version_id
       ?? effectivePluginRow?.plugin_version_id;
     const host = managedTarget.deviceId ? await this.getHostIncludingDeleted(tenantId, managedTarget.deviceId) : undefined;
+    // 受管目标不一定属于设备。云平台目标通常属于服务资产或云账号，列表必须投影真实所有者，
+    // 前端才能用同一套卡片展示，而不是为某个厂商伪造 Device。
+    const ownerServiceAssetRow = managedTarget.serviceAssetId
+      ? (await this.db.query<Pick<ServiceAssetRow, 'id' | 'display_name' | 'address'>>(
+          `select id, display_name, address
+             from pg_service_assets
+            where tenant_id = $1 and id = $2`,
+          [tenantId, managedTarget.serviceAssetId],
+        )).rows[0]
+      : undefined;
+    const ownerCloudAccount = managedTarget.assetId
+      ? await this.getCloudAccountAsset(tenantId, managedTarget.assetId)
+      : undefined;
+    const ownerDisplayName = host?.displayName
+      ?? host?.hostname
+      ?? host?.primaryIp
+      ?? ownerServiceAssetRow?.display_name
+      ?? ownerServiceAssetRow?.address
+      ?? ownerCloudAccount?.displayName
+      ?? ownerCloudAccount?.accountId
+      ?? managedTarget.assetOwner?.id;
     const frameworkInstance = managedTarget.frameworkInstanceId
       ? await this.getFrameworkInstanceIncludingDeleted(tenantId, managedTarget.frameworkInstanceId)
       : undefined;
@@ -1342,6 +1363,12 @@ export class PgAssetsRepository implements AssetsRepository {
       ...asset,
       targetBinding: {
         ...targetBinding,
+        ...(managedTarget.assetOwner ? {
+          assetOwner: {
+            ...managedTarget.assetOwner,
+            ...(ownerDisplayName ? { displayName: ownerDisplayName } : {}),
+          },
+        } : {}),
         deviceId: managedTarget.deviceId,
         deviceDisplayName: host?.displayName ?? host?.hostname ?? host?.primaryIp ?? host?.id,
         ...(pluginVersionId ? { pluginVersionId } : {}),

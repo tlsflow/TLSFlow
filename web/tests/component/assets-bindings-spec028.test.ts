@@ -764,6 +764,32 @@ describe('应用与证书产物视图', () => {
     expect(assetMocks.listAgents).not.toHaveBeenCalled()
   })
 
+  it('云平台应用资产卡片显示受管目标所属的服务资产名称', async () => {
+    assetMocks.listApplications.mockResolvedValue(okPage([
+      {
+        id: 'asset-cloud-1',
+        address: 'cdn-app.example.com',
+        displayName: 'cdn-app.example.com',
+        port: 443,
+        protocol: 'HTTPS',
+        targetBinding: {
+          assetOwner: {
+            kind: 'SERVICE_ASSET',
+            id: 'asset-cloud-owner-1',
+            displayName: 'CDN 生产账号',
+          },
+        },
+        status: 'ACTIVE',
+      },
+    ]))
+
+    const wrapper = mountBusinessView(AssetsView)
+    await flushPromises()
+
+    expect(wrapper.get('.asset-page__card-device-name').text()).toBe('CDN 生产账号')
+    expect(wrapper.text()).not.toContain('asset-cloud-owner-1')
+  })
+
   it('添加应用资产时显示全部证书产物配置', async () => {
     certificateMocks.listCertificateFormats.mockResolvedValue(okPage([
       {

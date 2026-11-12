@@ -174,6 +174,69 @@ test('云服务列表投影产品族、插件控制版本和真实站点数量',
   assert.equal(projected.apiVersion, '2018-05-10');
 });
 
+test('应用资产列表投影服务资产所有者名称', async () => {
+  const database = new PgliteDatabase();
+  await runMigrations(database, 'src/database/migrations');
+  const repository = new PgAssetsRepository(database);
+  const tenantId = 'tenant_application_asset_service_owner_projection';
+
+  const ownerAsset = await repository.createServiceAsset(tenantId, {
+    assetKind: 'CLOUD_SERVICE',
+    address: 'cdn.example-provider.test',
+    displayName: 'CDN 生产账号',
+    port: 443,
+    protocol: 'HTTPS',
+  });
+  const framework = await repository.createFrameworkInstance(tenantId, {
+    serviceAssetId: ownerAsset.id,
+    frameworkType: 'cloud.resource',
+    frameworkKey: 'cdn',
+    discoveryProviderKey: 'plugin:cloud.cdn',
+    displayName: 'CDN',
+  });
+  const site = await repository.createSiteAsset(tenantId, {
+    serviceAssetId: ownerAsset.id,
+    frameworkInstanceId: framework.id,
+    discoveryProviderKey: 'plugin:cloud.cdn',
+    siteType: 'cloud.resource',
+    siteName: 'app.example.com',
+    siteKey: 'cdn:app.example.com',
+  });
+  const managedTarget = await repository.createManagedTarget(tenantId, {
+    serviceAssetId: ownerAsset.id,
+    frameworkInstanceId: framework.id,
+    siteId: site.id,
+    discoveryProviderKey: 'plugin:cloud.cdn',
+    targetType: 'tls.binding',
+    targetKey: 'cdn:app.example.com',
+    supportedCapabilities: ['certificate.deploy'],
+    executionLocations: ['CONTROL_PLANE'],
+  });
+  const applicationAsset = await repository.createServiceAsset(tenantId, {
+    address: 'app.example.com',
+    displayName: 'app.example.com',
+    port: 443,
+    protocol: 'HTTPS',
+  });
+  await repository.createApplicationAssetTarget(tenantId, {
+    applicationAssetId: applicationAsset.id,
+    managedTargetId: managedTarget.id,
+  });
+
+  const result = await repository.listServiceAssets(tenantId, {
+    page: 1,
+    pageSize: 20,
+    filter: { id: applicationAsset.id },
+  });
+
+  assert.deepEqual(result.items[0]?.targetBinding?.assetOwner, {
+    kind: 'SERVICE_ASSET',
+    id: ownerAsset.id,
+    displayName: 'CDN 生产账号',
+  });
+  assert.equal(result.items[0]?.targetBinding?.deviceDisplayName, undefined);
+});
+
 test('云服务详情使用统一详情字段并显示厂商或 SDK 版本', async () => {
   const asset = {
     id: 'cloud-service-detail',
