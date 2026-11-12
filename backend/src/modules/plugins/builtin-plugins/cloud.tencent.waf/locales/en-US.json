@@ -1,0 +1,10 @@
+{
+  "plugin.cloud.tencent.waf.name": "Tencent Cloud WAF",
+  "plugin.cloud.tencent.waf.description": "Tencent Cloud Web Application Firewall certificate plugin",
+  "plugin.cloud.tencent.waf.cloudService": "Tencent Cloud WAF service",
+  "plugin.cloud.tencent.waf.credential": "Tencent Cloud credential",
+  "plugin.cloud.tencent.waf.resourceSection": "WAF resource onboarding",
+  "plugin.cloud.tencent.waf.displayName": "Protected domain name",
+  "plugin.cloud.tencent.waf.onboarding.compatibility": "Tencent Cloud SaaS WAF protected domain",
+  "plugin.cloud.tencent.waf.onboarding.requiredCredential": "Saved Tencent Cloud WAF credential"
+}

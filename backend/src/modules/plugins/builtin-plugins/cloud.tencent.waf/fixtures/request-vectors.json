@@ -1,0 +1,9 @@
+{
+  "provider": "cloud.tencent.waf",
+  "algorithm": "TC3-HMAC-SHA256",
+  "source": "https://cloud.tencent.com/document/api/400/91667",
+  "sourceDescription": "腾讯云 SSL 证书中心官方 API；WAF 发现、上传和部署均使用 SSL 证书中心入口，service 固定为 ssl",
+  "waf": { "endpoint": "https://ssl.tencentcloudapi.com", "apiVersion": "2019-12-05", "actions": ["DescribeHostWafInstanceList", "UploadCertificate", "DeployCertificateInstance"] },
+  "input": { "service": "cvm", "date": "2019-02-25", "stringToSign": "TC3-HMAC-SHA256\n1551113065\n2019-02-25/cvm/tc3_request\n7019a55be8395899b900fb5564e4200d984910f34794a27cb3fb7d10ff6a1e84", "secretKey": "********************************" },
+  "expected": { "secretDateHex": "da98fb70dcf6b112dc21038d1eeeb3a95c74b4dcb12c1131f864f6066bd02be0", "secretServiceHex": "8d70cbefb03939f929db64d32dc2ba89b1095620119fe3e050e2b18c5bd2752f", "secretSigningHex": "b596b923aad85185e2d1f6659d2a062e0a86731226e021e61bfe06f7ed05f5af", "signature": "10b1a37a7301a02ca19a647ad722d5e43b4b3cff309d421d85b46093f6ab6c4f" }
+}

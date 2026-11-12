@@ -1,0 +1,10 @@
+{
+  "plugin.cloud.tencent.waf.name": "腾讯云 WAF",
+  "plugin.cloud.tencent.waf.description": "腾讯云 Web 应用防火墙证书管理插件",
+  "plugin.cloud.tencent.waf.cloudService": "腾讯云 WAF 服务",
+  "plugin.cloud.tencent.waf.credential": "腾讯云账号凭据",
+  "plugin.cloud.tencent.waf.resourceSection": "WAF 资源接入",
+  "plugin.cloud.tencent.waf.displayName": "防护域名名称",
+  "plugin.cloud.tencent.waf.onboarding.compatibility": "腾讯云 SaaS WAF 防护域名",
+  "plugin.cloud.tencent.waf.onboarding.requiredCredential": "已保存的腾讯云 WAF 凭据"
+}

@@ -1,0 +1,10 @@
+{
+  "apiVersion": "gcac.credential-contract/v1",
+  "kind": "CloudAccountCredentialContract",
+  "credentialKind": "CLOUD_PROVIDER",
+  "providerKey": "cloud.tencent.waf",
+  "slots": [
+    { "name": "secretId", "secretType": "api_token", "required": true, "exposure": "PUBLIC_IDENTIFIER", "purpose": "腾讯云 WAF API 公开账号标识" },
+    { "name": "secretKey", "secretType": "api_token", "required": true, "exposure": "PROTECTED", "purpose": "腾讯云 WAF TC3 签名密钥" }
+  ]
+}

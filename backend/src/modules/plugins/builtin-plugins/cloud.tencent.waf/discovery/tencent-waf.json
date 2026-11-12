@@ -1,0 +1,8 @@
+{
+  "provider": "cloud.tencent.waf",
+  "productFamily": "cloud.tencent.waf",
+  "readOnly": true,
+  "standardObject": "CloudResource",
+  "identityFields": ["resourceId", "resourceType", "region", "domain"],
+  "responseFields": { "resources": "InstanceList", "resourceId": "Domain", "resourceType": "waf.domain", "region": "Region", "domain": "Domain", "certificateId": "CertId" }
+}
