@@ -15,6 +15,7 @@ import type { CloudAccountAsset } from '../dto/providers.dto.js';
 import type { ServiceAssetDto } from '../../assets/dto/assets.dto.js';
 import type { AssetsApplicationService } from '../../assets/application/assets.application-service.js';
 import type { SecretService } from '../../secrets/secret.service.js';
+import type { NetworkRoute } from '../../../common/http/network-route.js';
 import { buildSecretRef, parseSecretRef } from '../../secrets/secret-ref.js';
 import { CloudAccountAssetsApplicationService } from './cloud-account-assets.application-service.js';
 import { CloudResourceProjectionService, type CloudResourceProjectionBatch, type PersistedCloudResourceProjectionBatch } from '../discovery/cloud-resource-projection.js';
@@ -117,6 +118,7 @@ export class CloudAccountDiscoveryApplicationService {
     const outputByStep = new Map<string, Record<string, unknown>>();
     const stepName = readSinglePluginActionStep(workflow.content.steps, operation).name;
     const resolvedInput = buildResolvedInput(asset, credentials, buildCloudRequest(asset), idempotencyKey);
+    const networkRoute = buildAssetNetworkRoute(asset);
     const run = await this.dependencies.workflows.runWithDispatcher({
       templateVersionId: workflow.id,
       resolvedInput,
@@ -124,6 +126,7 @@ export class CloudAccountDiscoveryApplicationService {
       tenantId,
       systemValues: { execution: { idempotencyKey } },
       stepOutputs: {},
+      ...(networkRoute ? { networkRoute } : {}),
     }, async (dispatch) => this.dispatchPluginAction({
       dispatch,
       tenantId,
@@ -134,6 +137,7 @@ export class CloudAccountDiscoveryApplicationService {
       outputByStep,
       idempotencyKey,
       planDigest,
+      networkRoute,
     }));
     assertWorkflowSucceeded(run, operation);
     const output = outputByStep.get(stepName) ?? {};
@@ -268,6 +272,7 @@ export class CloudAccountDiscoveryApplicationService {
     outputByStep: Map<string, Record<string, unknown>>;
     idempotencyKey: string;
     planDigest: string;
+    networkRoute?: NetworkRoute;
   }): Promise<WorkflowExecutorDispatchResult> {
     const plan = asRecord(input.dispatch.renderedPlan);
     const step = input.dispatch.step;
@@ -301,6 +306,7 @@ export class CloudAccountDiscoveryApplicationService {
         grantRefs: [grant.id],
         idempotencyKey: input.idempotencyKey,
         deadlineAt: new Date(Date.now() + 120_000).toISOString(),
+        ...(input.networkRoute ? { networkRoute: structuredClone(input.networkRoute) } : {}),
         compatibilityContext: {
           productFamily: resolveProductFamily(input.asset, input.pluginManifest),
           managementMethod: 'PLUGIN',
@@ -371,6 +377,11 @@ function buildResolvedInput(asset: DiscoveryAsset, credentials: Record<string, s
     executable: true,
     resolvedSha256: '0'.repeat(64),
   };
+}
+
+function buildAssetNetworkRoute(asset: DiscoveryAsset): NetworkRoute | undefined {
+  const gatewayId = typeof asset.metadata.gatewayId === 'string' ? asset.metadata.gatewayId.trim() : '';
+  return gatewayId ? { mode: 'GATEWAY', gatewayId, targetId: asset.id } : undefined;
 }
 
 function readSinglePluginActionStep(steps: WorkflowStep[], operation: CloudAccountDiscoveryOperation): Extract<WorkflowStep, { type: 'plugin.action' }> {

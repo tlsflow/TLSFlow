@@ -1,5 +1,6 @@
 import type { SecretService } from '../../secrets/secret.service.js';
 import type { CookieSessionStore } from './cookie-session.js';
+import type { NetworkRoute } from '../../../common/http/network-route.js';
 
 export interface CurlSecretResolverContext {
   runId?: string;
@@ -13,6 +14,7 @@ export interface CurlSecretResolverContext {
   cookieSessionStore?: CookieSessionStore;
   executionGrantId?: string;
   allowInsecureTls?: boolean;
+  networkRoute?: NetworkRoute;
   executionGrantService?: {
     validate(input: {
       grantId: string;

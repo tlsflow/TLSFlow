@@ -4,6 +4,7 @@ import { isAbsolute } from 'node:path';
 import { newId } from '../../../shared/id.js';
 import { AppError } from '../../../common/errors/app-error.js';
 import { redactSensitive } from '../../../common/logging/redact.js';
+import type { NetworkRoute } from '../../../common/http/network-route.js';
 import { assertHostApiGrant, getHostApiMethod, validateHostApiRequest, validateHostApiResult } from './protocol/host-api.registry.js';
 import { pluginRunnerLimits } from './protocol/protocol.constants.js';
 import { encodeJsonLine, JsonLinesDecoder } from './protocol/protocol.codec.js';
@@ -57,6 +58,7 @@ export interface PluginRunnerHostCallContext extends PluginActionMessageBinding 
   requestId: string;
   method: string;
   input: Record<string, unknown>;
+  networkRoute?: NetworkRoute;
   grantRefs: readonly string[];
   timeoutMs: number;
   tenantId: string;
@@ -78,6 +80,7 @@ export interface PluginRunnerExecutionInput extends PluginActionMessageBinding {
   executionStepId: string;
   pluginVersionId: string;
   input: Record<string, unknown>;
+  networkRoute?: NetworkRoute;
   grantRefs: string[];
   idempotencyKey: string;
   deadlineAt: string;
@@ -196,6 +199,7 @@ export class PluginRunnerClient {
       packageHash: input.packageHash, manifestHash: input.manifestHash, resourceHash: input.resourceHash,
       planDigest: input.planDigest, writeEffect: input.writeEffect,
       input: structuredClone(input.input), grantRefs, idempotencyKey: input.idempotencyKey, deadlineAt: input.deadlineAt,
+      ...(input.networkRoute ? { networkRoute: structuredClone(input.networkRoute) } : {}),
     };
     this.activeExecution = {
       requestId,
@@ -521,6 +525,7 @@ export class PluginRunnerClient {
           requestId: message.requestId,
           method: message.method,
           input: message.input,
+          ...(message.networkRoute ? { networkRoute: structuredClone(message.networkRoute) } : {}),
           grantRefs: message.grantRefs,
           timeoutMs,
           tenantId: message.tenantId,

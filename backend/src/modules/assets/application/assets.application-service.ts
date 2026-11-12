@@ -58,6 +58,7 @@ import type { PluginAgentLinkageService } from '../../plugins/application/plugin
 import type { CloudResourceProjectionService } from '../../providers/discovery/cloud-resource-projection.js';
 import type { ApplicationExecutionCompatibilityService } from './application-execution-compatibility.service.js';
 import { structuredLogger } from '../../../common/logging/structured-logger.js';
+import type { GatewaysRepository } from '../../gateways/repository/gateways.repository.js';
 
 /** 应用主域名变更后的证书供应策略同步端口。 */
 export interface ApplicationCertificateDomainChangePort {
@@ -81,6 +82,7 @@ export interface AssetPluginVersionResolver {
     version: string;
     runtime: string;
     manifest: {
+      capabilities?: Array<{ key: string }>;
       compatibility?: {
         productFamilies?: string[];
       };
@@ -106,7 +108,7 @@ export interface CloudServiceDiscoveryPort {
   executeServiceAsset(
     tenantId: string,
     serviceAssetId: string,
-    operation: 'discover',
+    operation: 'connection-test' | 'discover',
   ): Promise<unknown>;
 }
 
@@ -129,6 +131,7 @@ export class AssetsApplicationService {
     private applicationCertificateDomainChange?: ApplicationCertificateDomainChangePort,
     private cloudResourceProjection?: CloudResourceProjectionService,
     private pluginVersionResolver?: AssetPluginVersionResolver,
+    private gateways?: GatewaysRepository,
   ) {}
 
   setPluginAgentLinkageService(service: PluginAgentLinkageService): void {
@@ -197,6 +200,10 @@ export class AssetsApplicationService {
     this.cloudDiscovery = service;
   }
 
+  setGatewaysRepository(repository?: GatewaysRepository): void {
+    this.gateways = repository;
+  }
+
   /** 统一资产详情的云服务重扫入口，始终由当前启用插件版本执行。 */
   async rescanApplicationAsset(tenantId: string, serviceAssetId: string, _actorId?: string): Promise<unknown> {
     const asset = await this.repository.getServiceAsset(tenantId, serviceAssetId);
@@ -206,6 +213,72 @@ export class AssetsApplicationService {
     }
     if (!this.cloudDiscovery) throw new AppError('SYSTEM_INTERNAL_ERROR', '云服务发现服务未接入');
     return this.cloudDiscovery.executeServiceAsset(tenantId, serviceAssetId, 'discover');
+  }
+
+  /**
+   * 切换云服务资产的连接 Gateway，并用当前 Provider 插件执行一次连接预检。
+   * 资产 metadata 是完整替换语义，因此始终基于旧值合并，失败时原样恢复。
+   */
+  async switchConnection(tenantId: string, serviceAssetId: string, gatewayId?: string): Promise<Record<string, unknown>> {
+    const current = await this.repository.getServiceAsset(tenantId, serviceAssetId);
+    if (!current) throw new AppError('RESOURCE_NOT_FOUND', 'ServiceAsset 不存在', { serviceAssetId });
+    if (current.assetKind !== 'CLOUD_SERVICE') {
+      throw new AppError('VALIDATION_FAILED', '只有云服务资产支持切换连接方式', { serviceAssetId, assetKind: current.assetKind });
+    }
+    const normalizedGatewayId = gatewayId?.trim() || undefined;
+    await this.assertGatewayAvailable(tenantId, normalizedGatewayId);
+    const metadata = { ...(current.metadata ?? {}) };
+    const previousGatewayId = readGatewayId(metadata);
+    if (normalizedGatewayId) metadata.gatewayId = normalizedGatewayId;
+    else delete metadata.gatewayId;
+    if (previousGatewayId === normalizedGatewayId) {
+      return { success: true, serviceAssetId, gatewayId: normalizedGatewayId, previousGatewayId, status: 'unchanged' };
+    }
+    await this.updateServiceAsset(tenantId, serviceAssetId, { metadata });
+    try {
+      if (!this.cloudDiscovery) throw new AppError('SYSTEM_INTERNAL_ERROR', '云服务发现服务未接入');
+      await this.cloudDiscovery.executeServiceAsset(tenantId, serviceAssetId, 'connection-test');
+    } catch (cause) {
+      try {
+        const restoredMetadata = { ...(current.metadata ?? {}) };
+        await this.updateServiceAsset(tenantId, serviceAssetId, { metadata: restoredMetadata });
+      } catch (rollbackError) {
+        structuredLogger.error('云服务连接切换失败且回滚失败', {
+          serviceAssetId,
+          previousGatewayId,
+          requestedGatewayId: normalizedGatewayId,
+          rollbackError: rollbackError instanceof Error ? rollbackError.message : String(rollbackError),
+        }, { tenantId, module: 'assets', resourceType: 'service_asset', resourceId: serviceAssetId });
+      }
+      if (cause instanceof AppError) {
+        const details = cause.details && typeof cause.details === 'object' && !Array.isArray(cause.details)
+          ? cause.details as Record<string, unknown>
+          : {};
+        throw new AppError(cause.errorCode, '云服务连接切换预检失败，已恢复到上一个正常连接', {
+          ...details,
+          serviceAssetId,
+          previousGatewayId,
+          requestedGatewayId: normalizedGatewayId,
+          restored: true,
+        });
+      }
+      throw new AppError('EXECUTION_TARGET_UNAVAILABLE', '云服务连接切换预检失败，已恢复到上一个正常连接', {
+        serviceAssetId,
+        previousGatewayId,
+        requestedGatewayId: normalizedGatewayId,
+        restored: true,
+        cause: cause instanceof Error ? cause.message : String(cause),
+      });
+    }
+    return { success: true, serviceAssetId, gatewayId: normalizedGatewayId, previousGatewayId, status: 'applied' };
+  }
+
+  private async assertGatewayAvailable(tenantId: string, gatewayId?: string): Promise<void> {
+    if (!gatewayId || !this.gateways?.getGateway) return;
+    const gateway = await this.gateways.getGateway(tenantId, gatewayId);
+    if (!gateway || gateway.status !== 'online') {
+      throw new AppError('VALIDATION_FAILED', '所选 Gateway 不存在或未在线', { gatewayId });
+    }
   }
 
   async createHost(tenantId: string, input: CreateHostDto) {
@@ -530,7 +603,8 @@ export class AssetsApplicationService {
       logs: [],
       resourceCounts: { frameworks: projection.frameworks.length, sites: sites.length, certificates: certificates.length, logs: 0 },
       // 云服务详情沿用统一详情动作合同，重扫由控制面插件发现流程执行。
-      allowedActions: ['cloud.service.discover'],
+      allowedActions: ['cloud.service.discover', 'cloud.service.connection-test'],
+      capabilities: ['cloud.service.connection-test', 'cloud.service.discover'],
       extension: { type: 'GENERIC', rawType: 'SERVICE_ASSET' },
       extensionSummary: { serviceAssetId: asset.id, provider: cloudProvider },
     } as ServiceAssetDetailDto;
@@ -1403,6 +1477,11 @@ function distinguishedNameText(value: CertificateDistinguishedName | undefined):
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function readGatewayId(metadata: Record<string, unknown>): string | undefined {
+  const value = metadata.gatewayId;
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
 function uniqueCertificates(values: Array<Record<string, unknown> | undefined>): Array<Record<string, unknown>> {

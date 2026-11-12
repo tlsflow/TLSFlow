@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AppError } from '../../../common/errors/app-error.js';
+import type { NetworkRoute } from '../../../common/http/network-route.js';
 import { GCAC_VERSION } from '../../../common/version.js';
 import { assertJsonSchema, type JsonSchema } from '../../../common/validation/json-schema.js';
 import { canonicalize } from '../../../shared/canonical-json.js';
@@ -68,6 +69,8 @@ export interface PluginActionExecutionInput {
   grantRefs: string[];
   idempotencyKey: string;
   deadlineAt: string;
+  /** 逻辑 Gateway 路由；实际地址由 Host API 在控制面解析。 */
+  networkRoute?: NetworkRoute;
   /** 中文说明：目标上下文由宿主动作入口提供，用于执行前兼容性门禁。 */
   compatibilityContext?: Pick<PluginCompatibilityContext, 'productFamily' | 'productVersion' | 'frameworkType' | 'targetType' | 'managementMethod'>;
 }
@@ -208,9 +211,17 @@ export class PluginRunnerExecutorAdapter implements Executor {
       // 的 targetTypes/artifactContracts，不能把这些写入条件错误套到只读发现步骤。
       // 发现动作仍受固定 PluginVersion、ActionContract、Grant 和 Runtime 合同约束，
       // 真实厂商响应失败时由 Runtime 返回明确错误。
-      if (!input.binding.capability.startsWith('cloud.service.')) {
+      const requestedLocation = input.networkRoute ? 'GATEWAY' : 'CONTROL_PLANE';
+      const capabilitySupportsGateway = capability.executionLocations.includes('GATEWAY');
+      if (input.networkRoute && !capabilitySupportsGateway) {
+        throw new AppError('CAPABILITY_MISSING', '当前 Capability 未声明 GATEWAY 执行位置，拒绝伪造 Gateway 连接', {
+          capability: input.binding.capability,
+          executionLocations: capability.executionLocations,
+        });
+      }
+      if (!input.binding.capability.startsWith('cloud.service.') || input.networkRoute) {
         const compatibility = evaluatePluginCompatibility(packageEntry.manifest, {
-          executionLocation: 'CONTROL_PLANE',
+          executionLocation: requestedLocation,
           hostVersion: GCAC_VERSION,
           runtimeVersions: { CONTROL_PLANE: runner.runnerVersion },
           ...input.compatibilityContext,
@@ -274,6 +285,7 @@ export class PluginRunnerExecutorAdapter implements Executor {
       grantRefs: [...input.grantRefs],
       idempotencyKey: input.idempotencyKey,
       deadlineAt: input.deadlineAt,
+      ...(input.networkRoute ? { networkRoute: structuredClone(input.networkRoute) } : {}),
     };
     try {
       const result = await client.execute(request);

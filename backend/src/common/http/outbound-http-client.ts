@@ -1,5 +1,9 @@
+import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { connect as tlsConnect } from 'node:tls';
 import { networkSettingsRegistry } from './network-settings.js';
+import type { OutboundHttpRelayRoute } from './network-route.js';
+import { openGatewayRelayTunnel } from '../../modules/gateway-agents/gateway-relay.js';
 
 export interface OutboundHttpRequest {
   url: string;
@@ -8,6 +12,13 @@ export interface OutboundHttpRequest {
   body?: string;
   timeoutMs: number;
   maxResponseBytes: number;
+  /** 可选的受控 CA/SNI；verify 默认始终开启，调用方不能通过此接口关闭校验。 */
+  tls?: {
+    ca?: string;
+    servername?: string;
+  };
+  /** 已由控制面解析的窄 Relay 授权；不允许由插件直接构造。 */
+  relay?: OutboundHttpRelayRoute;
 }
 
 export interface OutboundHttpResponse {
@@ -31,6 +42,8 @@ export class NodeOutboundHttpClient implements OutboundHttpClient {
     const url = new URL(input.url);
     if (url.protocol !== 'https:') throw new Error('Outbound HTTP 只允许 HTTPS');
 
+    if (input.relay) return this.requestViaRelay(url, input);
+
     return await new Promise<OutboundHttpResponse>((resolve, reject) => {
       let settled = false;
       let responseBytes = 0;
@@ -50,6 +63,8 @@ export class NodeOutboundHttpClient implements OutboundHttpClient {
         headers: input.headers,
         lookup: networkSettingsRegistry.lookup,
         rejectUnauthorized: true,
+        ca: input.tls?.ca,
+        servername: input.tls?.servername ?? url.hostname,
       }, (response) => {
         response.on('data', (chunk: Buffer | string) => {
           const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -83,6 +98,81 @@ export class NodeOutboundHttpClient implements OutboundHttpClient {
       client.setTimeout(input.timeoutMs, () => client.destroy(new Error('Outbound HTTP 请求超时')));
       if (input.body !== undefined) client.write(input.body, 'utf8');
       client.end();
+    });
+  }
+
+  /** 通过已认证的裸 TCP Relay 建立 TLS，再让 Node HTTP 解析器复用该 socket。 */
+  private async requestViaRelay(url: URL, input: OutboundHttpRequest): Promise<OutboundHttpResponse> {
+    const relay = input.relay;
+    if (!relay) throw new Error('Relay 参数缺失');
+    const tunnel = await openGatewayRelayTunnel(relay);
+
+    return await new Promise<OutboundHttpResponse>((resolve, reject) => {
+      let settled = false;
+      let responseBytes = 0;
+      const chunks: Buffer[] = [];
+      const fail = (error: unknown): void => {
+        if (settled) return;
+        settled = true;
+        tunnel.socket.destroy();
+        reject(error instanceof Error ? error : new Error(String(error)));
+      };
+      const tlsSocket = tlsConnect({
+        socket: tunnel.socket,
+        servername: input.tls?.servername ?? url.hostname,
+        rejectUnauthorized: true,
+        ca: input.tls?.ca,
+      });
+      tlsSocket.once('error', fail);
+      tlsSocket.setTimeout(input.timeoutMs, () => tlsSocket.destroy(new Error('Outbound HTTP Relay TLS 请求超时')));
+      tlsSocket.once('secureConnect', () => {
+        if (settled) return;
+        const client = httpRequest({
+          // HTTP parser 直接运行在已完成 TLS 握手的 socket 上，避免再次建立 TCP。
+          protocol: 'http:',
+          hostname: url.hostname,
+          port: url.port ? Number(url.port) : undefined,
+          path: `${url.pathname}${url.search}`,
+          method: input.method,
+          headers: input.headers,
+          // 不能设置 agent:false：Node 会在该模式下绕过自定义连接工厂，
+          // 重新对目标域名建直连 socket，导致 Relay HTTPS 请求泄漏并超时。
+          createConnection: () => tlsSocket,
+        }, (response) => {
+          response.on('data', (chunk: Buffer | string) => {
+            const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            responseBytes += buffer.byteLength;
+            if (responseBytes > input.maxResponseBytes) {
+              fail(new Error('Outbound HTTP 响应超过大小上限'));
+              response.destroy();
+              return;
+            }
+            chunks.push(buffer);
+          });
+          response.on('error', fail);
+          response.on('end', () => {
+            if (settled) return;
+            settled = true;
+            const buffer = Buffer.concat(chunks);
+            const bodyText = buffer.toString('utf8');
+            const normalized = normalizeHeaders(response.headers);
+            const headers = normalized.headers;
+            resolve({
+              statusCode: response.statusCode ?? 0,
+              headers,
+              ...(normalized.setCookie.length > 0 ? { setCookie: normalized.setCookie } : {}),
+              bodyText,
+              body: parseJsonBody(bodyText, headers['content-type']),
+            });
+            // Relay socket 是一次性请求连接，响应消费完后立即释放。
+            tlsSocket.destroy();
+          });
+        });
+        client.once('error', fail);
+        client.setTimeout(input.timeoutMs, () => client.destroy(new Error('Outbound HTTP 请求超时')));
+        if (input.body !== undefined) client.write(input.body, 'utf8');
+        client.end();
+      });
     });
   }
 }

@@ -47,10 +47,57 @@ test('设备资产 CRUD 不返回密码字段并支持连接测试', async () =>
   assert.equal((await service.list('tenant-a')).length, 0);
 });
 
+test('设备连接切换同步更新并清理历史 metadata Gateway', async () => {
+  const db = new PgliteDatabase();
+  await runMigrations(db, 'src/database/migrations');
+  const repository = new PgDeviceAssetsRepository(db);
+  const device = await repository.create('tenant-connection-metadata', {
+    displayName: 'ADC 连接路由',
+    managementAddress: '10.0.0.11',
+    deviceFamily: 'NETSCALER_ADC',
+    gatewayId: 'gw-old',
+    managementPort: 443,
+    authMode: 'SESSION',
+    tlsVerify: true,
+  });
+
+  // 模拟旧版本曾经把 Gateway 写进服务资产 metadata，并保留其他业务字段。
+  await db.query(
+    `update pg_service_assets
+        set metadata = jsonb_build_object('gatewayId', 'gw-legacy', 'deviceFamily', 'NETSCALER_ADC', 'keep', 'yes')
+      where tenant_id = $1 and id = $2`,
+    ['tenant-connection-metadata', device.id],
+  );
+
+  const direct = await repository.updateConnection('tenant-connection-metadata', device.id);
+  assert.equal(direct.gatewayId, undefined);
+  const directRows = await db.query<{ gateway_id: string | null; metadata: Record<string, unknown> }>(
+    `select device.gateway_id, asset.metadata
+       from pg_device_assets device
+       join pg_service_assets asset on asset.id = device.service_asset_id and asset.tenant_id = device.tenant_id
+      where device.tenant_id = $1 and device.service_asset_id = $2`,
+    ['tenant-connection-metadata', device.id],
+  );
+  assert.equal(directRows.rows[0]?.gateway_id, null);
+  assert.deepEqual(directRows.rows[0]?.metadata, { deviceFamily: 'NETSCALER_ADC', keep: 'yes' });
+
+  const gateway = await repository.updateConnection('tenant-connection-metadata', device.id, 'gw-new');
+  assert.equal(gateway.gatewayId, 'gw-new');
+  const gatewayRows = await db.query<{ gateway_id: string | null; metadata: Record<string, unknown> }>(
+    `select device.gateway_id, asset.metadata
+       from pg_device_assets device
+       join pg_service_assets asset on asset.id = device.service_asset_id and asset.tenant_id = device.tenant_id
+      where device.tenant_id = $1 and device.service_asset_id = $2`,
+    ['tenant-connection-metadata', device.id],
+  );
+  assert.equal(gatewayRows.rows[0]?.gateway_id, 'gw-new');
+  assert.deepEqual(gatewayRows.rows[0]?.metadata, { deviceFamily: 'NETSCALER_ADC', keep: 'yes', gatewayId: 'gw-new' });
+});
+
 test('设备资产拒绝协议和路径形式的管理地址', async () => {
   const service = await createService();
-  assert.throws(
-    () => service.create('tenant-a', {
+  await assert.rejects(
+    service.create('tenant-a', {
       displayName: 'ADC',
       managementAddress: 'https://adc.example.com/nitro',
       deviceFamily: 'NETSCALER_ADC',

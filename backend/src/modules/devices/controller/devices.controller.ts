@@ -22,6 +22,7 @@ export class DevicesController {
     router.get('/api/v1/devices/onboarding-platforms', '查询设备添加平台', tags, () => this.service.listOnboardingPlatforms());
     router.post('/api/v1/devices/onboarding', '添加受管设备', tags, (request) => this.onboard(request));
     router.post('/api/v1/devices/:deviceId/actions', '执行统一设备能力', tags, (request) => this.executeCapability(request));
+    router.post('/api/v1/devices/:deviceId/connection', '切换设备连接方式', tags, (request) => this.switchConnection(request));
     router.get('/api/v1/devices/:deviceId', '查询统一设备详情', tags, (request) => this.get(request));
   }
 
@@ -97,6 +98,19 @@ export class DevicesController {
     );
   }
 
+  private async switchConnection(request: HttpRequest) {
+    const deviceId = request.path.match(/^\/api\/v1\/devices\/([^/]+)\/connection$/)?.[1];
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const gatewayId = body.gatewayId === undefined || body.gatewayId === null ? undefined : String(body.gatewayId).trim();
+    if (!deviceId || (gatewayId !== undefined && gatewayId === '')) throw new AppError('VALIDATION_FAILED', 'deviceId 或 gatewayId 无效');
+    const subject = this.subjectFromRequest(request);
+    await this.security?.rbac.assertCan(subject, 'host.update', {
+      type: 'host', id: deviceId, scope: { tenantId: request.context.tenantId, tenantScope: request.context.tenantScope, ownerId: subject.id },
+    }, { requestId: request.context.requestId, sourceIp: request.context.ip, actor: subject });
+    const controlPlaneUrl = resolveInstallPublicBaseUrl(request);
+    return this.service.switchConnection(tenantId(request), deviceId, gatewayId, controlPlaneUrl);
+  }
+
 
   private subjectFromRequest(request: HttpRequest): SecuritySubject {
     if (!this.security) return { id: request.context.actorId ?? 'system_devices', type: 'system', scope: { tenantId: request.context.tenantId, tenantScope: request.context.tenantScope } };
@@ -150,6 +164,14 @@ export function getDeviceRouteContracts(): RouteContract[] {
     operationId: 'listManagedDevices',
     summary: '查询统一设备列表',
     tags,
+    responseSchema: { type: 'object' },
+  }, {
+    method: 'POST',
+    path: '/api/v1/devices/:deviceId/connection',
+    operationId: 'switchManagedDeviceConnection',
+    summary: '切换设备连接方式',
+    tags,
+    requestSchema: { type: 'object', properties: { gatewayId: { type: 'string' } }, additionalProperties: false },
     responseSchema: { type: 'object' },
   }, {
     method: 'POST',

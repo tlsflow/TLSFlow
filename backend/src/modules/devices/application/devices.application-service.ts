@@ -34,6 +34,12 @@ import { ProductionDeploymentInputResolverService } from '../../deployment-input
 import { migrateInputBindingsToContract } from '../../deployment-inputs/application/input-binding-contract-migrator.js';
 import type { DeploymentInputContractV1 } from '../../deployment-inputs/dto/deployment-input-contract.dto.js';
 import type { CapabilityAssignmentV1 } from '../../plugins/dto/plugin-bindings.dto.js';
+import type { GatewaysRepository } from '../../gateways/repository/gateways.repository.js';
+
+const CONNECTION_TEST_CAPABILITIES: ReadonlySet<string> = new Set([
+  'device.connection.test',
+  'cloud.service.connection-test',
+]);
 
 /** 中文说明：所有非设备插件资源通过此端口接入，宿主不按厂商写分支。 */
 export interface PluginResourceOnboardingPort {
@@ -56,6 +62,7 @@ export class DevicesApplicationService {
     private readonly discoveryProjector?: StandardDeviceDiscoveryProjector,
     private readonly deploymentInputResolver = new ProductionDeploymentInputResolverService(),
     private readonly pluginResourceOnboarding?: PluginResourceOnboardingPort,
+    private readonly gateways?: GatewaysRepository,
   ) {}
 
   async list(tenantId: string, query: ManagedDeviceListQuery): Promise<ManagedDevicePageDto> {
@@ -188,7 +195,8 @@ export class DevicesApplicationService {
     requestId = 'device-action',
     authorization?: WorkflowExecutionAuthorization,
   ) {
-    if (!['device.connection.test', 'device.identity.detect', 'device.discover', 'certificate.discover', 'credential.health-check'].includes(capabilityKey)) {
+    if (!CONNECTION_TEST_CAPABILITIES.has(capabilityKey)
+      && !['device.identity.detect', 'device.discover', 'certificate.discover', 'credential.health-check'].includes(capabilityKey)) {
       throw new AppError('VALIDATION_FAILED', '该设备动作必须通过部署计划执行', { capabilityKey });
     }
     const device = await this.get(tenantId, deviceId);
@@ -200,7 +208,7 @@ export class DevicesApplicationService {
       return this.agents.refreshStandardDiscovery(tenantId, device.extension.agentId, actorId, requestId);
     }
     if (!this.pluginBindings || !this.pluginWorkflows || !this.workflows) throw new AppError('CAPABILITY_MISSING', '插件工作流执行服务未注册');
-    if (capabilityKey !== 'device.connection.test'
+    if (!isConnectionTestCapability(capabilityKey)
       && (device.livenessSignals?.length ?? 0) > 0
       && device.livenessStatus !== 'ONLINE') {
       throw new AppError('EXECUTION_TARGET_UNAVAILABLE', device.livenessStatus === 'OFFLINE' ? '设备已离线，不能执行该操作' : '设备存活状态尚未确认，不能执行该操作', {
@@ -267,12 +275,17 @@ export class DevicesApplicationService {
     if (!resolvedInput.executable) throw new AppError('VALIDATION_FAILED', '设备插件能力输入未通过统一校验', { issues: resolvedInput.issues });
     const result = await this.runtimeGuard.execute({
       tenantId, pluginVersionId: effectivePluginVersionId, capabilityKey,
-      gatewayId: undefined,
+      // 设备资产的 Gateway 是运行时路由上下文，不能丢弃；否则切换后
+      // 连接测试仍会沿用控制面直连，预检结果与实际执行路径不一致。
+      gatewayId: deviceAsset.gatewayId,
     }, async () => this.workflows!.execute({
       templateVersionId: workflow.workflowVersionId,
       mode: 'real_test',
       resolvedInput,
       tenantId,
+      ...(deviceAsset.gatewayId ? {
+        networkRoute: { mode: 'GATEWAY' as const, gatewayId: deviceAsset.gatewayId, targetId: deviceAsset.id },
+      } : {}),
       ...(authorization ? { authorization } : {}),
     }));
     if (result.status !== 'success') {
@@ -350,6 +363,74 @@ export class DevicesApplicationService {
         resourceId: device.id,
       });
       throw error;
+    }
+  }
+
+  async switchConnection(tenantId: string, deviceId: string, gatewayId: string | undefined, controlPlaneUrl: string): Promise<Record<string, unknown>> {
+    const device = await this.get(tenantId, deviceId);
+    const normalizedGatewayId = gatewayId?.trim() || undefined;
+    await this.assertGatewayAvailable(tenantId, normalizedGatewayId);
+    if (device.extension.type === 'AGENT') {
+      if (!device.extension.agentId || !this.agents) throw new AppError('CAPABILITY_MISSING', 'Agent 服务未注册');
+      return this.agents.switchAgentConnection(tenantId, device.extension.agentId, normalizedGatewayId, controlPlaneUrl);
+    }
+    if (device.extension.type !== 'PLUGIN' || !device.extension.deviceAssetId) {
+      throw new AppError('VALIDATION_FAILED', '当前资产不支持切换连接方式');
+    }
+    const repository = new PgDeviceAssetsRepository(this.db);
+    const current = await repository.get(tenantId, device.extension.deviceAssetId);
+    if (!current) throw new AppError('RESOURCE_NOT_FOUND', '设备资产不存在', { deviceAssetId: device.extension.deviceAssetId });
+    if (current.gatewayId === normalizedGatewayId) {
+      return { success: true, deviceId, gatewayId: normalizedGatewayId, previousGatewayId: current.gatewayId, status: 'unchanged' };
+    }
+    await repository.updateConnection(tenantId, current.id, normalizedGatewayId);
+    try {
+      // 连接切换必须走和“重新发现”相同的插件能力链，确保凭据、路由和
+      // Workflow 预检都经过统一授权。失败时下面的回滚恢复旧 Gateway。
+      await this.executeCapability(
+        tenantId,
+        deviceId,
+        resolveConnectionTestCapability(device),
+        'system_connection_switch',
+        'device-connection-switch',
+      );
+    } catch (cause) {
+      try {
+        await repository.updateConnection(tenantId, current.id, current.gatewayId);
+      } catch (rollbackError) {
+        structuredLogger.error('设备连接切换失败且回滚失败', {
+          deviceId,
+          deviceAssetId: current.id,
+          previousGatewayId: current.gatewayId,
+          requestedGatewayId: normalizedGatewayId,
+          rollbackError: rollbackError instanceof Error ? rollbackError.message : String(rollbackError),
+        }, { tenantId, module: 'devices', resourceType: 'device', resourceId: deviceId });
+      }
+      if (cause instanceof AppError) {
+        throw new AppError(cause.errorCode, '连接方式切换预检失败，已恢复到上一个正常连接', {
+          ...(cause.details ?? {}),
+          deviceId,
+          previousGatewayId: current.gatewayId,
+          requestedGatewayId: normalizedGatewayId,
+          restored: true,
+        });
+      }
+      throw new AppError('EXECUTION_TARGET_UNAVAILABLE', '连接方式切换预检失败，已恢复到上一个正常连接', {
+        deviceId,
+        previousGatewayId: current.gatewayId,
+        requestedGatewayId: normalizedGatewayId,
+        restored: true,
+        cause: cause instanceof Error ? cause.message : String(cause),
+      });
+    }
+    return { success: true, deviceId, gatewayId: normalizedGatewayId, previousGatewayId: current.gatewayId, status: 'applied' };
+  }
+
+  private async assertGatewayAvailable(tenantId: string, gatewayId?: string): Promise<void> {
+    if (!gatewayId || !this.gateways?.getGateway) return;
+    const gateway = await this.gateways.getGateway(tenantId, gatewayId);
+    if (!gateway || gateway.status !== 'online') {
+      throw new AppError('VALIDATION_FAILED', '所选 Gateway 不存在或未在线', { gatewayId });
     }
   }
 
@@ -713,6 +794,22 @@ function mapPluginDeviceForm(
     credentials,
     secrets,
   };
+}
+
+function isConnectionTestCapability(value: string): boolean {
+  return CONNECTION_TEST_CAPABILITIES.has(value);
+}
+
+function resolveConnectionTestCapability(device: ManagedDeviceDetailDto): string {
+  const capabilities = new Set([
+    ...(device.capabilities ?? []).map(String),
+    ...(device.allowedActions ?? []).map(String),
+  ]);
+  if (capabilities.has('cloud.service.connection-test')
+    && (String(device.category).toUpperCase() === 'CLOUD' || !capabilities.has('device.connection.test'))) {
+    return 'cloud.service.connection-test';
+  }
+  return 'device.connection.test';
 }
 
 function isEmpty(value: unknown): boolean {

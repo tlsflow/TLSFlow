@@ -397,6 +397,225 @@
         }
       }
     },
+    "/api/v1/system/network-settings": {
+      "get": {
+        "operationId": "getSystemNetworkSettings",
+        "summary": "查询系统网络设置",
+        "tags": [
+          "System"
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "hosts",
+                    "dnsServers",
+                    "version",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "hosts": {
+                      "type": "array"
+                    },
+                    "dnsServers": {
+                      "type": "array"
+                    },
+                    "version": {
+                      "type": "number"
+                    },
+                    "updatedBy": {
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateSystemNetworkSettings",
+        "summary": "更新系统网络设置",
+        "tags": [
+          "System"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "hosts",
+                  "dnsServers",
+                  "version"
+                ],
+                "properties": {
+                  "hosts": {
+                    "type": "array"
+                  },
+                  "dnsServers": {
+                    "type": "array"
+                  },
+                  "version": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "hosts",
+                    "dnsServers",
+                    "version",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "hosts": {
+                      "type": "array"
+                    },
+                    "dnsServers": {
+                      "type": "array"
+                    },
+                    "version": {
+                      "type": "number"
+                    },
+                    "updatedBy": {
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
+    "/api/v1/system/network-diagnostics": {
+      "post": {
+        "operationId": "runSystemNetworkDiagnostics",
+        "summary": "执行网络诊断",
+        "tags": [
+          "System"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "type",
+                  "target"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "nslookup",
+                      "ping",
+                      "telnet",
+                      "curl"
+                    ]
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "port": {
+                    "type": "number"
+                  },
+                  "protocol": {
+                    "type": "string",
+                    "enum": [
+                      "http",
+                      "https"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "operationId": "login",
@@ -3596,6 +3815,77 @@
         }
       }
     },
+    "/api/v1/assets/connection": {
+      "post": {
+        "operationId": "switchAssetConnection",
+        "summary": "切换统一资产连接方式并执行预检",
+        "tags": [
+          "Assets"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "assetRef"
+                ],
+                "properties": {
+                  "assetRef": {
+                    "type": "object",
+                    "required": [
+                      "rootType",
+                      "id"
+                    ],
+                    "properties": {
+                      "rootType": {
+                        "type": "string",
+                        "enum": [
+                          "DEVICE",
+                          "SERVICE_ASSET",
+                          "CLOUD_ACCOUNT"
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "gatewayId": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
     "/api/v1/assets/actions": {
       "post": {
         "operationId": "executeAssetAction",
@@ -3625,7 +3915,8 @@
                         "type": "string",
                         "enum": [
                           "DEVICE",
-                          "SERVICE_ASSET"
+                          "SERVICE_ASSET",
+                          "CLOUD_ACCOUNT"
                         ]
                       },
                       "id": {
@@ -6633,6 +6924,53 @@
         }
       }
     },
+    "/api/v1/cloud-account-assets/:id/connection": {
+      "post": {
+        "operationId": "switchCloudAccountConnection",
+        "summary": "切换云账号连接方式并执行预检",
+        "tags": [
+          "Cloud Service"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "gatewayId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
     "/api/v1/cloud-account-assets/:id/connection-test": {
       "post": {
         "operationId": "testCloudAccountConnection",
@@ -7179,6 +7517,52 @@
         "tags": [
           "Devices"
         ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
+    "/api/v1/devices/:deviceId/connection": {
+      "post": {
+        "operationId": "switchManagedDeviceConnection",
+        "summary": "切换设备连接方式",
+        "tags": [
+          "Devices"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "gatewayId": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "成功",
@@ -13080,6 +13464,9 @@
                   "agentKey": {
                     "type": "string"
                   },
+                  "gatewayId": {
+                    "type": "string"
+                  },
                   "relayAllowedTargets": {
                     "type": "array",
                     "items": {
@@ -13198,6 +13585,9 @@
                         "kylin",
                         "uos"
                       ]
+                    },
+                    "gatewayId": {
+                      "type": "string"
                     },
                     "relayAllowedTargets": {
                       "type": "array",
@@ -13503,6 +13893,9 @@
                     "type": "string"
                   },
                   "agentKey": {
+                    "type": "string"
+                  },
+                  "gatewayId": {
                     "type": "string"
                   },
                   "relayAllowedTargets": {
@@ -14388,6 +14781,95 @@
         }
       }
     },
+    "/api/v1/gateways/policy": {
+      "get": {
+        "operationId": "getGatewayPolicy",
+        "summary": "查询 Gateway 自动授权状态",
+        "tags": [
+          "Gateways"
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
+    "/api/v1/gateways/bind-target": {
+      "post": {
+        "operationId": "bindGatewayTarget",
+        "summary": "配置资产的 Gateway 连接",
+        "tags": [
+          "Gateways"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "gatewayId",
+                  "targetId",
+                  "enabled"
+                ],
+                "properties": {
+                  "gatewayId": {
+                    "type": "string"
+                  },
+                  "targetId": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        }
+      }
+    },
     "/api/v1/gateways": {
       "get": {
         "operationId": "listGateways",
@@ -14575,6 +15057,9 @@
                   "type": "object",
                   "additionalProperties": true,
                   "properties": {
+                    "gatewayId": {
+                      "type": "string"
+                    },
                     "delegatedTargetId": {
                       "type": "string"
                     },
@@ -26026,5 +26511,5 @@
       "description": "证书绑定生产事实中心"
     }
   ],
-  "x-generatedAt": "2026-09-09T07:32:03.399Z"
+  "x-generatedAt": "2026-09-18T23:47:50.162Z"
 }

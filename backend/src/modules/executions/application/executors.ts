@@ -1,4 +1,5 @@
 import { AppError } from '../../../common/errors/app-error.js';
+import type { NetworkRoute, NetworkRouteResolver } from '../../../common/http/network-route.js';
 import { newId } from '../../../shared/id.js';
 import type { SecretService } from '../../secrets/secret.service.js';
 import type { RuntimeCredentialResolver } from '../../credentials/application/runtime-credential-resolver.js';
@@ -35,6 +36,8 @@ export interface StepExecutionInput {
   runType: string;
   dryRun: boolean;
   reportProgress?: (detail: Record<string, unknown>) => Promise<void> | void;
+  /** 逻辑 Gateway 路由；由受控执行器在发送请求前解析。 */
+  networkRoute?: NetworkRoute;
 }
 
 export interface StepExecutionResult {
@@ -159,6 +162,7 @@ export interface DefaultExecutorDependencies {
   pluginRunner?: PluginRunnerExecutionDependencies;
   cookieSessionStore?: CookieSessionStore;
   artifactStore?: Pick<CertificateArtifactStore, 'get'>;
+  networkRouteResolver?: NetworkRouteResolver;
 }
 
 export class ExecutorRegistry {
@@ -220,6 +224,7 @@ function createDefaultExecutors(dependencies: DefaultExecutorDependencies = {}):
     ...(dependencies.executionGrants ? { executionGrantService: dependencies.executionGrants } : {}),
     ...(dependencies.cookieSessionStore ? { cookieSessionStore: dependencies.cookieSessionStore } : {}),
     ...(dependencies.artifactStore ? { artifactStore: dependencies.artifactStore } : {}),
+    ...(dependencies.networkRouteResolver ? { networkRouteResolver: dependencies.networkRouteResolver } : {}),
   });
   const pluginRunner = {
     ...(dependencies.pluginRunner ?? createDefaultPluginRunnerExecutionDependencies()),
@@ -600,6 +605,7 @@ export class WorkflowExecutorAdapter implements Executor {
         ? { stepOutputs: structuredClone(readRecord(input.step.inputSnapshot.stepOutputs)) }
         : {}),
       ...(request.executionBranch === 'rollback' ? { executionBranch: 'rollback' as const } : {}),
+      ...(input.networkRoute ? { networkRoute: input.networkRoute } : {}),
     };
     let workflowIdentity: Record<string, unknown> = {
       pluginId: stringFromSnapshot(request.pluginId),
@@ -637,7 +643,7 @@ export class WorkflowExecutorAdapter implements Executor {
       };
       const workflowRun = await this.workflows.runWithDispatcher(
         runtimeInput,
-        async (dispatch) => this.dispatchWorkflowStep(input, dispatch.renderedPlan, dispatch.step.name, dispatch.attempt, recoveryLedger),
+        async (dispatch) => this.dispatchWorkflowStep(input, dispatch.renderedPlan, dispatch.step.name, dispatch.attempt, recoveryLedger, dispatch.networkRoute),
         reportWorkflowProgress,
       );
       if (recoveryLedger) {
@@ -760,7 +766,7 @@ export class WorkflowExecutorAdapter implements Executor {
     });
   }
 
-  private async dispatchWorkflowStep(input: StepExecutionInput, renderedPlan: unknown, workflowStepName: string, attempt: number, recoveryLedger?: WorkflowRecoveryLedgerRecord): Promise<WorkflowExecutorDispatchResult> {
+  private async dispatchWorkflowStep(input: StepExecutionInput, renderedPlan: unknown, workflowStepName: string, attempt: number, recoveryLedger?: WorkflowRecoveryLedgerRecord, networkRoute?: NetworkRoute): Promise<WorkflowExecutorDispatchResult> {
     const plan = readRecord(renderedPlan);
     const executor = stringFromSnapshot(plan?.executor);
     if (executor === 'workflow.checkpoint') {
@@ -846,7 +852,7 @@ export class WorkflowExecutorAdapter implements Executor {
       : undefined;
     try {
       const grantedPlan = grant ? { ...plan, executionGrantId: grant.id } : plan;
-      const result = enforceWorkflowResultLimits(await this.stepExecutors.execute(executor, { input, plan: grantedPlan, workflowStepName, attempt }));
+      const result = enforceWorkflowResultLimits(await this.stepExecutors.execute(executor, { input, plan: grantedPlan, workflowStepName, attempt, networkRoute }));
       if (recoveryLedger && result.success) await this.recovery.markStepCompleted(recoveryLedger.tenantId, recoveryLedger.id, workflowStepName);
       return result;
     } finally {
@@ -877,6 +883,7 @@ export class WorkflowExecutorAdapter implements Executor {
         executionGrantId,
         allowInsecureTls: authorization?.allowInsecureTls === true,
         executionGrantService: this.executionGrants,
+        ...(context.networkRoute ? { networkRoute: context.networkRoute } : {}),
       };
       if (context.input.dryRun) {
         await this.curlExecutor.validateForWorkflow(request, curlContext);
@@ -885,7 +892,12 @@ export class WorkflowExecutorAdapter implements Executor {
       const execution = await this.curlExecutor.executeForWorkflow(request, false, curlContext);
       return curlWorkflowOutput(execution.result, execution.runtimeResponse);
     }
-    const result = await this.curlExecutor.executeStep({ ...context.input, step: childStep, dryRun: context.input.dryRun });
+    const result = await this.curlExecutor.executeStep({
+      ...context.input,
+      step: childStep,
+      dryRun: context.input.dryRun,
+      ...(context.networkRoute ? { networkRoute: context.networkRoute } : {}),
+    });
     return curlWorkflowOutput(result);
   }
 
@@ -988,6 +1000,7 @@ export class WorkflowExecutorAdapter implements Executor {
         grantRefs: [grant.id],
         idempotencyKey,
         deadlineAt: new Date(Date.now() + timeoutSeconds * 1000).toISOString(),
+        ...(context.networkRoute ? { networkRoute: context.networkRoute } : {}),
       });
       if (result.success) {
         return {
@@ -1019,6 +1032,7 @@ export interface WorkflowStepExecutorContext {
   plan: Record<string, unknown> | undefined;
   workflowStepName: string;
   attempt: number;
+  networkRoute?: NetworkRoute;
 }
 
 export interface WorkflowStepExecutorRegistration {

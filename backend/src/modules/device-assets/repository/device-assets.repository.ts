@@ -9,6 +9,8 @@ export interface DeviceAssetsRepository {
   findByHostId(tenantId: string, hostId: string): Promise<DeviceAssetDto | undefined>;
   create(tenantId: string, input: Required<Pick<CreateDeviceAssetDto, 'managementPort' | 'authMode' | 'tlsVerify'>> & CreateDeviceAssetDto): Promise<DeviceAssetDto>;
   update(tenantId: string, deviceAssetId: string, input: UpdateDeviceAssetDto): Promise<DeviceAssetDto>;
+  /** 在同一事务内同步设备表和服务资产历史 metadata 的连接方式。 */
+  updateConnection(tenantId: string, deviceAssetId: string, gatewayId?: string): Promise<DeviceAssetDto>;
   softDelete(tenantId: string, deviceAssetId: string): Promise<DeviceAssetDto>;
 }
 
@@ -121,6 +123,36 @@ export class PgDeviceAssetsRepository implements DeviceAssetsRepository {
           current.hostId,
           tenantId,
         ],
+      );
+    });
+    return this.require(tenantId, deviceAssetId);
+  }
+
+  async updateConnection(tenantId: string, deviceAssetId: string, gatewayId?: string): Promise<DeviceAssetDto> {
+    const current = await this.require(tenantId, deviceAssetId);
+    const normalizedGatewayId = gatewayId?.trim() || undefined;
+    const now = new Date().toISOString();
+    await this.db.transaction(async (tx) => {
+      // gateway_id 是设备资产的当前值；metadata.gatewayId 是旧版本和云资产
+      // 共用的投影字段。两处必须同时更新，否则 Relay 解析可能复活旧路由。
+      await tx.query(
+        `update pg_service_assets
+            set metadata = case
+              when $1::text is null then coalesce(metadata, '{}'::jsonb) - 'gatewayId'
+              else coalesce(metadata, '{}'::jsonb) || jsonb_build_object('gatewayId', $1::text)
+            end,
+                updated_at = $2,
+                version = version + 1
+          where id = $3 and tenant_id = $4 and deleted_at is null`,
+        [normalizedGatewayId ?? null, now, deviceAssetId, tenantId],
+      );
+      await tx.query(
+        `update pg_device_assets
+            set gateway_id = $1,
+                updated_at = $2,
+                version = version + 1
+          where service_asset_id = $3 and tenant_id = $4`,
+        [normalizedGatewayId ?? null, now, deviceAssetId, tenantId],
       );
     });
     return this.require(tenantId, deviceAssetId);

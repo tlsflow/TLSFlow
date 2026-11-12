@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyAuthorizationFilter } from '../../../common/pagination/pagination.js';
-import { AssetsController, compareUnifiedAssets, getAssetsRouteContracts, isObjectAllowed, matchesUnifiedAssetFilter, normalizeReadAuthorization, projectDeviceAsset, projectServiceAsset } from './assets.controller.js';
+import { AssetsController, compareUnifiedAssets, getAssetsRouteContracts, isObjectAllowed, matchesUnifiedAssetFilter, normalizeReadAuthorization, projectCloudAccountAsset, projectDeviceAsset, projectServiceAsset } from './assets.controller.js';
 
 test('统一资产投影为设备和云服务提供稳定 assetRef 与通用动作', () => {
   const device = projectDeviceAsset({
@@ -13,6 +13,27 @@ test('统一资产投影为设备和云服务提供稳定 assetRef 与通用动�
   assert.deepEqual(cloud.assetRef, { rootType: 'SERVICE_ASSET', id: 'cloud-1' });
   assert.deepEqual(device.availableActions, ['VIEW', 'EDIT', 'DELETE']);
   assert.deepEqual(cloud.availableActions, ['VIEW', 'EDIT', 'DELETE']);
+});
+
+test('云账号投影进入统一资产中心并保留 Gateway 连接引用', () => {
+  const cloudAccount = projectCloudAccountAsset({
+    id: 'account-1',
+    tenantId: 'tenant-1',
+    assetKind: 'cloud.account',
+    providerKey: 'cloud.test',
+    displayName: '测试云账号',
+    credentialRef: 'credential://account-1',
+    scope: { endpoint: 'https://[2001:db8::1]:8443/api' },
+    status: 'ACTIVE',
+    metadata: { gatewayId: 'gateway-1' },
+    createdAt: '2026-09-19T00:00:00.000Z',
+    updatedAt: '2026-09-19T00:00:00.000Z',
+    version: 1,
+  }, true);
+  assert.deepEqual(cloudAccount.assetRef, { rootType: 'CLOUD_ACCOUNT', id: 'account-1' });
+  assert.equal(cloudAccount.gatewayId, 'gateway-1');
+  assert.equal(cloudAccount.managementAddress, 'https://[2001:db8::1]:8443/api');
+  assert.deepEqual(cloudAccount.availableActions, ['VIEW', 'EDIT', 'DELETE']);
 });
 
 test('统一资产筛选和排序不依赖前端拼表', () => {

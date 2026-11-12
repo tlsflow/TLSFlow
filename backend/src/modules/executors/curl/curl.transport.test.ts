@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { promises as fs } from 'node:fs';
 import { createServer as createHttpsServer } from 'node:https';
+import net from 'node:net';
 import { describe, it } from 'node:test';
+import os from 'node:os';
+import path from 'node:path';
 import type { TLSSocket } from 'node:tls';
+import { NodeOutboundHttpClient } from '../../../common/http/outbound-http-client.js';
+import { GATEWAY_RELAY_PROTOCOL, loadOrCreateGatewayRelayIdentity, type GatewayRelayIdentity } from '../../gateway-agents/gateway-relay.js';
 import { CurlExecutor } from './curl.executor.js';
 import { NodeCurlHttpClient, type CurlHttpClient, type CurlHttpClientRequest, type CurlHttpClientResponse } from './curl.http-client.js';
 import { StaticCurlSecretResolver } from './curl.secret-resolver.js';
@@ -217,6 +224,56 @@ describe('spec017 CURL 真实传输闭环', () => {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
   });
+
+  it('NodeCurlHttpClient 和 NodeOutboundHttpClient 均可经 Gateway Relay 访问 HTTPS', async () => {
+    const identityDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gcac-relay-http-'));
+    const identity = await loadOrCreateGatewayRelayIdentity(identityDir);
+    const target = createHttpsServer({ key: PRIVATE_KEY_PEM, cert: CERT_PEM }, (_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json', connection: 'close' });
+      response.end(JSON.stringify({ via: 'relay' }));
+    });
+    await new Promise<void>((resolve) => target.listen(0, '127.0.0.1', resolve));
+    const targetPort = (target.address() as { port: number }).port;
+    const relay = await startHttpsRelayGateway(identity, targetPort);
+    const route = {
+      gatewayHost: '127.0.0.1',
+      gatewayPort: relay.port,
+      targetHost: 'example.com',
+      targetPort,
+      allowedTargets: ['example.com'],
+      allowedPorts: [targetPort],
+      authorizationExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      identity,
+    };
+
+    try {
+      const curlResponse = await new NodeCurlHttpClient().send({
+        url: `https://example.com:${targetPort}/curl-relay`,
+        method: 'GET',
+        headers: {},
+        timeoutMs: 5_000,
+        tls: { verify: true, ca: CERT_PEM, servername: 'example.com' },
+        relay: route,
+      });
+      assert.equal(curlResponse.statusCode, 200);
+      assert.deepEqual(curlResponse.bodyJson, { via: 'relay' });
+
+      const outboundResponse = await new NodeOutboundHttpClient().request({
+        url: `https://example.com:${targetPort}/plugin-relay`,
+        method: 'GET',
+        headers: {},
+        timeoutMs: 5_000,
+        maxResponseBytes: 64 * 1024,
+        tls: { ca: CERT_PEM, servername: 'example.com' },
+        relay: route,
+      });
+      assert.equal(outboundResponse.statusCode, 200);
+      assert.deepEqual(outboundResponse.body, { via: 'relay' });
+    } finally {
+      await relay.close();
+      await new Promise<void>((resolve, reject) => target.close((error) => error ? reject(error) : resolve()));
+    }
+  });
 });
 
 class RecordingHttpClient implements CurlHttpClient {
@@ -230,4 +287,63 @@ class RecordingHttpClient implements CurlHttpClient {
       body: { ok: true },
     };
   }
+}
+
+interface RelayTestHandle {
+  port: number;
+  close(): Promise<void>;
+}
+
+/** 测试用 Relay：只负责协议握手，握手后把字节转发到本地 HTTPS 服务。 */
+async function startHttpsRelayGateway(identity: GatewayRelayIdentity, targetPort: number): Promise<RelayTestHandle> {
+  const publicKey = crypto.createPublicKey(identity.privateKeyPem);
+  const connections = new Set<net.Socket>();
+  const server = net.createServer((clientSocket) => {
+    connections.add(clientSocket);
+    clientSocket.once('close', () => connections.delete(clientSocket));
+    clientSocket.on('error', () => undefined);
+    const challenge = crypto.randomBytes(32).toString('hex');
+    clientSocket.write(`${JSON.stringify({ v: GATEWAY_RELAY_PROTOCOL, challenge, session: 'http-relay-test' })}\n`);
+    let buffer = Buffer.alloc(0);
+    clientSocket.on('data', (chunk: Buffer) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      const newline = buffer.indexOf('\n');
+      if (newline < 0) return;
+      const line = buffer.subarray(0, newline).toString('utf8').trim();
+      const rest = buffer.subarray(newline + 1);
+      buffer = Buffer.alloc(0);
+      try {
+        const request = JSON.parse(line) as { v?: string; sig?: string; host?: string; port?: number };
+        const signed = Buffer.from(`${challenge}:${request.host ?? ''}:${request.port ?? 0}`, 'utf8');
+        const valid = request.v === GATEWAY_RELAY_PROTOCOL
+          && request.host === 'example.com'
+          && request.port === targetPort
+          && typeof request.sig === 'string'
+          && crypto.verify(null, signed, publicKey, Buffer.from(request.sig, 'hex'));
+        if (!valid) {
+          clientSocket.end(`${JSON.stringify({ ok: false, error: 'AUTH_FAILED', message: '测试 Relay 认证失败' })}\n`);
+          return;
+        }
+        const upstream = net.connect({ host: '127.0.0.1', port: targetPort }, () => {
+          clientSocket.write(`${JSON.stringify({ ok: true })}\n`);
+          clientSocket.removeAllListeners('data');
+          if (rest.length > 0) clientSocket.unshift(rest);
+          clientSocket.pipe(upstream);
+          upstream.pipe(clientSocket);
+        });
+        upstream.on('error', () => clientSocket.destroy());
+        clientSocket.on('close', () => upstream.destroy());
+      } catch {
+        clientSocket.destroy();
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    port: (server.address() as { port: number }).port,
+    close: () => new Promise<void>((resolve, reject) => {
+      for (const socket of connections) socket.destroy();
+      server.close((error) => error ? reject(error) : resolve());
+    }),
+  };
 }

@@ -221,6 +221,7 @@ test('Provider 厂商旁路全部移除，OpenAPI 暴露固定连接、发现和
     assert.equal(app.router.match(method, path), undefined, `${method} ${path} 仍被 Router 注册`);
   }
   for (const [method, path] of [
+    ['POST', '/api/v1/cloud-account-assets/caa_removed/connection'],
     ['POST', '/api/v1/cloud-account-assets/caa_removed/connection-test'],
     ['POST', '/api/v1/cloud-account-assets/caa_removed/discover'],
     ['GET', '/api/v1/cloud-account-assets/caa_removed/resources'],
@@ -239,6 +240,7 @@ test('Provider 厂商旁路全部移除，OpenAPI 暴露固定连接、发现和
     'GET /api/v1/cloud-account-onboarding/recipes',
     'PATCH /api/v1/cloud-account-assets',
     'POST /api/v1/cloud-account-assets',
+    'POST /api/v1/cloud-account-assets/:id/connection',
     'POST /api/v1/cloud-account-assets/:id/connection-test',
     'POST /api/v1/cloud-account-assets/:id/discover',
     'POST /api/v1/cloud-account-assets/delete',
@@ -255,6 +257,7 @@ test('Provider 厂商旁路全部移除，OpenAPI 暴露固定连接、发现和
     || /^\/api\/v1\/cloud-account-assets\/[^/]+\/execute(?:-task)?$/.test(path)
     || path.includes('/cloud-account-assets/{id}/actions/{action}')));
   assert.ok(openApiPaths.includes('/api/v1/cloud-account-assets/:id/connection-test'));
+  assert.ok(openApiPaths.includes('/api/v1/cloud-account-assets/:id/connection'));
   assert.ok(openApiPaths.includes('/api/v1/cloud-account-assets/:id/discover'));
   assert.ok(openApiPaths.includes('/api/v1/cloud-account-assets/:id/resources'));
   assert.ok(openApiPaths.includes('/api/v1/service-assets/:id/discover'));

@@ -1,3 +1,5 @@
+import type { NetworkRoute } from '../../../../common/http/network-route.js';
+
 /**
  * Runner IPC 只承载一个已经冻结的 plugin.action。
  * Workflow、rollback、checkpoint 和全局变量属于 DSL Runtime，绝不能进入此协议。
@@ -118,6 +120,7 @@ export interface PluginRunnerExecute extends PluginRunnerMessageBase, PluginActi
   grantRefs: string[];
   idempotencyKey: string;
   input: Record<string, unknown>;
+  networkRoute?: NetworkRoute;
   deadlineAt: string;
 }
 
@@ -145,6 +148,7 @@ export interface PluginRunnerHostCall extends PluginRunnerMessageBase, PluginAct
   executionStepId: string;
   method: string;
   input: Record<string, unknown>;
+  networkRoute?: NetworkRoute;
   grantRefs: string[];
   idempotencyKey: string;
   deadlineAt: string;

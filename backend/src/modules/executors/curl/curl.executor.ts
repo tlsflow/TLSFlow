@@ -7,6 +7,7 @@ import { NodeCurlHttpClient, type CurlHttpClient } from './curl.http-client.js';
 import type { CurlSecretResolver, CurlSecretResolverContext } from './curl.secret-resolver.js';
 import { CookieSessionStore, type CookieJar } from './cookie-session.js';
 import type { CertificateArtifactStore } from '../../certificates/artifacts/certificate-artifact-store.js';
+import type { NetworkRoute, NetworkRouteResolver, OutboundHttpRelayRoute } from '../../../common/http/network-route.js';
 
 export interface HttpSecretValue {
   value?: string;
@@ -158,6 +159,7 @@ interface PreparedRequest {
   artifactLogLines: string[];
   cookieJar?: CookieJar;
   cookieSessionRef?: string;
+  relay?: OutboundHttpRelayRoute;
 }
 
 interface AttemptOutcome {
@@ -178,6 +180,7 @@ export interface CurlExecutorOptions {
   executionGrantService?: CurlSecretResolverContext['executionGrantService'];
   cookieSessionStore?: CookieSessionStore;
   artifactStore?: Pick<CertificateArtifactStore, 'get'>;
+  networkRouteResolver?: NetworkRouteResolver;
 }
 
 export class CurlExecutor implements Executor {
@@ -214,6 +217,7 @@ export class CurlExecutor implements Executor {
       executionGrantService: this.options.executionGrantService,
       cookieSessionStore: this.cookieSessionStore,
       cookieSessionRef: request.template.cookieSessionRef,
+      ...(input.networkRoute ? { networkRoute: input.networkRoute } : {}),
     });
     return result.success
       ? { success: true, detail: result as unknown as Record<string, unknown> }
@@ -232,6 +236,7 @@ export class CurlExecutor implements Executor {
     validateRequest(request, true);
     await validateTlsBypassAuthorization(request, context);
     await validateCookieSessionAuthorization(request, context);
+    await this.resolveNetworkRoute(context);
   }
 
   private async executeWithRuntimeResponse(request: CurlExecutionRequest, forceDryRun: boolean, context: CurlSecretResolverContext): Promise<CurlWorkflowExecutionResult> {
@@ -247,6 +252,7 @@ export class CurlExecutor implements Executor {
       ...context,
       cookieSessionStore: context.cookieSessionStore ?? this.cookieSessionStore,
     }, this.options.artifactStore);
+    prepared.relay = await this.resolveNetworkRoute(context);
     if (dryRun) return { result: baseResult(prepared.rendered, ['request:dry_run'], 0) };
 
     this.executed.add(request.idempotencyKey);
@@ -288,6 +294,14 @@ export class CurlExecutor implements Executor {
     }
 
     return { result: last ?? baseResult(prepared.rendered, ['request:not_started'], 0) };
+  }
+
+  private async resolveNetworkRoute(context: CurlSecretResolverContext): Promise<OutboundHttpRelayRoute | undefined> {
+    if (!context.networkRoute) return undefined;
+    if (!this.options.networkRouteResolver) {
+      throw new AppError('AUTH_FORBIDDEN', 'Gateway 网络路由解析器未装配');
+    }
+    return this.options.networkRouteResolver.resolve(context.tenantId, context.networkRoute);
   }
 
   getRequiredCapabilities(): string[] {
@@ -790,16 +804,17 @@ async function sendHttpRequest(prepared: PreparedRequest, httpClient: CurlHttpCl
       headers: prepared.headers,
       body: prepared.body,
       timeoutMs: prepared.timeoutMs,
-      ...(prepared.tls ? {
+          ...(prepared.tls ? {
         tls: {
           verify: prepared.tlsVerify,
           ca: prepared.tls.ca,
           cert: prepared.tls.cert,
           key: prepared.tls.key,
-          servername: prepared.tls.servername,
-        },
-      } : {}),
-    });
+              servername: prepared.tls.servername,
+            },
+          } : {}),
+          ...(prepared.relay ? { relay: prepared.relay } : {}),
+        });
     const normalized = normalizeResponse(response);
     return { response: normalized, retryable: shouldRetryStatus(normalized.statusCode, normalizeRetryPolicy(undefined, prepared.method)) };
   } catch (error) {

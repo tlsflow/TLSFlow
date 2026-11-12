@@ -362,9 +362,9 @@ function buildDeviceListSql(query: ManagedDeviceListQuery, parameters: unknown[]
              document.payload->'descriptor'->>'linuxDistribution' as agent_linux_distribution,
              document.payload->'descriptor'->'capabilities' as agent_capabilities,
              coalesce(
-               nullif(session_route.gateway_id, ''),
                nullif(document.payload->'descriptor'->>'gatewayId', ''),
-               route.gateway_id
+               route.gateway_id,
+               nullif(session_route.gateway_id, '')
              ) as agent_gateway_id,
              document.payload->'gateway'->>'lastHeartbeatAt' as agent_gateway_last_contact
         from pg_documents document
@@ -606,7 +606,10 @@ function buildDeviceListSql(query: ManagedDeviceListQuery, parameters: unknown[]
              liveness.created_at as liveness_signal_created_at,
              liveness.updated_at as liveness_signal_updated_at,
              device.service_asset_id,
-             coalesce(nullif(device.gateway_id, ''), agent.agent_gateway_id) as device_gateway_id,
+             case when host.agent_id is not null
+               then agent.agent_gateway_id
+               else coalesce(nullif(device.gateway_id, ''), agent.agent_gateway_id)
+             end as device_gateway_id,
              device.device_family,
              device.management_port,
              device.auth_mode,
@@ -867,12 +870,19 @@ const DEVICE_DETAIL_SQL = `
     host.management_mode, host.status as host_status, host.last_discovered_at, host.updated_at, host.agent_id,
     agent.payload as agent_payload, snapshot.payload as agent_capability_payload, heartbeat.received_at as agent_last_heartbeat_at,
     coalesce(liveness.signals, '[]'::jsonb) as liveness_signals, device.service_asset_id as device_asset_id,
-    coalesce(
-      nullif(device.gateway_id, ''),
-      nullif(install_session_route.gateway_id, ''),
-      nullif(agent.payload #>> '{descriptor,gatewayId}', ''),
-      gateway_route.gateway_id
-    ) as device_gateway_id,
+    case when host.agent_id is not null
+      then coalesce(
+        nullif(agent.payload #>> '{descriptor,gatewayId}', ''),
+        gateway_route.gateway_id,
+        nullif(install_session_route.gateway_id, '')
+      )
+      else coalesce(
+        nullif(device.gateway_id, ''),
+        nullif(install_session_route.gateway_id, ''),
+        nullif(agent.payload #>> '{descriptor,gatewayId}', ''),
+        gateway_route.gateway_id
+      )
+    end as device_gateway_id,
     device.device_family, device.management_port, device.auth_mode, device.tls_verify, device.product_name,
     device.product_family, device.software_version, device.software_build, device.support_tier, device.capability_profile,
     device.metadata as device_metadata, device.plugin_version_id, plugin_version.plugin_version as control_version,

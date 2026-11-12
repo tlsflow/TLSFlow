@@ -12,6 +12,7 @@ import { PluginRunnerHostApiRequestGate, type HostApiRequestAdmission, type Host
 import type { PluginRunnerHostApiHandler, PluginRunnerHostCallContext } from './plugin-runner-client.js';
 import type { CookieSessionStore } from '../../executors/curl/cookie-session.js';
 import { parseSecretRef } from '../../secrets/secret-ref.js';
+import type { NetworkRouteResolver } from '../../../common/http/network-route.js';
 
 export interface PluginRunnerHostApiDependencies {
   security: Pick<SecurityServices, 'audit' | 'grants' | 'secrets'> & { secrets: Pick<SecurityServices['secrets'], 'resolveForExecution' | 'getMetadata'> };
@@ -25,6 +26,8 @@ export interface PluginRunnerHostApiDependencies {
   serviceAssets?: Pick<AssetsApplicationService, 'getServiceAsset' | 'listServiceAssets'>;
   /** 生产必须注入不跟随重定向的通用 HTTPS 客户端。 */
   httpClient?: Pick<OutboundHttpClient, 'request'>;
+  /** Gateway 逻辑路由解析器；缺失时携带 Gateway 路由的请求必须失败关闭。 */
+  networkRouteResolver?: NetworkRouteResolver;
   cookieSessionStore?: CookieSessionStore;
 }
 
@@ -359,6 +362,12 @@ async function requestHttp(
   if (body !== undefined && Buffer.byteLength(body, 'utf8') > 1024 * 1024) {
     throw new AppError('PLUGIN_HOST_CALL_DENIED', 'HTTP 请求体超过大小上限');
   }
+  const relay = context.networkRoute
+    ? await dependencies.networkRouteResolver?.resolve(context.tenantId, context.networkRoute)
+    : undefined;
+  if (context.networkRoute && !relay) {
+    throw new AppError('PLUGIN_HOST_CALL_DENIED', 'Gateway 网络路由解析器未装配');
+  }
   const request: OutboundHttpRequest = {
     url,
     method: method as OutboundHttpRequest['method'],
@@ -366,6 +375,7 @@ async function requestHttp(
     ...(body !== undefined ? { body } : {}),
     timeoutMs: Math.min(context.timeoutMs, definition.timeoutMs),
     maxResponseBytes: definition.maxOutputBytes,
+    ...(relay ? { relay } : {}),
   };
   const response = await dependencies.httpClient.request(request);
   const cookieRedactionValues = cookieJar ? collectCookieHeaderValues(response.setCookie) : [];

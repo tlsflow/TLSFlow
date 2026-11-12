@@ -1,4 +1,5 @@
 import { AppError } from '../../../common/errors/app-error.js';
+import { structuredLogger } from '../../../common/logging/structured-logger.js';
 import { newId } from '../../../shared/id.js';
 import type {
   CloudAccountAsset,
@@ -8,6 +9,7 @@ import type {
 import { stableScopeHash } from '../domain/provider-shared.js';
 import type { DatabasePort } from '../../../database/database-port.js';
 import type { ApplicationExecutionCompatibilityService } from '../../assets/application/application-execution-compatibility.service.js';
+import type { GatewaysRepository } from '../../gateways/repository/gateways.repository.js';
 import {
   assertSameRequest,
   findIdempotencyRecord,
@@ -32,9 +34,16 @@ export interface CloudAccountAssetBindingProvisionerContract {
   ): Promise<unknown>;
 }
 
+/** 云账号连接预检的最小依赖，避免资产服务反向依赖 Provider 控制器。 */
+export interface CloudAccountConnectionTestPort {
+  execute(tenantId: string, assetId: string, operation: 'connection-test'): Promise<unknown>;
+}
+
 export class CloudAccountAssetsApplicationService {
   private bindingProvisioner?: CloudAccountAssetBindingProvisionerContract;
   private executionCompatibility?: Pick<ApplicationExecutionCompatibilityService, 'recheckCloudAccountAsset'>;
+  private connectionTest?: CloudAccountConnectionTestPort;
+  private gateways?: Pick<GatewaysRepository, 'getGateway'>;
 
   constructor(
     private readonly db: DatabasePort,
@@ -47,6 +56,88 @@ export class CloudAccountAssetsApplicationService {
 
   setApplicationExecutionCompatibilityService(service?: Pick<ApplicationExecutionCompatibilityService, 'recheckCloudAccountAsset'>): void {
     this.executionCompatibility = service;
+  }
+
+  /** 中文说明：连接切换必须复用云账号原有的 connection-test 能力。 */
+  setConnectionTestService(service?: CloudAccountConnectionTestPort): void {
+    this.connectionTest = service;
+  }
+
+  /** 中文说明：Gateway 状态由统一 Gateway 仓储校验，不能信任浏览器传入的 ID。 */
+  setGatewaysRepository(repository?: Pick<GatewaysRepository, 'getGateway'>): void {
+    this.gateways = repository;
+  }
+
+  /**
+   * 切换云账号的执行网络，并立即使用同一 Provider 插件做连接预检。
+   * 预检失败时恢复完整旧 metadata，避免只恢复 gatewayId 而遗留候选配置。
+   */
+  async switchConnection(tenantId: string, id: string, gatewayId?: string): Promise<Record<string, unknown>> {
+    const current = await this.get(tenantId, id);
+    const normalizedGatewayId = gatewayId?.trim() || undefined;
+    await this.assertGatewayAvailable(tenantId, normalizedGatewayId);
+    const previousGatewayId = readGatewayId(current.metadata);
+    if (previousGatewayId === normalizedGatewayId) {
+      return { success: true, assetId: id, gatewayId: normalizedGatewayId, previousGatewayId, status: 'unchanged' };
+    }
+
+    const nextMetadata = { ...(current.metadata ?? {}) };
+    if (normalizedGatewayId) nextMetadata.gatewayId = normalizedGatewayId;
+    else delete nextMetadata.gatewayId;
+    const updated = await this.update(tenantId, id, {
+      expectedVersion: current.version,
+      metadata: nextMetadata,
+    });
+
+    try {
+      if (!this.connectionTest) throw new AppError('SYSTEM_INTERNAL_ERROR', '云账号连接预检服务未接入');
+      await this.connectionTest.execute(tenantId, id, 'connection-test');
+    } catch (cause) {
+      try {
+        await this.update(tenantId, id, {
+          expectedVersion: updated.version,
+          metadata: { ...(current.metadata ?? {}) },
+        });
+      } catch (rollbackError) {
+        structuredLogger.error('云账号连接切换失败且回滚失败', {
+          assetId: id,
+          previousGatewayId,
+          requestedGatewayId: normalizedGatewayId,
+          rollbackError: rollbackError instanceof Error ? rollbackError.message : String(rollbackError),
+        }, { tenantId, module: 'providers', resourceType: 'cloud_account_asset', resourceId: id });
+      }
+      if (cause instanceof AppError) {
+        throw new AppError(cause.errorCode, '云账号连接切换预检失败，已恢复到上一个正常连接', {
+          ...(cause.details && typeof cause.details === 'object' && !Array.isArray(cause.details) ? cause.details as Record<string, unknown> : {}),
+          assetId: id,
+          previousGatewayId,
+          requestedGatewayId: normalizedGatewayId,
+          restored: true,
+        });
+      }
+      throw new AppError('EXECUTION_TARGET_UNAVAILABLE', '云账号连接切换预检失败，已恢复到上一个正常连接', {
+        assetId: id,
+        previousGatewayId,
+        requestedGatewayId: normalizedGatewayId,
+        restored: true,
+        cause: cause instanceof Error ? cause.message : String(cause),
+      });
+    }
+    return {
+      success: true,
+      assetId: id,
+      gatewayId: normalizedGatewayId,
+      previousGatewayId,
+      status: 'applied',
+    };
+  }
+
+  private async assertGatewayAvailable(tenantId: string, gatewayId?: string): Promise<void> {
+    if (!gatewayId || !this.gateways?.getGateway) return;
+    const gateway = await this.gateways.getGateway(tenantId, gatewayId);
+    if (!gateway || gateway.status !== 'online') {
+      throw new AppError('VALIDATION_FAILED', '所选 Gateway 不存在或未在线', { gatewayId });
+    }
   }
 
   async create(tenantId: string, input: CreateCloudAccountAssetInput): Promise<CloudAccountAsset> {
@@ -369,6 +460,11 @@ function validateCredentialRef(value: string): void {
   if (!value.trim().startsWith('credential://')) {
     throw new AppError('VALIDATION_FAILED', '云账号凭据必须使用 CredentialRef', { field: 'credentialRef' });
   }
+}
+
+function readGatewayId(metadata: Record<string, unknown> | undefined): string | undefined {
+  const value = metadata?.gatewayId;
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
 function normalizeRequiredString(value: unknown, field: string): string {

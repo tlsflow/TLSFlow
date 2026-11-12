@@ -24,6 +24,7 @@ import type { WorkflowTemplatesApplicationService } from '../workflow-templates/
 import type { WorkflowRunResult } from '../workflow-templates/dto/workflow-templates.dto.js';
 import { AppError } from '../../common/errors/app-error.js';
 import { CredentialsRepository } from '../credentials/repository/credentials.repository.js';
+import { listAssetGatewayRoutes } from '../gateway-agents/asset-gateway-routes.js';
 
 test('Agent 注册自动创建设备主记录并兼容 Windows Server 2008 R2', async () => {
   const database = new PgliteDatabase();
@@ -186,6 +187,81 @@ test('Agent 资产列表从安装会话或代理路由恢复 Gateway 中转标�
   const byName = new Map(result.items.map((item) => [item.displayName, item]));
   assert.equal(byName.get('session-gateway-host')?.gatewayId, 'gw-from-install-session');
   assert.equal(byName.get('route-gateway-host')?.gatewayId, 'gw-from-route');
+});
+
+test('Agent 当前连接方式优先于设备资产中的历史 Gateway', async () => {
+  const database = new PgliteDatabase();
+  await runMigrations(database, 'src/database/migrations');
+  const agents = new AgentsApplicationService(new PgAgentsRepository(database));
+  const tenantId = 'tenant_agent_current_gateway_precedence';
+
+  const agent = await agents.register(tenantId, {
+    agentKey: 'agent-current-gateway',
+    machineId: 'machine-current-gateway',
+    hostname: 'current-gateway-host',
+    version: '0.1.39',
+    osType: 'linux',
+    gatewayId: 'gw-current',
+  }, 'request_current_gateway');
+  await database.query(
+    `update pg_device_assets
+        set gateway_id = $2
+      where tenant_id = $1 and host_id = (select id from pg_hosts where tenant_id = $1 and agent_id = $3)`,
+    [tenantId, 'gw-stale', agent.id],
+  );
+
+  const repository = new PgDevicesRepository(database);
+  const list = await repository.list(tenantId, {
+    page: 1,
+    pageSize: 20,
+    filter: {},
+    sort: { field: 'displayName', direction: 'asc' },
+  });
+  assert.equal(list.items[0]?.gatewayId, 'gw-current');
+
+  const detail = await repository.get(tenantId, list.items[0]!.id);
+  assert.equal(detail?.gatewayId, 'gw-current');
+
+  // 旧版本可能在同一 Agent Host 下留下设备资产 Gateway；Agent 切回直连后，
+  // 该字段不能再污染 Agent 详情或 Relay 路由投影。
+  const host = await database.query<{ id: string }>(
+    `select id from pg_hosts where tenant_id = $1 and agent_id = $2`,
+    [tenantId, agent.id],
+  );
+  const hostId = host.rows[0]!.id;
+  const serviceAssetId = 'stale-agent-device-asset';
+  const now = new Date().toISOString();
+  await database.query(
+    `insert into pg_service_assets (
+       id, tenant_id, address, address_type, port, protocol, display_name, discovery_source,
+       host_id, status, tags, metadata, asset_kind, created_at, updated_at, version
+     ) values ($1, $2, '10.255.0.127', 'IPV4', 443, 'HTTPS', '历史设备资产', 'MANUAL',
+       $3, 'UNKNOWN', '[]'::jsonb, '{}'::jsonb, 'DEVICE', $4, $4, 1)`,
+    [serviceAssetId, tenantId, hostId, now],
+  );
+  await database.query(
+    `insert into pg_device_assets (
+       service_asset_id, tenant_id, host_id, device_family, management_port,
+       auth_mode, tls_verify, gateway_id, support_tier, capability_profile,
+       created_at, updated_at, version
+     ) values ($1, $2, $3, 'legacy.device', 443, 'AUTO', true, 'gw-stale',
+       'READ_ONLY', '{}'::jsonb, $4, $4, 1)`,
+    [serviceAssetId, tenantId, hostId, now],
+  );
+  const directDescriptor = { ...agent.descriptor, gatewayId: undefined, gatewayProxyUrl: undefined };
+  await new PgAgentsRepository(database).updateRegistration(agent.id, { descriptor: directDescriptor });
+
+  const directList = await repository.list(tenantId, {
+    page: 1,
+    pageSize: 20,
+    filter: {},
+    sort: { field: 'displayName', direction: 'asc' },
+  });
+  const directAgent = directList.items.find((item) => item.id === agent.id);
+  assert.equal(directAgent?.gatewayId, undefined);
+  const directDetail = await repository.get(tenantId, agent.id);
+  assert.equal(directDetail?.gatewayId, undefined);
+  assert.deepEqual(await listAssetGatewayRoutes(database, tenantId), []);
 });
 
 test('Agent 重装按 enrollmentToken 复用稳定身份并迁移或清理 Gateway 路由', async () => {

@@ -44,6 +44,7 @@ export class ProvidersController {
     router.post('/api/v1/cloud-account-assets', '创建云账号资产', tags, (request) => this.createCloudAccount(request));
     router.patch('/api/v1/cloud-account-assets', '更新云账号资产', tags, (request) => this.updateCloudAccount(request));
     router.post('/api/v1/cloud-account-assets/delete', '删除云账号资产', tags, (request) => this.deleteCloudAccount(request));
+    router.post('/api/v1/cloud-account-assets/:id/connection', '切换云账号连接方式', tags, (request) => this.switchCloudAccountConnection(request));
     router.post('/api/v1/cloud-account-assets/:id/connection-test', '测试云账号连接', tags, (request) => this.runCloudAccountAction(request, 'connection-test'));
     router.post('/api/v1/cloud-account-assets/:id/discover', '发现云账号资源', tags, (request) => this.runCloudAccountAction(request, 'discover'));
     router.post('/api/v1/service-assets/:id/discover', '重新发现云服务资产资源', tags, (request) => this.runServiceAssetDiscovery(request));
@@ -181,6 +182,18 @@ export class ProvidersController {
     return this.discovery.execute(security.tenantId, assetId, operation);
   }
 
+  private async switchCloudAccountConnection(request: HttpRequest) {
+    const security = requireRouteSecurity(request, this.security);
+    const id = request.path.match(/^\/api\/v1\/cloud-account-assets\/([^/]+)\/connection$/)?.[1];
+    if (!id) throw new AppError('VALIDATION_FAILED', '云账号连接路径无效');
+    const assetId = decodeURIComponent(id);
+    const body = validateObject(request.body, { gatewayId: { type: 'string' } });
+    await assertRouteAction(security, 'cloud_account_asset.control', 'cloud_account_asset', { resourceId: assetId });
+    await assertRouteObjectAccess(security, 'control', { objectType: 'cloud_account_asset', objectId: assetId, tenantId: security.tenantId });
+    const gatewayId = body.gatewayId === undefined ? undefined : String(body.gatewayId).trim() || undefined;
+    return this.cloudAccounts.switchConnection(security.tenantId, assetId, gatewayId);
+  }
+
   private async runServiceAssetDiscovery(request: HttpRequest) {
     if (!this.discovery) throw new AppError('CAPABILITY_MISSING', '云账号发现服务未完成装配');
     const security = requireRouteSecurity(request, this.security);
@@ -213,6 +226,7 @@ export function getCloudAccountRouteContracts(): RouteContract[] {
     { method: 'POST', path: '/api/v1/cloud-account-assets', operationId: 'createCloudAccountAsset', summary: '创建云账号资产', tags, requestSchema: { type: 'object', required: ['displayName', 'providerKey', 'credentialRef'], additionalProperties: true }, responseSchema: { type: 'object', additionalProperties: true } },
     { method: 'PATCH', path: '/api/v1/cloud-account-assets', operationId: 'updateCloudAccountAsset', summary: '更新云账号资产', tags, requestSchema: { type: 'object', required: ['id', 'expectedVersion'], additionalProperties: false }, responseSchema: { type: 'object', additionalProperties: true } },
     { method: 'POST', path: '/api/v1/cloud-account-assets/delete', operationId: 'deleteCloudAccountAsset', summary: '删除云账号资产', tags, responseSchema: { type: 'object', additionalProperties: true } },
+    { method: 'POST', path: '/api/v1/cloud-account-assets/:id/connection', operationId: 'switchCloudAccountConnection', summary: '切换云账号连接方式并执行预检', tags, requestSchema: { type: 'object', additionalProperties: false, properties: { gatewayId: { type: 'string' } } }, responseSchema: { type: 'object', additionalProperties: true } },
     { method: 'POST', path: '/api/v1/cloud-account-assets/:id/connection-test', operationId: 'testCloudAccountConnection', summary: '测试云账号连接', tags, responseSchema: { type: 'object', additionalProperties: true } },
     { method: 'POST', path: '/api/v1/cloud-account-assets/:id/discover', operationId: 'discoverCloudAccountResources', summary: '发现云账号资源', tags, responseSchema: { type: 'object', additionalProperties: true } },
     { method: 'POST', path: '/api/v1/service-assets/:id/discover', operationId: 'discoverServiceAssetResources', summary: '重新发现云服务资产资源', tags, responseSchema: { type: 'object', additionalProperties: true } },

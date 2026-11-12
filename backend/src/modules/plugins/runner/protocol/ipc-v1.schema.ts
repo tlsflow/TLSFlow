@@ -10,6 +10,16 @@ const record: JsonSchema = { type: 'object', additionalProperties: true, maxProp
 const stringArray: JsonSchema = { type: 'array', items: nonEmptyString, maxItems: 200 };
 const grantRefs: JsonSchema = { type: 'array', items: identifier, maxItems: 100 };
 const hostGrantRefs: JsonSchema = { ...grantRefs, minItems: 1 };
+const networkRoute: JsonSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['mode', 'gatewayId', 'targetId'],
+  properties: {
+    mode: { const: 'GATEWAY' },
+    gatewayId: identifier,
+    targetId: identifier,
+  },
+};
 const protocolError: JsonSchema = {
   type: 'object', additionalProperties: false,
   required: ['code', 'message', 'retryable', 'mayBeUnknown', 'secretRedacted'],
@@ -71,7 +81,7 @@ const messageSchemas: Record<PluginRunnerMessageType, JsonSchema> = {
   }, ['pluginVersionId', 'accepted', 'pluginId', 'pluginVersion', 'runnerVersion', 'sdkVersion', 'capabilities', 'permissions', 'packageHash', 'resourceHash', 'manifestHash']),
   execute: messageSchema('execute', {
     ...actionBindingProperties, pluginVersionId: identifier, tenantId: identifier, executionId: identifier, executionStepId: identifier,
-    grantRefs, idempotencyKey: identifier, input: record, deadlineAt: dateTime,
+    grantRefs, idempotencyKey: identifier, input: record, networkRoute, deadlineAt: dateTime,
   }, ['pluginVersionId', 'tenantId', 'executionId', 'executionStepId', ...actionBindingRequired, 'grantRefs', 'idempotencyKey', 'input', 'deadlineAt']),
   execute_result: messageSchema('execute_result', {
     ...actionBindingProperties, pluginVersionId: identifier, tenantId: identifier, executionId: identifier, executionStepId: identifier,
@@ -81,7 +91,7 @@ const messageSchemas: Record<PluginRunnerMessageType, JsonSchema> = {
   host_call: messageSchema('host_call', {
     ...actionBindingProperties, pluginVersionId: identifier, tenantId: identifier, executionId: identifier, executionStepId: identifier,
     method: { enum: ['cloudService.get', 'artifact.grant.read', 'secret.grant.resolve', 'crypto.sign', 'crypto.hmac', 'crypto.public-identifier', 'http.request', 'execution.isCancelled', 'audit.append'] },
-    input: record, grantRefs: hostGrantRefs, idempotencyKey: identifier, deadlineAt: dateTime, timeoutMs: { type: 'integer', minimum: 1, maximum: 120000 },
+    input: record, networkRoute, grantRefs: hostGrantRefs, idempotencyKey: identifier, deadlineAt: dateTime, timeoutMs: { type: 'integer', minimum: 1, maximum: 120000 },
   }, ['pluginVersionId', 'tenantId', 'executionId', 'executionStepId', ...actionBindingRequired, 'method', 'input', 'grantRefs', 'idempotencyKey', 'deadlineAt', 'timeoutMs']),
   host_result: messageSchema('host_result', {
     ...actionBindingProperties, pluginVersionId: identifier, tenantId: identifier, executionId: identifier, executionStepId: identifier,

@@ -97,6 +97,7 @@ import {
   type PolicyAuthorityProcessClientV1,
 } from './modules/agents/security/policy-authority-process.js';
 import { createGatewayPersistenceRepositories, GatewaysApplicationService, GatewaysController, getGatewayRouteContracts, type GatewayPersistenceOptions } from './modules/gateways/index.js';
+import { GatewayRelayRouteResolver } from './modules/gateway-agents/gateway-relay-route-resolver.js';
 import { PluginPromotionService, PluginsController, getPluginsRouteContracts } from './modules/plugins/index.js';
 import { PluginWorkflowPublisherService } from './modules/plugins/application/plugin-workflow-publisher.service.js';
 import { PluginPackageResourcesService } from './modules/plugins/application/plugin-package-resources.service.js';
@@ -348,8 +349,9 @@ export function createApp(dependencies: AppDependencies = {}): App {
     internalCaService.getRepository(),
   );
   const gatewaysService = new GatewaysApplicationService(gatewayPersistence.gateways, gatewayPersistence.targetHistory);
+  const networkRouteResolver = new GatewayRelayRouteResolver(gatewaysService.getRepository());
   // Gateway 只通过独立 Relay Agent 提供 TCP 中继；控制面不再装配 GatewayTask 队列、结果 sink 或业务探测。
-  const livenessService = new LivenessApplicationService(appDb);
+  const livenessService = new LivenessApplicationService(appDb, networkRouteResolver);
   const assetsRepository = new PgAssetsRepository(appDb);
   // 中文说明：统一资产详情必须能读取云服务的 Site 绑定和项目证书库；只注入基础资产仓储会把云证书降级成“未绑定”。
   const assetsService = dependencies.assets ?? new AssetsApplicationService(
@@ -363,6 +365,7 @@ export function createApp(dependencies: AppDependencies = {}): App {
     undefined,
     certificateServices.certificates.getRepository(),
   );
+  assetsService.setGatewaysRepository(gatewaysService.getRepository());
   app.setResource('assetsService', assetsService);
   const licensingService = app.getResource<LicensingApplicationService>('licensingService');
   if (licensingService && 'setLicensingService' in assetsService && typeof assetsService.setLicensingService === 'function') {
@@ -438,6 +441,7 @@ export function createApp(dependencies: AppDependencies = {}): App {
   app.setResource('cookieSessionStore', cookieSessionStore);
   const workflowRecoveryService = new WorkflowRecoveryLedgerService(appDb);
   const cloudAccountAssetsService = new CloudAccountAssetsApplicationService(appDb);
+  cloudAccountAssetsService.setGatewaysRepository(gatewaysService.getRepository());
   const pluginRunnerSupervisor = pluginRunnerConfig
     ? new PluginRunnerSupervisor({ maxRestarts: 3 })
     : undefined;
@@ -453,6 +457,7 @@ export function createApp(dependencies: AppDependencies = {}): App {
       cloudServices: cloudAccountAssetsService,
       serviceAssets: assetsService,
       httpClient: new NodeOutboundHttpClient(),
+      networkRouteResolver,
       cookieSessionStore,
     })
     : undefined;
@@ -565,6 +570,7 @@ export function createApp(dependencies: AppDependencies = {}): App {
     executionGrantService: security.grants,
     cookieSessionStore,
     artifactStore: pluginArtifactStore,
+    networkRouteResolver,
   });
   const workflowStepSshExecutor = new SSHExecutor({
     secretResolver: new SecretServiceSshResolver(security.secrets),
@@ -624,6 +630,7 @@ export function createApp(dependencies: AppDependencies = {}): App {
     executionGrants: security.grants,
     secrets: security.secrets,
   });
+  cloudAccountAssetsService.setConnectionTestService(cloudAccountDiscoveryService);
   assetsService.setCloudServiceDiscoveryService(cloudAccountDiscoveryService);
   new ProvidersController(cloudAccountAssetsService, cloudAccountDiscoveryService, security, unifiedPluginsService).register(app.router);
   const directWorkflowOnboarding = new PublishedDirectWorkflowOnboardingAdapter(
@@ -650,6 +657,7 @@ export function createApp(dependencies: AppDependencies = {}): App {
     standardDeviceDiscoveryProjector,
     undefined,
     pluginResourceOnboarding,
+    gatewaysService.getRepository(),
   );
   const credentialHealthService = new CredentialHealthService(
     new CredentialHealthRepository(appDb),
@@ -857,6 +865,7 @@ export function createApp(dependencies: AppDependencies = {}): App {
     pluginRunner: pluginRunnerDependencies,
     cookieSessionStore,
     artifactStore: pluginArtifactStore,
+    networkRouteResolver,
   });
   if (pluginRunnerSupervisor && pluginRunnerHostApiHandler) {
     app.setResource('pluginRunnerSupervisor', pluginRunnerSupervisor);
@@ -1330,6 +1339,7 @@ export function createApp(dependencies: AppDependencies = {}): App {
     devicesService,
     deviceAssetsService,
     agentsService,
+    cloudAccountAssetsService,
   ).register(app.router);
   const applicationCertificateSupplyService = new ApplicationCertificateSupplyApplicationService(
     new ApplicationCertificateSupplyRepository(appDb),

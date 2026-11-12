@@ -17,6 +17,8 @@ import type { DevicesApplicationService } from '../../devices/application/device
 import type { ManagedDeviceSummaryDto } from '../../devices/dto/devices.dto.js';
 import type { DeviceAssetsApplicationService } from '../../device-assets/application/device-assets.application-service.js';
 import type { AgentsApplicationService } from '../../agents/application/agents.application-service.js';
+import type { CloudAccountAssetsApplicationService } from '../../providers/application/cloud-account-assets.application-service.js';
+import type { CloudAccountAsset } from '../../providers/dto/providers.dto.js';
 import { AssetsApplicationService } from '../application/assets.application-service.js';
 import { ApplicationAssetExecutionService, type SaveStandaloneWorkflowExecutionInput } from '../application/application-asset-execution.service.js';
 import type { ApplicationExecutionCompatibilityService } from '../application/application-execution-compatibility.service.js';
@@ -52,12 +54,14 @@ export class AssetsController {
     private readonly devices?: DevicesApplicationService,
     private readonly deviceAssets?: DeviceAssetsApplicationService,
     private readonly agents?: AgentsApplicationService,
+    private readonly cloudAccounts?: CloudAccountAssetsApplicationService,
   ) {}
 
   register(router: Router): void {
     // 统一资产入口由服务端完成设备与云服务投影；应用入口严格只返回 APPLICATION。
     router.get('/api/v1/assets', '查询统一资产列表', tags, (request) => this.listUnifiedAssets(request));
     router.get('/api/v1/assets/detail', '查询统一资产详情', tags, (request) => this.getUnifiedAssetDetail(request));
+    router.post('/api/v1/assets/connection', '切换统一资产连接方式', tags, (request) => this.switchConnection(request));
     router.post('/api/v1/assets/actions', '执行统一资产动作', tags, (request) => this.executeUnifiedAssetAction(request));
     router.get('/api/v1/applications', '查询应用列表', tags, (request) => this.listServiceAssets(request, 'APPLICATION'));
     router.get('/api/v1/applications/edit-detail', '查询 Application 编辑详情', tags, (request) => this.getApplicationEditDetail(request));
@@ -133,21 +137,27 @@ export class AssetsController {
     const hostAllowed = await this.canPermission(subject, 'host.read', 'host', request);
     const serviceAllowed = await this.canPermission(subject, 'service_asset.read', 'service_asset', request)
       || await this.canPermission(subject, 'application.read', 'service_asset', request);
+    const cloudAccountAllowed = await this.canPermission(subject, 'cloud_account_asset.read', 'cloud_account_asset', request);
     const hostManageAllowed = await this.canPermission(subject, 'host.update', 'host', request);
     const serviceManageAllowed = await this.canPermission(subject, 'service_asset.manage', 'service_asset', request)
       || await this.canPermission(subject, 'application.update', 'service_asset', request);
+    const cloudAccountControlAllowed = await this.canPermission(subject, 'cloud_account_asset.control', 'cloud_account_asset', request);
+    const cloudAccountDeleteAllowed = await this.canPermission(subject, 'cloud_account_asset.delete', 'cloud_account_asset', request);
     const hostReadAuthorization = await this.authorizedQuery(subject, 'host', 'read', query);
     const serviceReadAuthorization = await this.authorizedQuery(subject, 'service_asset', 'read', {
       ...query,
       page: 1,
       pageSize: 5000,
-      // 统一资产中心只展示设备和云服务；APPLICATION 由 /applications 独立列表承载。
+      // 统一资产中心展示设备、云服务和云账号；APPLICATION 仍由 /applications 独立列表承载。
       filter: { ...query.filter, assetKind: 'CLOUD_SERVICE' },
     });
     const effectiveServiceReadAuthorization = normalizeReadAuthorization(serviceReadAuthorization.authorization, serviceAllowed);
+    const cloudAccountReadAuthorization = await this.authorizedQuery(subject, 'cloud_account_asset', 'read', query);
+    const effectiveCloudAccountReadAuthorization = normalizeReadAuthorization(cloudAccountReadAuthorization.authorization, cloudAccountAllowed);
     const hostScopedAllowed = hostAllowed || hasAuthorizedReadScope(hostReadAuthorization.authorization);
     const serviceScopedAllowed = serviceAllowed || hasAuthorizedReadScope(effectiveServiceReadAuthorization);
-    if (!hostScopedAllowed && !serviceScopedAllowed) {
+    const cloudAccountScopedAllowed = cloudAccountAllowed || hasAuthorizedReadScope(effectiveCloudAccountReadAuthorization);
+    if (!hostScopedAllowed && !serviceScopedAllowed && !cloudAccountScopedAllowed) {
       await this.assertCan(subject, 'host.read', 'host', request);
     }
 
@@ -181,6 +191,29 @@ export class AssetsController {
         if (matchesUnifiedAssetFilter(projected, query.filter)) items.push(projected);
       }
     }
+    if (cloudAccountScopedAllowed && this.cloudAccounts) {
+      const cloudAccountControlAuthorization = (await this.authorizedQuery(subject, 'cloud_account_asset', 'control', query)).authorization;
+      const cloudAccountDeleteAuthorization = (await this.authorizedQuery(subject, 'cloud_account_asset', 'control', query)).authorization;
+      const cloudAccountPage = await this.cloudAccounts.list(tenantId(request));
+      const effectiveCloudAccountAuthorization = normalizeReadAuthorization(
+        effectiveCloudAccountReadAuthorization,
+        cloudAccountAllowed,
+      );
+      const authorizedCloudAccounts = effectiveCloudAccountAuthorization
+        ? applyAuthorizationFilter(cloudAccountPage.items, {
+          page: 1,
+          pageSize: 5000,
+          filter: {},
+          authorization: { ...effectiveCloudAccountAuthorization, objectIdField: 'id' },
+        })
+        : cloudAccountPage.items;
+      for (const account of authorizedCloudAccounts) {
+        const canControl = cloudAccountControlAllowed && isObjectAllowed(cloudAccountControlAuthorization, account.id);
+        const canDelete = cloudAccountDeleteAllowed && isObjectAllowed(cloudAccountDeleteAuthorization, account.id);
+        const projected = projectCloudAccountAsset(account, canControl, canDelete);
+        if (matchesUnifiedAssetFilter(projected, query.filter)) items.push(projected);
+      }
+    }
     items.sort((left, right) => compareUnifiedAssets(left, right, query.sort));
     const start = (query.page - 1) * query.pageSize;
     return {
@@ -201,6 +234,21 @@ export class AssetsController {
       const detail = await this.devices.get(tenantId(request), assetRef.id, readQueryString(request.query.locale) ?? 'zh-CN');
       return { ...detail, assetKind: 'DEVICE', assetRef, availableActions: availableDeviceActions(detail as unknown as Record<string, unknown>, canManage) };
     }
+    if (assetRef.rootType === 'CLOUD_ACCOUNT') {
+      if (!this.cloudAccounts) throw new AppError('CAPABILITY_MISSING', '云账号资产服务未注册');
+      await this.assertCan(subject, 'cloud_account_asset.read', 'cloud_account_asset', request, assetRef.id);
+      const detail = await this.cloudAccounts.get(tenantId(request), assetRef.id);
+      return {
+        ...projectCloudAccountAsset(detail, canManage),
+        ...detail,
+        assetKind: 'CLOUD_ACCOUNT',
+        category: 'CLOUD',
+        managementMethod: 'PLUGIN',
+        assetRef,
+        allowedActions: ['cloud.service.discover', 'cloud.service.connection-test'],
+        availableActions: canManage ? ['VIEW', 'EDIT', 'DELETE', 'cloud.service.discover'] : ['VIEW'],
+      };
+    }
     await this.assertServiceAssetRead(subject, request, assetRef.id);
     const detail = await this.service.getServiceAssetDetail(tenantId(request), assetRef.id);
     if (!detail) throw new AppError('RESOURCE_NOT_FOUND', 'ServiceAsset 不存在', { serviceAssetId: assetRef.id });
@@ -215,6 +263,14 @@ export class AssetsController {
     const assetRefBody = body.assetRef as Record<string, unknown>;
     const assetRef = readUnifiedAssetRef(assetRefBody.rootType, assetRefBody.id);
     const subject = this.subjectFromRequest(request);
+    if (assetRef.rootType === 'CLOUD_ACCOUNT') {
+      await this.assertCan(subject, 'cloud_account_asset.delete', 'cloud_account_asset', request, assetRef.id);
+      if (!this.cloudAccounts) throw new AppError('CAPABILITY_MISSING', '云账号资产服务未注册');
+      const before = await this.cloudAccounts.get(tenantId(request), assetRef.id);
+      const deleted = await this.cloudAccounts.delete(tenantId(request), assetRef.id);
+      this.audit(request, subject, 'cloud_account_asset.deleted', 'asset.delete', 'cloud_account_asset', assetRef.id, before, deleted);
+      return deleted;
+    }
     if (assetRef.rootType === 'SERVICE_ASSET') {
       await this.assertServiceAssetManage(subject, request, assetRef.id);
       const before = await this.service.getRepository().getServiceAsset(tenantId(request), assetRef.id);
@@ -242,10 +298,36 @@ export class AssetsController {
     return deleted;
   }
 
+  private async switchConnection(request: HttpRequest) {
+    const body = validateObject(request.body, {
+      assetRef: { type: 'object', required: true },
+      gatewayId: { type: 'string' },
+    });
+    const assetRefBody = body.assetRef as Record<string, unknown>;
+    const assetRef = readUnifiedAssetRef(assetRefBody.rootType, assetRefBody.id);
+    const gatewayId = body.gatewayId === undefined ? undefined : String(body.gatewayId).trim() || undefined;
+    const subject = this.subjectFromRequest(request);
+    if (assetRef.rootType === 'DEVICE') {
+      await this.assertCan(subject, 'host.update', 'host', request, assetRef.id);
+      if (!this.devices) throw new AppError('CAPABILITY_MISSING', '设备服务未注册');
+      return this.devices.switchConnection(tenantId(request), assetRef.id, gatewayId, resolveControlPlanePublicUrl(request));
+    }
+    if (assetRef.rootType === 'CLOUD_ACCOUNT') {
+      await this.assertCan(subject, 'cloud_account_asset.control', 'cloud_account_asset', request, assetRef.id);
+      if (!this.cloudAccounts) throw new AppError('CAPABILITY_MISSING', '云账号资产服务未注册');
+      return this.cloudAccounts.switchConnection(tenantId(request), assetRef.id, gatewayId);
+    }
+    await this.assertServiceAssetManage(subject, request, assetRef.id);
+    return this.service.switchConnection(tenantId(request), assetRef.id, gatewayId);
+  }
+
   private async canManageUnifiedAsset(subject: SecuritySubject, assetRef: UnifiedAssetRef, request: HttpRequest): Promise<boolean> {
     if (assetRef.rootType === 'DEVICE') {
-      return this.canObjectAction(subject, 'host.update', 'host', assetRef.id, request)
-        || this.canObjectAction(subject, 'host.delete', 'host', assetRef.id, request);
+      // 连接方式属于设备编辑操作，不能用删除权限冒充可编辑权限。
+      return this.canObjectAction(subject, 'host.update', 'host', assetRef.id, request);
+    }
+    if (assetRef.rootType === 'CLOUD_ACCOUNT') {
+      return this.canObjectAction(subject, 'cloud_account_asset.control', 'cloud_account_asset', assetRef.id, request);
     }
     return this.canObjectAction(subject, 'service_asset.manage', 'service_asset', assetRef.id, request)
       || this.canObjectAction(subject, 'application.update', 'service_asset', assetRef.id, request);
@@ -1210,6 +1292,35 @@ export function projectServiceAsset(asset: Record<string, unknown>, canManage: b
   };
 }
 
+/** 云账号也是可被 Gateway 承载的资产根，统一投影后才能从资产中心打开同一详情卡片。 */
+export function projectCloudAccountAsset(
+  asset: CloudAccountAsset,
+  canControl: boolean,
+  canDelete = canControl,
+): Record<string, unknown> {
+  const status = String(asset.status ?? '').toUpperCase();
+  const endpoint = readCloudAccountEndpoint(asset);
+  const availableActions = ['VIEW'];
+  if (canControl) availableActions.push('EDIT');
+  if (canDelete) availableActions.push('DELETE');
+  return {
+    ...asset,
+    assetKind: 'CLOUD_ACCOUNT',
+    category: 'CLOUD',
+    managementMethod: 'PLUGIN',
+    managementAddress: endpoint,
+    productFamily: asset.providerKey,
+    sourceStatus: status,
+    livenessStatus: status === 'ACTIVE' ? 'ONLINE' : status === 'ERROR' ? 'UNREACHABLE' : 'UNKNOWN',
+    health: status === 'ACTIVE' ? 'HEALTHY' : status === 'ERROR' ? 'UNREACHABLE' : status === 'DISABLED' ? 'DISABLED' : 'UNKNOWN',
+    gatewayId: readCloudAccountGatewayId(asset),
+    siteCount: asset.siteCount ?? 0,
+    frameworkCount: asset.frameworkCount ?? 0,
+    assetRef: { rootType: 'CLOUD_ACCOUNT', id: asset.id },
+    availableActions,
+  };
+}
+
 export function matchesUnifiedAssetFilter(asset: Record<string, unknown>, filter: Record<string, string>): boolean {
   return Object.entries(filter).every(([key, expected]) => {
     if (key === 'assetKind') return String(asset.assetKind).toUpperCase() === expected.toUpperCase() || expected.toUpperCase() === 'ALL';
@@ -1229,11 +1340,11 @@ export function compareUnifiedAssets(left: Record<string, unknown>, right: Recor
   return leftValue.localeCompare(rightValue) * direction;
 }
 
-type UnifiedAssetRef = { rootType: 'DEVICE' | 'SERVICE_ASSET'; id: string };
+type UnifiedAssetRef = { rootType: 'DEVICE' | 'SERVICE_ASSET' | 'CLOUD_ACCOUNT'; id: string };
 
 function readUnifiedAssetRef(rootType: unknown, id: unknown): UnifiedAssetRef {
-  if (rootType !== 'DEVICE' && rootType !== 'SERVICE_ASSET') {
-    throw new AppError('VALIDATION_FAILED', 'assetRef.rootType 必须是 DEVICE 或 SERVICE_ASSET', { field: 'assetRef.rootType' });
+  if (rootType !== 'DEVICE' && rootType !== 'SERVICE_ASSET' && rootType !== 'CLOUD_ACCOUNT') {
+    throw new AppError('VALIDATION_FAILED', 'assetRef.rootType 必须是 DEVICE、SERVICE_ASSET 或 CLOUD_ACCOUNT', { field: 'assetRef.rootType' });
   }
   if (typeof id !== 'string' || id.trim() === '') {
     throw new AppError('VALIDATION_FAILED', 'assetRef.id 不能为空', { field: 'assetRef.id' });
@@ -1247,8 +1358,65 @@ function availableDeviceActions(detail: Record<string, unknown>, canManage: bool
   return actions;
 }
 
+function readCloudAccountGatewayId(asset: CloudAccountAsset): string | undefined {
+  const value = asset.metadata?.gatewayId;
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function readCloudAccountEndpoint(asset: CloudAccountAsset): string | undefined {
+  const value = asset.scope?.endpoint ?? asset.metadata?.endpoint;
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
 function tenantId(request: HttpRequest): string {
   return requireTenantId(request);
+}
+
+function resolveControlPlanePublicUrl(request: HttpRequest): string {
+  const candidates = [
+    process.env.GCAC_AGENT_INSTALL_PUBLIC_BASE_URL,
+    process.env.GCAC_PUBLIC_BASE_URL,
+    singleHeader(request, 'x-public-base-url'),
+    singleHeader(request, 'origin'),
+    originFromReferer(singleHeader(request, 'referer')),
+    inferredRequestOrigin(request),
+  ];
+  for (const candidate of candidates) {
+    const normalized = normalizeBaseUrl(candidate);
+    if (normalized) return normalized;
+  }
+  return 'http://localhost';
+}
+
+function singleHeader(request: HttpRequest, key: string): string | undefined {
+  const value = request.headers[key];
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function originFromReferer(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  try {
+    return new URL(value).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+function inferredRequestOrigin(request: HttpRequest): string | undefined {
+  const proto = singleHeader(request, 'x-forwarded-proto')?.split(',')[0]?.trim() || 'http';
+  const host = singleHeader(request, 'x-forwarded-host')?.split(',')[0]?.trim() || singleHeader(request, 'host');
+  return host ? `${proto}://${host}` : undefined;
+}
+
+function normalizeBaseUrl(value: string | undefined): string | undefined {
+  if (!value?.trim()) return undefined;
+  try {
+    const url = new URL(value.trim());
+    if (!['http:', 'https:'].includes(url.protocol) || !url.hostname) return undefined;
+    return url.origin;
+  } catch {
+    return undefined;
+  }
 }
 
 function hasAuthorizedReadScope(authorization: PageQuery['authorization']): boolean {
@@ -1293,6 +1461,31 @@ export function getAssetsRouteContracts(): RouteContract[] {
     },
     {
       method: 'POST',
+      path: '/api/v1/assets/connection',
+      operationId: 'switchAssetConnection',
+      summary: '切换统一资产连接方式并执行预检',
+      tags,
+      requestSchema: {
+        type: 'object',
+        required: ['assetRef'],
+        properties: {
+          assetRef: {
+            type: 'object',
+            required: ['rootType', 'id'],
+            properties: {
+              rootType: { type: 'string', enum: ['DEVICE', 'SERVICE_ASSET', 'CLOUD_ACCOUNT'] },
+              id: { type: 'string' },
+            },
+            additionalProperties: false,
+          },
+          gatewayId: { type: 'string' },
+        },
+        additionalProperties: false,
+      },
+      responseSchema: objectSchema(),
+    },
+    {
+      method: 'POST',
       path: '/api/v1/assets/actions',
       operationId: 'executeAssetAction',
       summary: '执行统一资产动作',
@@ -1305,7 +1498,7 @@ export function getAssetsRouteContracts(): RouteContract[] {
             type: 'object',
             required: ['rootType', 'id'],
             properties: {
-              rootType: { type: 'string', enum: ['DEVICE', 'SERVICE_ASSET'] },
+              rootType: { type: 'string', enum: ['DEVICE', 'SERVICE_ASSET', 'CLOUD_ACCOUNT'] },
               id: { type: 'string' },
             },
             additionalProperties: false,
