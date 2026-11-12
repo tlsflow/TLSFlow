@@ -1,1 +1,17 @@
-{ "statusCode": 200, "body": { "resources": [{ "id": "scm-fixture-huawei", "type": "scm.certificate", "region": "cn-north-4" }] } }
+{
+  "statusCode": 200,
+  "body": {
+    "total": 1,
+    "domains": [
+      {
+        "id": "huawei-domain-001",
+        "domain_name": "cdn.example.com",
+        "business_type": "web",
+        "service_area": "mainland_china",
+        "domain_status": "online",
+        "https_status": 1,
+        "cname": "cdn.example.com.c.test.com"
+      }
+    ]
+  }
+}

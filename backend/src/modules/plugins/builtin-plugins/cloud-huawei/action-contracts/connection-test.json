@@ -1,1 +1,75 @@
-{"apiVersion":"gcac.plugin-action-contract/v1","actionId":"cloud.service.connection-test.v1","capability":"cloud.service.connection-test","actionContractVersion":"v1","inputSchema":{"type":"object","properties":{"cloudServiceRef":{"type":"string","minLength":1,"maxLength":512},"credential":{"type":"object","properties":{"secretRef":{"type":"string","pattern":"^secret://[A-Za-z0-9._:/#-]{1,512}$"}},"required":["secretRef"],"additionalProperties":false},"request":{"type":"object","properties":{"method":{"type":"string","enum":["GET","POST"]},"uri":{"type":"string","pattern":"^/"},"action":{"type":"string","minLength":1,"maxLength":256},"apiVersion":{"type":"string","minLength":1,"maxLength":64},"timestamp":{"type":"string","format":"date-time"},"query":{"type":"object","additionalProperties":{"type":["string","number","boolean"]}},"body":{"type":"object"}},"required":["uri"],"additionalProperties":false}},"required":["cloudServiceRef","credential","request"],"additionalProperties":false},"outputSchema":{"type":"object","properties":{"provider":{"type":"string","minLength":1},"operation":{"type":"string","minLength":1},"signatureAlgorithm":{"type":"string","minLength":1},"signatureVerified":{"type":"boolean"},"status":{"type":"string","enum":["SUCCEEDED","ACCEPTED"]},"descriptor":{"type":"string","minLength":1},"resources":{"type":"array","items":{"type":"object","additionalProperties":true}}},"required":["provider","operation","signatureAlgorithm","signatureVerified","status"],"additionalProperties":false},"writeEffect":false,"hostPermissions":["secret.resolve","network.http","cloud.service.get"]}
+{
+  "apiVersion": "gcac.plugin-action-contract/v1",
+  "actionId": "cloud.service.connection-test.v1",
+  "capability": "cloud.service.connection-test",
+  "actionContractVersion": "v1",
+  "inputSchema": {
+    "type": "object",
+    "required": ["cloudServiceRef", "credential", "request"],
+    "properties": {
+      "cloudServiceRef": { "type": "string", "minLength": 1, "maxLength": 512 },
+      "credential": { "$ref": "#/definitions/huaweiCredential" },
+      "request": { "$ref": "#/definitions/huaweiReadRequest" }
+    },
+    "definitions": {
+      "huaweiCredential": {
+        "type": "object",
+        "required": ["secretRefs"],
+        "properties": {
+          "secretRefs": {
+            "type": "object",
+            "required": ["accessKey", "secretKey"],
+            "properties": {
+              "accessKey": { "type": "string", "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$" },
+              "secretKey": { "type": "string", "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "huaweiReadRequest": {
+        "type": "object",
+        "required": ["method", "uri"],
+        "properties": {
+          "method": { "const": "GET" },
+          "uri": { "const": "/v1.0/cdn/domains" },
+          "timestamp": { "type": "string", "format": "date-time" },
+          "query": { "$ref": "#/definitions/huaweiListDomainsQuery" }
+        },
+        "additionalProperties": false
+      },
+      "huaweiListDomainsQuery": {
+        "type": "object",
+        "properties": {
+          "domain_name": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "business_type": { "type": "string", "enum": ["web", "download", "video", "wholeSite"] },
+          "domain_status": { "type": "string", "enum": ["online", "offline", "configuring", "configure_failed", "checking", "check_failed", "deleting"] },
+          "service_area": { "type": "string", "enum": ["mainland_china", "outside_mainland_china", "global"] },
+          "page_size": { "type": "integer", "minimum": 1, "maximum": 10000 },
+          "page_number": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "show_tags": { "type": "boolean" },
+          "exact_match": { "type": "boolean" },
+          "enterprise_project_id": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": ["provider", "operation", "signatureAlgorithm", "signatureVerified", "status"],
+    "properties": {
+      "provider": { "const": "cloud.huawei" },
+      "operation": { "const": "connection-test" },
+      "signatureAlgorithm": { "const": "SDK-HMAC-SHA256" },
+      "signatureVerified": { "type": "boolean" },
+      "status": { "const": "SUCCEEDED" },
+      "requestId": { "type": "string", "minLength": 1, "maxLength": 128 }
+    },
+    "additionalProperties": false
+  },
+  "writeEffect": false,
+  "hostPermissions": ["crypto.hmac", "crypto.public-identifier", "network.http", "cloud.service.get"]
+}

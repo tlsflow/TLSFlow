@@ -1,0 +1,24 @@
+{
+  "protocol": "gcac.cloud-account-onboarding/v2",
+  "assetKind": "CLOUD_ACCOUNT",
+  "providerKey": "cloud.huawei",
+  "display": {
+    "nameKey": "plugin.cloud.huawei.name",
+    "descriptionKey": "plugin.cloud.huawei.description",
+    "logoResource": "logos/logo-square.svg"
+  },
+  "credentialContractResource": "credential-contracts/cloud-account.json",
+  "capabilities": {
+    "connectionTest": "cloud.service.connection-test",
+    "discover": "cloud.service.discover"
+  },
+  "submit": { "target": "CLOUD_ACCOUNT_ASSET", "scopeSchema": "cloud.huawei.cdn" },
+  "projection": { "apiVersion": "gcac.cloud-service/v1", "resourceMapping": "huawei.cdn" },
+  "defaults": {
+    "request": {
+      "method": "GET",
+      "uri": "/v1.0/cdn/domains",
+      "query": { "page_size": 100, "page_number": 1 }
+    }
+  }
+}

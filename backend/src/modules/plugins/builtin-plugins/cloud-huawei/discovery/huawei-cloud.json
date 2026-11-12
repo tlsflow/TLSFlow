@@ -1,8 +1,13 @@
 {
   "provider": "cloud.huawei",
-  "productFamily": "cloud.huawei.scm",
+  "productFamily": "cloud.huawei.cdn",
   "readOnly": true,
   "standardObject": "CloudResource",
   "identityFields": ["resourceId", "resourceType", "region"],
-  "responseFields": { "resources": "resources", "resourceId": "id", "resourceType": "type", "region": "region" }
+  "responseFields": {
+    "resources": "domains",
+    "resourceId": "domain_name",
+    "resourceType": "cdn.domain",
+    "region": "service_area"
+  }
 }

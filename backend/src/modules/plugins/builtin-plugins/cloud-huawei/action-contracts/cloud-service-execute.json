@@ -1,0 +1,56 @@
+{
+  "apiVersion": "gcac.plugin-action-contract/v1",
+  "actionId": "cloud.service.execute.v1",
+  "capability": "cloud.service.execute",
+  "actionContractVersion": "v1",
+  "inputSchema": {
+    "type": "object",
+    "required": ["cloudServiceRef", "target", "certificateName", "credential", "leafPem", "privateKeyPem"],
+    "properties": {
+      "cloudServiceRef": { "type": "string", "minLength": 1, "maxLength": 512 },
+      "target": { "type": "string", "pattern": "^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,63}$" },
+      "certificateName": { "type": "string", "pattern": "^[A-Za-z0-9._-]{3,64}$" },
+      "enterpriseProjectId": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "credential": { "$ref": "#/definitions/huaweiCredential" },
+      "leafPem": { "type": "string", "minLength": 1, "maxLength": 1048576 },
+      "privateKeyPem": { "type": "string", "minLength": 1, "maxLength": 1048576 },
+      "orderedChainPem": { "type": "string", "minLength": 1, "maxLength": 1048576 }
+    },
+    "definitions": {
+      "huaweiCredential": {
+        "type": "object",
+        "required": ["secretRefs"],
+        "properties": {
+          "secretRefs": {
+            "type": "object",
+            "required": ["accessKey", "secretKey"],
+            "properties": {
+              "accessKey": { "type": "string", "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$" },
+              "secretKey": { "type": "string", "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": ["provider", "operation", "status", "target", "certificateName"],
+    "properties": {
+      "provider": { "const": "cloud.huawei" },
+      "operation": { "const": "certificate.deploy" },
+      "status": { "const": "ACCEPTED" },
+      "target": { "type": "string" },
+      "certificateName": { "type": "string" },
+      "httpsSwitch": { "const": 1 },
+      "vendorStatus": { "enum": ["success", "fail"] },
+      "requestId": { "type": "string", "minLength": 1, "maxLength": 128 }
+    },
+    "additionalProperties": false
+  },
+  "writeEffect": true,
+  "hostPermissions": ["crypto.hmac", "crypto.public-identifier", "network.http", "cloud.service.get"]
+}

@@ -1,0 +1,26 @@
+{
+  "protocol": "gcac.application-onboarding/v1",
+  "platformKey": "cloud.huawei.cdn",
+  "displayNameKey": "plugin.cloud.huawei.name",
+  "supportStatus": "IN_REVIEW",
+  "deploymentMode": "DIRECT_WORKFLOW",
+  "deviceSelection": "NONE",
+  "capabilities": {
+    "connectionTest": "cloud.service.connection-test",
+    "discovery": "cloud.service.discover",
+    "workflowExecution": "certificate.deploy"
+  },
+  "targetProjection": {
+    "targetType": "cloud.huawei.cdn.certificate",
+    "displayFields": ["displayName", "frameworkType"],
+    "identityFields": ["managedTargetId", "configFingerprint"],
+    "selectableWhen": "selectable"
+  },
+  "certificate": {
+    "acceptedFormats": ["PEM"],
+    "requiredArtifacts": ["leaf", "privateKey"],
+    "defaultVersion": "LATEST_VALID"
+  },
+  "commit": { "executionSource": "WORKFLOW", "inputContract": "certificate.deploy.v1" },
+  "forms": {}
+}

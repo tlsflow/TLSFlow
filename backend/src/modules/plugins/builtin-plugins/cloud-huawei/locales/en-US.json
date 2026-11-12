@@ -1,9 +1,9 @@
 {
   "plugin.cloud.huawei.name": "Huawei Cloud",
-  "plugin.cloud.huawei.description": "Huawei Cloud control-plane plugin",
+  "plugin.cloud.huawei.description": "Huawei Cloud CDN certificate management plugin",
   "plugin.cloud.huawei.cloudService": "Cloud service object",
   "plugin.cloud.huawei.credential": "Cloud account credential",
-  "plugin.cloud.huawei.region": "Region",
   "plugin.cloud.huawei.accessKey": "Access Key (AK)",
-  "plugin.cloud.huawei.secretKey": "Secret Key (SK)"
+  "plugin.cloud.huawei.secretKey": "Secret Key (SK)",
+  "plugin.cloud.huawei.displayName": "Display name"
 }

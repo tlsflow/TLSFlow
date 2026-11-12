@@ -2,6 +2,16 @@
   "apiVersion": "gcac.plugin-presentation/v1",
   "pluginId": "cloud.huawei",
   "standardObject": "CloudResource",
-  "columns": ["resourceId", "resourceType", "region", "status"],
-  "secretFields": ["secretRef", "secretKey", "privateKey"]
+  "columns": [
+    "displayName",
+    "resourceId",
+    "resourceType",
+    "region",
+    "metadata.domainStatus",
+    "metadata.httpsStatus"
+  ],
+  "secretFields": [
+    "accessKey",
+    "secretKey"
+  ]
 }

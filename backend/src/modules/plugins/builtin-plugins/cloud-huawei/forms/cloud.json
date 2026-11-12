@@ -1,16 +1,33 @@
 {
-  "apiVersion": "gcac.plugin-form/v1",
-  "pluginId": "cloud.huawei",
-  "fields": [
-    { "key": "cloudServiceRef", "type": "objectRef", "required": true, "labelKey": "plugin.cloud.huawei.cloudService" },
-    { "key": "credential.secretRef", "type": "secretRef", "required": true, "labelKey": "plugin.cloud.huawei.credential" },
-    { "key": "region", "type": "string", "required": true, "labelKey": "plugin.cloud.huawei.region" }
-  ],
-  "credentialContract": {
-    "kind": "CLOUD_PROVIDER",
-    "slots": [
-      { "name": "accessKey", "secretType": "api_token", "required": true, "labelKey": "plugin.cloud.huawei.accessKey" },
-      { "name": "secretKey", "secretType": "api_token", "required": true, "labelKey": "plugin.cloud.huawei.secretKey" }
-    ]
-  }
+  "schemaVersion": "gcac.plugin-form/v1",
+  "mode": "BOTH",
+  "sections": [
+    {
+      "id": "resource",
+      "titleKey": "plugin.cloud.huawei.resourceSection",
+      "fields": [
+        {
+          "key": "displayName",
+          "type": "text",
+          "labelKey": "plugin.cloud.huawei.displayName",
+          "required": true,
+          "validation": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "key": "credentialId",
+          "type": "credential_ref",
+          "labelKey": "plugin.cloud.huawei.credential",
+          "required": true,
+          "acceptedCredentialKinds": [
+            "CLOUD_PROVIDER"
+          ],
+          "purpose": "cloud-service-onboarding",
+          "sensitive": true
+        }
+      ]
+    }
+  ]
 }

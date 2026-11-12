@@ -1,7 +1,9 @@
 {
   "provider": "cloud.huawei",
-  "algorithm": "HUAWEI-SDK-HMAC-SHA256",
+  "algorithm": "SDK-HMAC-SHA256",
   "timestamp": "2026-08-11T00:00:00Z",
-  "action": "ListCertificates",
-  "expected": "由批次 Runner Fixture 使用开发信任材料校验"
+  "method": "PUT",
+  "uri": "/v1.0/cdn/domains/config-https-info",
+  "action": "UpdateDomainMultiCertificates",
+  "expected": "签名结果由宿主 crypto.hmac 返回；请求体必须为 https.domain_name/https_switch/cert_name/certificate/private_key"
 }
