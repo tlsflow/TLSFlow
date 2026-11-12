@@ -28,5 +28,5 @@
     "additionalProperties": false
   },
   "writeEffect": false,
-  "hostPermissions": ["crypto.hmac", "network.http", "cloud.service.get"]
+  "hostPermissions": ["crypto.hmac", "crypto.public-identifier", "network.http", "cloud.service.get"]
 }

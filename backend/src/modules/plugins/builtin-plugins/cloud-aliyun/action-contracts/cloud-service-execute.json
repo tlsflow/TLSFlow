@@ -48,5 +48,5 @@
     "additionalProperties": false
   },
   "writeEffect": true,
-  "hostPermissions": ["crypto.hmac", "network.http"]
+  "hostPermissions": ["crypto.hmac", "crypto.public-identifier", "network.http"]
 }

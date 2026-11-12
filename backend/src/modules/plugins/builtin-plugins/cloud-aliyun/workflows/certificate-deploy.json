@@ -1,19 +1,89 @@
 {
   "apiVersion": "gcac.workflow/v1",
   "kind": "CurlSshWorkflow",
-  "metadata": { "name": "cloud-aliyun-certificate-deploy", "category": "certificate", "version": "2.0.54", "platforms": ["cloud"], "updateMethods": ["curl"], "maintainer": "GCAC" },
+  "metadata": {
+    "name": "cloud-aliyun-certificate-deploy",
+    "category": "certificate",
+    "version": "2.0.58",
+    "platforms": [
+      "cloud"
+    ],
+    "updateMethods": [
+      "curl"
+    ],
+    "maintainer": "GCAC"
+  },
   "inputContract": {
     "apiVersion": "gcac.deployment-input/v1",
     "variables": {
-      "target": { "type": "string", "required": true, "configurationMode": "runtime", "source": { "kind": "derived", "resolver": "deployment_target_name" }, "lifecycle": "pre_execution", "bindingPolicy": "fixed" },
-      "certificateName": { "type": "string", "required": true, "configurationMode": "runtime", "source": { "kind": "derived", "resolver": "certificate_resource_name" }, "lifecycle": "pre_execution", "bindingPolicy": "fixed" }
+      "target": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "runtime",
+        "source": {
+          "kind": "derived",
+          "resolver": "deployment_target_name"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "fixed"
+      },
+      "certificateName": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "runtime",
+        "source": {
+          "kind": "derived",
+          "resolver": "certificate_resource_name"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "fixed"
+      }
     },
     "connections": {},
     "credentials": {
-      "cloud": { "allowedKinds": ["CLOUD_PROVIDER"], "required": true, "configurationMode": "required", "lifecycle": "pre_execution" }
+      "cloud": {
+        "allowedKinds": [
+          "CLOUD_PROVIDER"
+        ],
+        "required": true,
+        "configurationMode": "required",
+        "lifecycle": "pre_execution"
+      }
     },
     "artifacts": {
-      "certificate": { "kind": "certificate", "required": true, "configurationMode": "required", "lifecycle": "runtime_injected", "artifactContract": { "outputs": { "leafPem": { "role": "public_certificate", "required": true, "format": "PEM", "encoding": "UTF-8" }, "privateKeyPem": { "role": "private_key", "required": true, "format": "PEM", "encoding": "UTF-8", "sensitive": true }, "orderedChainPem": { "role": "certificate_chain", "required": false, "format": "PEM", "encoding": "UTF-8" }, "fingerprintSha256": { "role": "fingerprint_sha256", "required": true } } } }
+      "certificate": {
+        "kind": "certificate",
+        "required": true,
+        "configurationMode": "required",
+        "lifecycle": "runtime_injected",
+        "artifactContract": {
+          "outputs": {
+            "leafPem": {
+              "role": "public_certificate",
+              "required": true,
+              "format": "PEM",
+              "encoding": "UTF-8"
+            },
+            "privateKeyPem": {
+              "role": "private_key",
+              "required": true,
+              "format": "PEM",
+              "encoding": "UTF-8",
+              "sensitive": true
+            },
+            "orderedChainPem": {
+              "role": "certificate_chain",
+              "required": false,
+              "format": "PEM",
+              "encoding": "UTF-8"
+            },
+            "fingerprintSha256": {
+              "role": "fingerprint_sha256",
+              "required": true
+            }
+          }
+        }
+      }
     }
   },
   "steps": [
@@ -21,7 +91,10 @@
       "name": "deployCertificateWithChain",
       "type": "plugin.action",
       "stage": "install",
-      "when": { "variable": "artifacts.certificate.outputs.orderedChainPem", "exists": true },
+      "when": {
+        "variable": "artifacts.certificate.outputs.orderedChainPem",
+        "exists": true
+      },
       "pluginId": "cloud.aliyun",
       "capability": "cloud.service.execute",
       "actionId": "cloud.service.execute.v1",
@@ -29,7 +102,12 @@
       "input": {
         "target": "{{variables.target}}",
         "certificateName": "{{variables.certificateName}}",
-        "credential": { "secretRefs": { "accessKeyId": "{{credentials.cloud.secretRefs.accessKeyId}}", "accessKeySecret": "{{credentials.cloud.secretRefs.accessKeySecret}}" } },
+        "credential": {
+          "secretRefs": {
+            "accessKeyId": "{{credentials.cloud.secretRefs.accessKeyId}}",
+            "accessKeySecret": "{{credentials.cloud.secretRefs.accessKeySecret}}"
+          }
+        },
         "leafPem": "{{artifacts.certificate.outputs.leafPem}}",
         "privateKeyPem": "{{artifacts.certificate.outputs.privateKeyPem}}",
         "orderedChainPem": "{{artifacts.certificate.outputs.orderedChainPem}}"
@@ -44,7 +122,10 @@
       "name": "deployCertificateWithoutChain",
       "type": "plugin.action",
       "stage": "install",
-      "when": { "variable": "artifacts.certificate.outputs.orderedChainPem", "exists": false },
+      "when": {
+        "variable": "artifacts.certificate.outputs.orderedChainPem",
+        "exists": false
+      },
       "pluginId": "cloud.aliyun",
       "capability": "cloud.service.execute",
       "actionId": "cloud.service.execute.v1",
@@ -52,7 +133,12 @@
       "input": {
         "target": "{{variables.target}}",
         "certificateName": "{{variables.certificateName}}",
-        "credential": { "secretRefs": { "accessKeyId": "{{credentials.cloud.secretRefs.accessKeyId}}", "accessKeySecret": "{{credentials.cloud.secretRefs.accessKeySecret}}" } },
+        "credential": {
+          "secretRefs": {
+            "accessKeyId": "{{credentials.cloud.secretRefs.accessKeyId}}",
+            "accessKeySecret": "{{credentials.cloud.secretRefs.accessKeySecret}}"
+          }
+        },
         "leafPem": "{{artifacts.certificate.outputs.leafPem}}",
         "privateKeyPem": "{{artifacts.certificate.outputs.privateKeyPem}}"
       },

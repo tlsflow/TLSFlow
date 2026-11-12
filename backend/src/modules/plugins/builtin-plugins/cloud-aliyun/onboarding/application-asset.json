@@ -7,7 +7,7 @@
     "compatibilityKeys": ["plugin.cloud.aliyun.onboarding.compatibility"],
     "requiredInformationKeys": ["plugin.cloud.aliyun.onboarding.requiredCredential"]
   },
-  "supportStatus": "SUPPORTED",
+  "supportStatus": "IN_REVIEW",
   "deploymentMode": "DIRECT_WORKFLOW",
   "deviceSelection": "NONE",
   "forms": {},

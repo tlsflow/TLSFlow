@@ -10,6 +10,9 @@ const PLUGIN_ID = packageManifest.pluginId;
 const PLUGIN_VERSION = packageManifest.version;
 const PROVIDER = 'cloud.aliyun';
 const SIGNATURE_ALGORITHM = 'ALIYUN-RPC-HMAC-SHA1';
+const DEFAULT_ENDPOINT = 'https://cdn.aliyuncs.com';
+const READ_ACTION = 'DescribeUserDomains';
+const INTERNAL_ACTIONS = new Set(['SetCdnDomainSSLCertificate', 'DescribeCdnCertificateDetail']);
 const CAPABILITIES = Object.freeze(packageManifest.capabilities.map((item) => item.key));
 const PERMISSIONS = Object.freeze([...packageManifest.permissions]);
 const OPERATION_BY_CAPABILITY = Object.freeze({
@@ -339,21 +342,31 @@ function compactMetadata(value) {
   return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined && item !== null && item !== ''));
 }
 
-async function signRequest(hostApi, service, secretRefs, requestInput, body, idempotencyKey, operation, grantId, grantRefs) {
+async function signRequest(hostApi, service, secretRefs, requestInput, body, idempotencyKey, operation, grantId, grantRefs, internal = false) {
   const { endpoint: serviceEndpoint } = cloudServiceScope(service);
-  const endpoint = requestInput.endpoint === undefined ? serviceEndpoint : requiredEndpoint(requestInput.endpoint);
-  const url = new URL(requiredPath(requestInput.uri), endpoint);
+  const endpoint = requestInput.endpoint === undefined ? serviceEndpoint : requiredAliyunCdnEndpoint(requestInput.endpoint);
+  if (endpoint !== serviceEndpoint) throw contractError('CLOUD_SERVICE_INVALID', '阿里云 CDN 请求端点必须与 CloudService 绑定范围一致');
+  const path = requiredPath(requestInput.uri);
+  if (path !== '/') throw contractError('CLOUD_INPUT_INVALID', '阿里云 RPC 请求路径必须为 /');
+  const url = new URL(path, endpoint);
   const method = requiredMethod(requestInput.method ?? 'POST');
-  // 阿里云 RPC 的发现和连接测试都使用只读 DescribeUserDomains；动作默认值属于插件，不由宿主拼接。
-  const action = requiredIdentifier(requestInput.action ?? 'DescribeUserDomains', 'request.action');
+  // 连接测试与发现只允许插件声明的 DescribeUserDomains；写入及幂等复用动作只能由插件内部调用。
+  const action = requiredAliyunAction(requestInput.action, operation, internal);
+  const apiVersion = requiredAliyunApiVersion(requestInput.apiVersion);
   const timestamp = aliTimestamp(requestInput.timestamp ?? new Date().toISOString());
   const query = sanitizeQuery(requestInput.query);
   const form = requestInput.form === undefined ? undefined : sanitizeForm(requestInput.form);
+  rejectReservedRpcParameters(query);
+  if (form) rejectReservedRpcParameters(form);
   const bodyText = form ? undefined : stableJson(body);
-  const publicValuePlaceholder = '__GCAC_ALIYUN_ACCESS_KEY_ID__';
+  const publicIdentifier = await hostCryptoPublicIdentifier(hostApi, {
+    grantId,
+    secretRef: requiredSecretRef(secretRefs.accessKeyId),
+    fieldClass: 'PUBLIC_IDENTIFIER',
+  }, grantRefs);
   const params = {
     Action: action,
-    AccessKeyId: publicValuePlaceholder,
+    AccessKeyId: requiredCredential(publicIdentifier.publicValue, 'publicValue'),
     Format: 'JSON',
     SignatureMethod: 'HMAC-SHA1',
     // 中文说明：SignatureNonce 是厂商防重放随机数，不能复用宿主的业务幂等键。
@@ -361,7 +374,7 @@ async function signRequest(hostApi, service, secretRefs, requestInput, body, ide
     SignatureVersion: '1.0',
     // 中文说明：阿里云 RPC 公共参数名称是 Timestamp，不能使用签名算法自定义字段。
     Timestamp: timestamp,
-    Version: requiredIdentifier(requestInput.apiVersion ?? '2018-05-10', 'request.apiVersion'),
+    Version: apiVersion,
     ...query,
     ...(form ?? {}),
   };
@@ -369,15 +382,18 @@ async function signRequest(hostApi, service, secretRefs, requestInput, body, ide
   const stringToSign = `${method}&%2F&${rfc3986(unsigned)}`;
   const signature = await hostCryptoHmac(hostApi, {
     grantId,
-    secretRef: requiredSecretRef(secretRefs.accessKeySecret),
-    publicValueRef: requiredSecretRef(secretRefs.accessKeyId),
-    publicValuePlaceholder,
-    data: stringToSign,
-    hashAlgorithm: 'SHA-1',
-    keySuffix: '&',
+    contractVersion: 'gcac.crypto-hmac/v1',
+    operations: [
+      { id: 'secret', op: 'secret', secretRef: requiredSecretRef(secretRefs.accessKeySecret), encoding: 'utf8' },
+      { id: 'suffix', op: 'literal', encoding: 'utf8', value: '&' },
+      { id: 'signingKey', op: 'concat', refs: ['secret', 'suffix'] },
+      { id: 'stringToSign', op: 'literal', encoding: 'utf8', value: stringToSign },
+      { id: 'signature', op: 'hmac', algorithm: 'SHA-1', keyRef: 'signingKey', dataRef: 'stringToSign' },
+    ],
+    resultNodeId: 'signature',
+    resultEncoding: 'base64',
   }, grantRefs);
-  params.AccessKeyId = requiredCredential(signature.publicValue, 'publicValue');
-  params.Signature = requiredCredential(signature.signatureBase64, 'signatureBase64');
+  params.Signature = requiredCredential(signature.signature, 'signature');
   // 中文说明：阿里云 RPC 的 POST 表单必须把公共参数、业务参数和 Signature 放在同一正文中。
   // URL 查询串与正文拆分即使使用同一待签名集合，服务端也不会按相同方式验签。
   const requestUrl = form
@@ -410,7 +426,7 @@ async function deployCdnCertificate(hostApi, secretRefs, input, idempotencyKey, 
       SSLPub: certificatePem,
       SSLPri: privateKeyPem,
     },
-  }, {}, idempotencyKey, 'certificate.deploy', grantId, grantRefs);
+  }, {}, idempotencyKey, 'certificate.deploy', grantId, grantRefs, true);
   let response = await hostWriteHttpRequest(hostApi, uploadRequest, grantRefs);
   let code = statusCode(response);
   let body = responseBody(response);
@@ -443,7 +459,7 @@ async function deployCdnCertificate(hostApi, secretRefs, input, idempotencyKey, 
         CertType: 'cas',
         CertId: certificateId,
       },
-    }, {}, idempotencyKey, 'certificate.deploy', grantId, grantRefs);
+    }, {}, idempotencyKey, 'certificate.deploy', grantId, grantRefs, true);
     response = await hostWriteHttpRequest(hostApi, reuseRequest, grantRefs);
     code = statusCode(response);
     body = responseBody(response);
@@ -474,7 +490,7 @@ async function readCdnCertificateByName(hostApi, secretRefs, certificateName, id
     apiVersion: '2018-05-10',
     // 中文说明：查询请求使用签名查询参数，形成独立的宿主 HTTP 幂等对象。
     query: { CertName: certificateName },
-  }, {}, idempotencyKey, 'certificate.deploy', grantId, grantRefs);
+  }, {}, idempotencyKey, 'certificate.deploy', grantId, grantRefs, true);
   const response = await hostHttpRequest(hostApi, request, grantRefs);
   const body = responseBody(response);
   if (statusCode(response) < 200 || statusCode(response) >= 300 || typeof body.Code === 'string' || typeof body.code === 'string') {
@@ -528,6 +544,7 @@ async function hostData(hostApi, invoke) {
 
 function hostCloudServiceGet(hostApi, input, grantRefs) { return hostData(hostApi, () => hostApi.call('cloudService.get', input, grantRefs)); }
 function hostCryptoHmac(hostApi, input, grantRefs) { return hostData(hostApi, () => hostApi.call('crypto.hmac', input, grantRefs)); }
+function hostCryptoPublicIdentifier(hostApi, input, grantRefs) { return hostData(hostApi, () => hostApi.call('crypto.public-identifier', input, grantRefs)); }
 function hostHttpRequest(hostApi, input, grantRefs) {
   // 中文说明：签名阶段可以保留厂商诊断字段，但 Host API 只接收固定的 HTTP 合同字段。
   const request = {
@@ -579,13 +596,17 @@ function statusCode(response) { return typeof response?.statusCode === 'number' 
 function requiredDescriptorEnv(name) { const value = process.env[name]?.trim(); if (!value || !/^[A-Za-z0-9._:-]{1,256}$/.test(value)) throw contractError('CLOUD_DESCRIPTOR_MISSING', `${name} 缺失或格式无效`); return value; }
 function requiredDigestEnv(name) { const value = process.env[name]?.trim(); if (!value || !HASH_PATTERN.test(value)) throw contractError('CLOUD_DESCRIPTOR_MISSING', `${name} 缺失或格式无效`); return value; }
 function record(value, path) { if (!value || typeof value !== 'object' || Array.isArray(value)) throw contractError('CLOUD_INPUT_INVALID', `${path} 必须是对象`); return value; }
-function cloudServiceScope(service) { const serviceRecord = record(service, 'service'); const scope = record(serviceRecord.scope, 'service.scope'); return { endpoint: requiredEndpoint(scope.endpoint ?? 'https://cdn.aliyuncs.com') }; }
+function cloudServiceScope(service) { const serviceRecord = record(service, 'service'); const scope = record(serviceRecord.scope, 'service.scope'); return { endpoint: requiredAliyunCdnEndpoint(scope.endpoint ?? DEFAULT_ENDPOINT) }; }
 function requiredIdentifier(value, path) { if (typeof value !== 'string' || !/^[A-Za-z0-9._:/-]{1,512}$/.test(value)) throw contractError('CLOUD_INPUT_INVALID', `${path} 缺少固定标识`); return value; }
 function requiredGrantRef(value) { if (typeof value !== 'string' || !/^[A-Za-z0-9._:-]{1,256}$/.test(value)) throw contractError('CLOUD_CONTRACT_DENIED', 'Cloud Action Grant 格式无效'); return value; }
 function requiredIdempotencyKey(value) { if (typeof value !== 'string' || value.trim().length === 0 || value.length > 512) throw contractError('CLOUD_CONTRACT_DENIED', 'Cloud Action 幂等键无效'); return value; }
 function requiredSecretRef(value) { if (typeof value !== 'string' || !/^secret:\/\/[A-Za-z0-9._:/#-]{1,512}$/.test(value)) throw contractError('CLOUD_INPUT_INVALID', 'SecretRef 格式无效'); return value; }
 function requiredCredential(value, path) { if (typeof value !== 'string' || value.length === 0 || value.length > 512) throw contractError('CLOUD_CREDENTIAL_INVALID', `${path} 缺失`); return value; }
 function requiredEndpoint(value) { if (typeof value !== 'string' || !/^https:\/\/[^/\s]+$/i.test(value)) throw contractError('CLOUD_SERVICE_INVALID', 'Cloud Service Endpoint 无效'); return value; }
+function requiredAliyunCdnEndpoint(value) { const endpoint = requiredEndpoint(value); let parsed; try { parsed = new URL(endpoint); } catch { throw contractError('CLOUD_SERVICE_INVALID', '阿里云 CDN 端点无效'); } const host = parsed.hostname.toLowerCase(); if (parsed.protocol !== 'https:' || parsed.pathname !== '/' || parsed.search || parsed.hash || !(host === 'cdn.aliyuncs.com' || /^cdn\.[a-z0-9-]+\.aliyuncs\.com$/.test(host))) throw contractError('CLOUD_SERVICE_INVALID', '阿里云 CDN 端点不在官方白名单'); return `https://${host}`; }
+function requiredAliyunAction(value, operation, internal) { const action = requiredIdentifier(value ?? READ_ACTION, 'request.action'); if (internal ? INTERNAL_ACTIONS.has(action) : operation === 'connection-test' || operation === 'discover' ? action === READ_ACTION : false) return action; throw contractError('CLOUD_INPUT_INVALID', '阿里云 CDN Action 不在插件声明的白名单'); }
+function requiredAliyunApiVersion(value) { const version = requiredIdentifier(value ?? '2018-05-10', 'request.apiVersion'); if (version !== '2018-05-10') throw contractError('CLOUD_INPUT_INVALID', '阿里云 CDN API Version 不在插件声明的白名单'); return version; }
+function rejectReservedRpcParameters(value) { const reserved = new Set(['Action','AccessKeyId','Format','SignatureMethod','SignatureNonce','SignatureVersion','Timestamp','Version','Signature']); for (const key of Object.keys(value)) if (reserved.has(key)) throw contractError('CLOUD_INPUT_INVALID', '请求参数包含受保护的阿里云 RPC 公共字段'); }
 function requiredPath(value) { if (typeof value !== 'string' || !value.startsWith('/') || value.includes('..') || value.length > 2048) throw contractError('CLOUD_INPUT_INVALID', '请求路径无效'); return value; }
 function requiredMethod(value) { if (typeof value !== 'string' || !['GET', 'POST'].includes(value.toUpperCase())) throw contractError('CLOUD_INPUT_INVALID', '请求方法不在固定集合'); return value.toUpperCase(); }
 function sanitizeQuery(value) { if (value === undefined) return {}; const query = record(value, 'request.query'); const result = {}; for (const [key, item] of Object.entries(query)) { if (!/^[A-Za-z0-9_.-]{1,128}$/.test(key) || !['string', 'number', 'boolean'].includes(typeof item)) throw contractError('CLOUD_INPUT_INVALID', '请求查询参数无效'); result[key] = String(item); } return result; }
