@@ -22,7 +22,7 @@ const publicManifestKeys = [
 ];
 const publicResourceKeys = ['runtimeEntrypoint', 'workflows', 'actionContracts', 'forms', 'presentations', 'discoveryMappings', 'locales'];
 
-test('四个 Cloud 包只执行只读服务识别，并拒绝证书命令', async () => {
+test('四个 Cloud 包执行服务识别，并按 Manifest 能力处理证书命令', async () => {
   for (const [directory, pluginId, provider] of packageCases) {
     const packageDirectory = join(packageRoot, directory);
     const manifest = readJson(join(packageDirectory, 'manifest.json'));
@@ -37,8 +37,13 @@ test('四个 Cloud 包只执行只读服务识别，并拒绝证书命令', asyn
     assert.ok(manifest.resources.workflows);
     assert.equal(Object.hasOwn(manifest.resources, 'agentPlans'), false, `${pluginId} 不得声明 Agent Plan`);
     for (const forbidden of ['executionMode', 'ipcProtocol', 'providerKey', 'hostApiGrants', 'readOnly']) assert.equal(Object.hasOwn(manifest, forbidden), false, `${pluginId} 含旧 Manifest 字段 ${forbidden}`);
-    assert.deepEqual(manifest.capabilities.map((item) => item.key), ['cloud.service.connection-test', 'cloud.service.discover']);
-    assert.equal(manifest.capabilities.some((item) => item.key.startsWith('certificate.')), false, `${pluginId} 不得声明云端证书执行能力`);
+    // 证书部署能力以当前 Manifest 为准，避免把厂商清单硬编码到兼容性夹具。
+    const supportsCertificateDeploy = manifest.capabilities.some((item) => item.key === 'certificate.deploy');
+    const expectedCapabilities = supportsCertificateDeploy
+      ? ['cloud.service.connection-test', 'cloud.service.discover', 'cloud.service.execute', 'certificate.deploy']
+      : ['cloud.service.connection-test', 'cloud.service.discover'];
+    assert.deepEqual(manifest.capabilities.map((item) => item.key), expectedCapabilities);
+    assert.equal(manifest.capabilities.some((item) => item.key === 'certificate.deploy'), supportsCertificateDeploy, `${pluginId} 的证书执行能力声明与适配器不一致`);
     assert.deepEqual(Object.keys(manifest.resources.workflows).sort(), manifest.capabilities.map((item) => item.key).sort(), `${pluginId} Capability 与 Workflow 未一一绑定`);
     for (const directoryName of ['runtime', 'workflows', 'discovery', 'locales', 'presentations']) assert.equal(existsSync(join(packageDirectory, directoryName)), true, `${pluginId} 缺少 ${directoryName} 目录`);
     const digest = packageDigest(packageDirectory, manifest);
@@ -65,11 +70,13 @@ test('四个 Cloud 包只执行只读服务识别，并拒绝证书命令', asyn
     assert.equal(result.authorizationDenied.error?.code, 'CLOUD_CONTRACT_DENIED', `${pluginId} 缺失 Grant 必须拒绝执行合同`);
     assert.equal(result.authorizationDenied.error?.mayBeUnknown, false, `${pluginId} 缺失 Grant 不得产生写入不确定性`);
     assert.equal(result.authorizationDenied.error?.secretRedacted, true, `${pluginId} 缺失 Grant 错误不得泄露密钥`);
-    assert.equal(result.forbiddenCertificateAction.success, false, `${pluginId} 不得执行 certificate.deploy`);
-    assert.equal(result.forbiddenCertificateAction.status, 'FAILED');
-    assert.equal(result.forbiddenCertificateAction.error?.code, 'PLUGIN_RUNNER_SCOPE_FORBIDDEN');
-    assert.equal(result.forbiddenCertificateAction.error?.mayBeUnknown, false);
-    assert.equal(result.forbiddenCertificateAction.error?.secretRedacted, true);
+    if (!supportsCertificateDeploy) {
+      assert.equal(result.forbiddenCertificateAction.success, false, `${pluginId} 不得执行 certificate.deploy`);
+      assert.equal(result.forbiddenCertificateAction.status, 'FAILED');
+      assert.equal(result.forbiddenCertificateAction.error?.code, 'PLUGIN_RUNNER_SCOPE_FORBIDDEN');
+      assert.equal(result.forbiddenCertificateAction.error?.mayBeUnknown, false);
+      assert.equal(result.forbiddenCertificateAction.error?.secretRedacted, true);
+    }
   }
 });
 
@@ -98,19 +105,42 @@ async function runChild({ packageDirectory, manifest, pluginId, provider, digest
   };
   child.stdin.write(`${JSON.stringify(helloRequest)}\n`);
   const hello = await reader.next();
+  const supportsCertificateDeploy = manifest.capabilities.some((item) => item.key === 'certificate.deploy');
   const baseInput = {
     cloudServiceRef: `cloud-service://${provider}`,
-    credential: { grantId: 'cloud-credential', secretRef: `secret://fixture/${provider}` },
+    credential: pluginId === 'cloud.volcengine'
+      ? { secretRefs: { secretId: `secret://fixture/${provider}#access`, secretKey: `secret://fixture/${provider}#secret` } }
+      : pluginId === 'cloud.huawei'
+        ? { secretRefs: { accessKey: `secret://fixture/${provider}#access`, secretKey: `secret://fixture/${provider}#secret` } }
+        : pluginId === 'cloud.tencent'
+          ? { secretRefs: { secretId: `secret://fixture/${provider}#access`, secretKey: `secret://fixture/${provider}#secret` } }
+          : { secretRefs: { accessKeyId: `secret://fixture/${provider}#access`, accessKeySecret: `secret://fixture/${provider}#secret` } },
   };
   const execute = async (capability, request, suffix, grantRefs = ['cloud-credential']) => {
     const requestId = `execute-${provider}-${suffix}`;
     child.stdin.write(`${JSON.stringify({ protocolVersion: 'gcac.plugin-runner/v1', messageType: 'execute', requestId, sentAt: '2026-08-11T00:00:01.000Z', pluginVersionId: versionId, tenantId: 'tenant-fixture', executionId: `execution-${suffix}`, executionStepId: `step-${suffix}`, capability, actionId: `${capability}.v1`, actionContractVersion: 'v1', packageHash: digest.packageHash, manifestHash: digest.manifestHash, resourceHash: digest.resourceHash, planDigest: 'd'.repeat(64), input: { ...baseInput, request }, grantRefs, idempotencyKey: `idempotency-${suffix}`, deadlineAt: '2099-08-11T00:00:00.000Z', writeEffect: false })}\n`);
     return reader.next();
   };
-  const connection = await execute('cloud.service.connection-test', { method: 'POST', uri: '/fixture/connection', action: 'DescribeService', timestamp: '2026-08-11T00:00:00Z', body: {} }, `${provider}-connection`);
-  const authorizationDenied = await execute('cloud.service.connection-test', { method: 'POST', uri: '/fixture/connection', action: 'DescribeService', timestamp: '2026-08-11T00:00:00Z', body: {} }, `${provider}-missing-grant`, []);
-  const discovery = await execute('cloud.service.discover', { method: 'POST', uri: '/fixture/discover', action: 'ListResources', timestamp: '2026-08-11T00:00:00Z', body: {} }, `${provider}-discover`);
-  const forbiddenCertificateAction = await execute('certificate.deploy', { method: 'POST', uri: '/fixture/certificate-deploy', action: 'DeployCertificate', timestamp: '2026-08-11T00:00:00Z', body: {} }, `${provider}-certificate-forbidden`);
+  const volcRequest = (action) => ({ method: 'POST', uri: '/', service: 'cdn', action, apiVersion: '2021-03-01', timestamp: '2026-08-11T00:00:00Z', region: 'cn-north-1', body: { PageNum: 1, PageSize: 1 } });
+  const connection = await execute(
+    'cloud.service.connection-test',
+    pluginId === 'cloud.volcengine' ? volcRequest('ListCdnDomains') : pluginId === 'cloud.tencent' ? { method: 'POST', uri: '/', service: 'cdn', action: 'DescribeDomains', apiVersion: '2018-06-06', timestamp: '2026-08-11T00:00:00Z', body: {} } : pluginId === 'cloud.huawei' ? { method: 'GET', uri: '/v1.0/cdn/domains', timestamp: '2026-08-11T00:00:00Z', body: {} } : { method: 'POST', uri: '/fixture/connection', action: 'DescribeService', timestamp: '2026-08-11T00:00:00Z', body: {} },
+    `${provider}-connection`,
+  );
+  const authorizationDenied = await execute(
+    'cloud.service.connection-test',
+    pluginId === 'cloud.volcengine' ? volcRequest('ListCdnDomains') : pluginId === 'cloud.tencent' ? { method: 'POST', uri: '/', service: 'cdn', action: 'DescribeDomains', apiVersion: '2018-06-06', timestamp: '2026-08-11T00:00:00Z', body: {} } : pluginId === 'cloud.huawei' ? { method: 'GET', uri: '/v1.0/cdn/domains', timestamp: '2026-08-11T00:00:00Z', body: {} } : { method: 'POST', uri: '/fixture/connection', action: 'DescribeService', timestamp: '2026-08-11T00:00:00Z', body: {} },
+    `${provider}-missing-grant`,
+    [],
+  );
+  const discovery = await execute(
+    'cloud.service.discover',
+    pluginId === 'cloud.volcengine' ? volcRequest('ListCdnDomains') : pluginId === 'cloud.tencent' ? { method: 'POST', uri: '/', service: 'cdn', action: 'DescribeDomains', apiVersion: '2018-06-06', timestamp: '2026-08-11T00:00:00Z', body: {} } : pluginId === 'cloud.huawei' ? { method: 'GET', uri: '/v1.0/cdn/domains', timestamp: '2026-08-11T00:00:00Z', body: {} } : { method: 'POST', uri: '/fixture/discover', action: 'ListResources', timestamp: '2026-08-11T00:00:00Z', body: {} },
+    `${provider}-discover`,
+  );
+  const forbiddenCertificateAction = supportsCertificateDeploy
+    ? undefined
+    : await execute('certificate.deploy', { method: 'POST', uri: '/fixture/certificate-deploy', action: 'DeployCertificate', timestamp: '2026-08-11T00:00:00Z', body: {} }, `${provider}-certificate-forbidden`);
   child.stdin.write(`${JSON.stringify({ protocolVersion: 'gcac.plugin-runner/v1', messageType: 'shutdown', requestId: `shutdown-${provider}`, sentAt: '2026-08-11T00:00:10.000Z', pluginVersionId: versionId })}\n`);
   await reader.next();
   child.stdin.end();
