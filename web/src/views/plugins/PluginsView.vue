@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { getActivePinia } from 'pinia'
 import { useRoute } from 'vue-router'
 import type { PluginVersionRecord } from '@/api/generated/schemas'
 import {
@@ -13,11 +14,12 @@ import {
   refreshBuiltinPluginCatalog,
 } from '@/api/modules/plugins.api'
 import { getTask } from '@/api/modules/tasks.api'
-import type { ApiRecord } from '@/api/modules/common'
+import type { ApiRecord, BusinessListQuery } from '@/api/modules/common'
 import { GcDevicePresentation, GcEmptyState, GcModal, GcPagination, GcPluginForm, GcPluginLogo, type DevicePresentationSchema, type PluginFormSchema } from '@/design-system/components'
 import { formatBrowserLocalTime } from '@/utils/browser-local-time'
 import { translateDynamic } from '@/i18n/translate'
-import { PRODUCT_CATEGORIES, toCatalogPluginRecord, type PluginRecord, type ProductCategory } from './plugin-record'
+import { usePermissionStore } from '@/stores/permission.store'
+import { PRODUCT_CATEGORIES, pluginLogoResourceUrl, toCatalogPluginRecord, type PluginRecord, type ProductCategory } from './plugin-record'
 
 type SourceFilter = 'all' | PluginSource
 type ValidityFilter = 'all' | 'valid' | 'invalid' | 'enabled' | 'disabled'
@@ -32,6 +34,8 @@ interface PluginChip {
 
 const { t, te, locale } = useI18n()
 const PLUGIN_PAGE_SIZE_STORAGE_KEY = 'gcac.plugins.page-size'
+// 版本化会话锁，避免旧实现的失败标记永久阻断本轮自动同步。
+const BUILTIN_CLOUD_AUTO_REFRESH_KEY = 'gcac.plugins.builtin-cloud-auto-refresh.v3'
 const PLUGIN_PAGE_SIZE_OPTIONS = [20, 50, 100] as const
 
 function readStoredPluginPageSize(): number {
@@ -40,6 +44,9 @@ function readStoredPluginPageSize(): number {
   return (PLUGIN_PAGE_SIZE_OPTIONS as readonly number[]).includes(stored) ? stored : 20
 }
 const route = useRoute?.() ?? { query: {} as Record<string, string | string[] | undefined> }
+// 插件中心也被无 Pinia 的组件测试和嵌入场景复用；没有 active Pinia 时降级为只读目录展示。
+const permissionStore = getActivePinia() ? usePermissionStore() : undefined
+let permissionRefreshPending = false
 const loading = ref(false)
 const loadError = ref('')
 const plugins = ref<PluginRecord[]>([])
@@ -130,6 +137,15 @@ onMounted(() => {
   void loadPlugins()
 })
 
+watch(() => permissionStore?.isLoaded ?? false, (loaded) => {
+  if (!loaded) return
+  if (loading.value) {
+    permissionRefreshPending = true
+    return
+  }
+  void loadPlugins()
+})
+
 watch(locale, () => {
   void loadPlugins()
 })
@@ -158,16 +174,27 @@ async function loadPlugins(refreshBuiltins = false): Promise<void> {
       if (taskId) await waitForRefreshTask(taskId)
     }
     const query = {
-      page: 1,
       pageSize: 500,
       sort: 'updatedAt:desc',
       // 分类筛选在页面统一执行；这样旧后端或目录缓存缺少 productCategory 时，仍可用版本 Manifest 补齐并正确显示。
       filters: { locale: locale.value },
     } as const
-    const catalogResult = await listPluginCatalog(query)
-    const versionResult = await listUnifiedPluginVersions(query).catch(() => undefined)
-    const versionsById = new Map(readPageItems<PluginVersionRecord>(versionResult).map((record) => [record.id, record]))
-    plugins.value = (catalogResult.data?.items ?? [])
+    let catalogItems = await loadAllPluginPages((pageQuery) => listPluginCatalog(pageQuery), query)
+    let versionItems = await loadAllPluginPages((pageQuery) => listUnifiedPluginVersions(pageQuery), query).catch(() => [])
+    let versionsById = new Map(versionItems.map((record) => [record.id, record]))
+    if (!refreshBuiltins && canAutoRefreshBuiltinCatalog() && markBuiltinCloudRefreshAttempt()) {
+      try {
+        const refreshResult = await refreshBuiltinPluginCatalog()
+        const taskId = readString(readRecord(refreshResult.data), 'taskId')
+        if (taskId) await waitForRefreshTask(taskId)
+        catalogItems = await loadAllPluginPages((pageQuery) => listPluginCatalog(pageQuery), query)
+        versionItems = await loadAllPluginPages((pageQuery) => listUnifiedPluginVersions(pageQuery), query).catch(() => [])
+        versionsById = new Map(versionItems.map((record) => [record.id, record]))
+      } catch {
+        // 首轮 GET 已经拿到可展示目录时，自动刷新失败不能覆盖或清空已有结果。
+      }
+    }
+    plugins.value = catalogItems
       .map((record) => toCatalogPluginRecord(record, versionsById.get(record.pluginVersionId)))
       .filter((plugin): plugin is PluginRecord => Boolean(plugin))
     const selectedPluginVersionId = selectedPlugin.value?.pluginVersionId
@@ -180,7 +207,46 @@ async function loadPlugins(refreshBuiltins = false): Promise<void> {
     loadError.value = cause instanceof Error ? cause.message : t('plugins.errors.loadFailed')
   } finally {
     loading.value = false
+    if (permissionRefreshPending && canAutoRefreshBuiltinCatalog()) {
+      permissionRefreshPending = false
+      void loadPlugins()
+    }
   }
+}
+
+function markBuiltinCloudRefreshAttempt(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    if (window.sessionStorage.getItem(BUILTIN_CLOUD_AUTO_REFRESH_KEY) === '1') return false
+    window.sessionStorage.setItem(BUILTIN_CLOUD_AUTO_REFRESH_KEY, '1')
+    return true
+  } catch {
+    return false
+  }
+}
+
+function canAutoRefreshBuiltinCatalog(): boolean {
+  return Boolean(permissionStore?.isLoaded && permissionStore.hasPermission('plugin.manage', { explicitOnly: true }))
+}
+
+async function loadAllPluginPages<T>(
+  loader: (query: BusinessListQuery) => Promise<{ data?: { items: readonly T[]; total: number } }>,
+  baseQuery: BusinessListQuery,
+): Promise<T[]> {
+  const items: T[] = []
+  let page = 1
+  let total = Number.POSITIVE_INFINITY
+  while (items.length < total) {
+    const result = await loader({ ...baseQuery, page })
+    const pageItems = [...(result.data?.items ?? [])]
+    items.push(...pageItems)
+    const resultTotal = result.data?.total
+    total = typeof resultTotal === 'number' && Number.isFinite(resultTotal) ? resultTotal : items.length
+    if (pageItems.length === 0 || items.length >= total) break
+    if (!Number.isFinite(result.data?.total) && pageItems.length < (baseQuery.pageSize ?? 20)) break
+    page += 1
+  }
+  return items
 }
 
 
@@ -201,10 +267,6 @@ async function waitForRefreshTask(taskId: string): Promise<void> {
     await new Promise((resolve) => window.setTimeout(resolve, 500))
   }
   throw new Error(t('plugins.errors.loadFailed'))
-}
-
-function readPageItems<T>(result: { data?: { items: readonly T[] } } | undefined): T[] {
-  return result?.data?.items ? [...result.data.items] : []
 }
 
 function readString(value: Record<string, unknown>, key: string): string {
@@ -293,7 +355,7 @@ function pluginVersion(plugin: PluginRecord): string {
 }
 
 function pluginInitial(plugin: PluginRecord): string {
-  return pluginTitle(plugin).trim().slice(0, 1).toLocaleUpperCase() || 'D'
+  return pluginTitle(plugin).trim() || plugin.pluginId
 }
 
 async function openDetail(plugin: PluginRecord): Promise<void> {
@@ -393,6 +455,8 @@ function handleDetailOpen(open: boolean): void {
 
 function pluginRecordFromManagementDetail(value: ApiRecord): PluginRecord {
   const manifest = readRecord(value.manifest)
+  const logoResources = readRecord(readRecord(manifest.resources).logos)
+  const pluginVersionId = String(value.pluginVersionId ?? value.id ?? '')
   const status = String(value.status ?? 'UNKNOWN')
   const displayNameKey = String(manifest.displayNameKey ?? '')
   const descriptionKey = String(manifest.descriptionKey ?? '')
@@ -408,8 +472,12 @@ function pluginRecordFromManagementDetail(value: ApiRecord): PluginRecord {
       name: String(manifest.pluginId ?? value.pluginId ?? value.id ?? ''),
       displayName: displayNameKey && te(displayNameKey) ? t(displayNameKey) : undefined,
       description: descriptionKey && te(descriptionKey) ? t(descriptionKey) : undefined,
-      logoUrl: typeof manifest.logoUrl === 'string' ? manifest.logoUrl : undefined,
-      logoSquareUrl: typeof manifest.logoSquareUrl === 'string' ? manifest.logoSquareUrl : undefined,
+      logoUrl: typeof logoResources.horizontal === 'string' && logoResources.horizontal.trim()
+        ? pluginLogoResourceUrl(pluginVersionId, 'horizontal')
+        : typeof manifest.logoUrl === 'string' ? manifest.logoUrl : undefined,
+      logoSquareUrl: typeof logoResources.square === 'string' && logoResources.square.trim()
+        ? pluginLogoResourceUrl(pluginVersionId, 'square')
+        : typeof manifest.logoSquareUrl === 'string' ? manifest.logoSquareUrl : undefined,
       tags: [
         ...readStringList(readRecord(manifest.compatibility).productFamilies),
         ...readStringList(readRecord(manifest.compatibility).frameworkTypes),
@@ -588,6 +656,7 @@ function pluginStatusClass(plugin: PluginRecord): string {
         <header class="plugin-card__header">
           <GcPluginLogo
             :logo-url="plugin.metadata.logoUrl"
+            :square-logo-url="plugin.metadata.logoSquareUrl"
             :fallback-text="pluginInitial(plugin)"
             :alt="t('plugins.aria.logo', { name: pluginTitle(plugin) })"
             size="market"

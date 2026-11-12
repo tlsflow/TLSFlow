@@ -13,15 +13,15 @@ const props = withDefaults(defineProps<{
   size: 'market',
 })
 
-const failed = ref(false)
+const failedIndex = ref(0)
 
-const sourceLogoUrl = computed(() => props.size === 'market'
-  ? props.logoUrl
-  : props.squareLogoUrl ?? props.logoUrl)
+const sourceLogoUrls = computed(() => props.size === 'market'
+  ? [props.logoUrl, props.squareLogoUrl].filter((value, index, values) => Boolean(value?.trim()) && values.indexOf(value) === index)
+  : [props.squareLogoUrl, props.logoUrl].filter((value, index, values) => Boolean(value?.trim()) && values.indexOf(value) === index))
 
 const resolvedLogoUrl = computed(() => {
-  const value = sourceLogoUrl.value?.trim()
-  if (!value || failed.value || typeof window === 'undefined') return undefined
+  const value = sourceLogoUrls.value[failedIndex.value]?.trim()
+  if (!value || typeof window === 'undefined') return undefined
   try {
     const url = new URL(value, window.location.origin)
     // 插件 Logo 只允许加载当前 GCAC 的静态资源，避免插件元数据把浏览器引向外部站点。
@@ -33,18 +33,19 @@ const resolvedLogoUrl = computed(() => {
 })
 
 watch([() => props.logoUrl, () => props.squareLogoUrl, () => props.size], () => {
-  failed.value = false
+  failedIndex.value = 0
 })
 
 function markFailed(): void {
-  failed.value = true
+  if (failedIndex.value < sourceLogoUrls.value.length - 1) failedIndex.value += 1
+  else failedIndex.value = sourceLogoUrls.value.length
 }
 </script>
 
 <template>
   <span class="plugin-logo" :class="[`plugin-logo--${size}`, { 'plugin-logo--fallback': !resolvedLogoUrl }]">
     <img v-if="resolvedLogoUrl" :src="resolvedLogoUrl" :alt="alt" @error="markFailed">
-    <span v-else aria-hidden="true">{{ fallbackText }}</span>
+    <span v-else :aria-label="alt">{{ fallbackText }}</span>
   </span>
 </template>
 
@@ -93,9 +94,13 @@ function markFailed(): void {
 }
 
 .plugin-logo--fallback {
+  max-inline-size: var(--gc-size-plugin-logo-detail);
   color: var(--gc-color-primary);
   background: var(--gc-color-primary-soft);
-  font-size: var(--gc-font-size-xl);
+  font-size: var(--gc-font-size-sm);
   font-weight: var(--gc-font-weight-semibold);
+  line-height: var(--gc-line-height-tight);
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 </style>

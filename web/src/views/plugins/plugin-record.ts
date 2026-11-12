@@ -46,6 +46,13 @@ export interface PluginRecord {
   runnerStatus: RunnerStatus
 }
 
+// 目录没有返回 Logo 时，统一指向宿主资源接口；不存在资源时由 GcPluginLogo 负责回退到品牌名。
+export function pluginLogoResourceUrl(pluginVersionId: string, variant: 'horizontal' | 'square'): string | undefined {
+  const normalized = pluginVersionId.trim()
+  if (!normalized) return undefined
+  return `/api/v1/plugin-versions/${encodeURIComponent(normalized)}/resources/logos/${variant}`
+}
+
 export function toCatalogPluginRecord(record: PluginCatalogItem, versionRecord?: PluginVersionRecord): PluginRecord | undefined {
   const pluginVersionId = readString(record.pluginVersionId)
   const pluginId = readString(record.pluginId)
@@ -70,8 +77,8 @@ export function toCatalogPluginRecord(record: PluginCatalogItem, versionRecord?:
       name: readString(record.name, pluginId),
       displayName: readOptionalString(record.displayName),
       description: readOptionalString(record.description),
-      logoUrl: readOptionalString(record.logoUrl),
-      logoSquareUrl: readOptionalString(record.logoSquareUrl),
+      logoUrl: readOptionalString(record.logoUrl) ?? pluginLogoResourceUrl(pluginVersionId, 'horizontal'),
+      logoSquareUrl: readOptionalString(record.logoSquareUrl) ?? pluginLogoResourceUrl(pluginVersionId, 'square'),
       tags: readStringArray(record.tags),
       platforms: readStringArray(record.platforms),
     },
