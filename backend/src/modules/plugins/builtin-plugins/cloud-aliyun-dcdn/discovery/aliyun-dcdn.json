@@ -1,0 +1,8 @@
+{
+  "provider": "cloud.aliyun.dcdn",
+  "productFamily": "cloud.aliyun.dcdn",
+  "readOnly": false,
+  "standardObject": "CloudResource",
+  "identityFields": ["resourceId", "resourceType", "region"],
+  "responseFields": { "resources": "resources", "resourceId": "id", "resourceType": "cdn.domain", "region": "region" }
+}

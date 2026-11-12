@@ -1,0 +1,14 @@
+{
+  "plugin.cloud.aliyun.dcdn.name": "阿里云 DCDN",
+  "plugin.cloud.aliyun.dcdn.description": "阿里云 DCDN 控制面插件",
+  "plugin.cloud.aliyun.dcdn.cloudService": "DCDN 云服务对象",
+  "plugin.cloud.aliyun.dcdn.credential": "阿里云账号凭据",
+  "plugin.cloud.aliyun.dcdn.region": "DCDN 地域",
+  "plugin.cloud.aliyun.dcdn.accessKeyId": "AccessKey ID",
+  "plugin.cloud.aliyun.dcdn.accessKeySecret": "AccessKey Secret",
+  "plugin.cloud.aliyun.dcdn.onboarding.compatibility": "阿里云 DCDN 域名服务",
+  "plugin.cloud.aliyun.dcdn.onboarding.requiredCredential": "已保存的阿里云账号凭据",
+  "plugin.cloud.aliyun.dcdn.accountSection": "云账号配置",
+  "plugin.cloud.aliyun.dcdn.resourceSection": "资源接入",
+  "plugin.cloud.aliyun.dcdn.displayName": "资产名称"
+}

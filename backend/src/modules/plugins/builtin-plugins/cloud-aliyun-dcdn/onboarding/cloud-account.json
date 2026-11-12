@@ -1,0 +1,36 @@
+{
+  "protocol": "gcac.cloud-account-onboarding/v2",
+  "assetKind": "CLOUD_ACCOUNT",
+  "providerKey": "cloud.aliyun.dcdn",
+  "display": {
+    "nameKey": "plugin.cloud.aliyun.dcdn.name",
+    "descriptionKey": "plugin.cloud.aliyun.dcdn.description",
+    "logoResource": "logos/logo-square.svg"
+  },
+  "platformMetadata": {
+    "capabilityVersion": "v1",
+    "compatibilityKeys": ["plugin.cloud.aliyun.dcdn.onboarding.compatibility"],
+    "requiredInformationKeys": ["plugin.cloud.aliyun.dcdn.onboarding.requiredCredential"]
+  },
+  "credentialContractResource": "credential-contracts/cloud-account.json",
+  "capabilities": {
+    "connectionTest": "cloud.service.connection-test",
+    "discover": "cloud.service.discover"
+  },
+  "submit": {
+    "target": "CLOUD_ACCOUNT_ASSET",
+    "scopeSchema": "cloud.aliyun.dcdn"
+  },
+  "projection": {
+    "apiVersion": "gcac.cloud-service/v1",
+    "resourceMapping": "aliyun.dcdn"
+  },
+  "defaults": {
+    "request": {
+      "uri": "/",
+      "method": "POST",
+      "action": "DescribeDcdnUserDomains",
+      "apiVersion": "2018-01-15"
+    }
+  }
+}

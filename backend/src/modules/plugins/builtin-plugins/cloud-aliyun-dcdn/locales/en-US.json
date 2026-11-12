@@ -1,0 +1,14 @@
+{
+  "plugin.cloud.aliyun.dcdn.name": "Alibaba Cloud DCDN",
+  "plugin.cloud.aliyun.dcdn.description": "Alibaba Cloud DCDN control-plane plugin",
+  "plugin.cloud.aliyun.dcdn.cloudService": "DCDN service object",
+  "plugin.cloud.aliyun.dcdn.credential": "Alibaba Cloud account credential",
+  "plugin.cloud.aliyun.dcdn.region": "DCDN region",
+  "plugin.cloud.aliyun.dcdn.accessKeyId": "AccessKey ID",
+  "plugin.cloud.aliyun.dcdn.accessKeySecret": "AccessKey Secret",
+  "plugin.cloud.aliyun.dcdn.accountSection": "Cloud account",
+  "plugin.cloud.aliyun.dcdn.onboarding.compatibility": "Alibaba Cloud DCDN domain services",
+  "plugin.cloud.aliyun.dcdn.onboarding.requiredCredential": "A saved Alibaba Cloud account credential",
+  "plugin.cloud.aliyun.dcdn.resourceSection": "Resource connection",
+  "plugin.cloud.aliyun.dcdn.displayName": "Asset name"
+}
