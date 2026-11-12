@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72" role="img" aria-label="F5 BIG-IP" aria-labelledby="title desc">
   <title id="title">F5</title>
   <desc id="desc">F5 BIG-IP plugin logo</desc>
   <rect width="72" height="72" rx="10" fill="#d71920"/>
