@@ -25,9 +25,21 @@ export const canonicalPluginIds = [
   'device.chaitin-safeline-waf',
   'device.nginx-proxy-manager',
   'cloud.aliyun',
+  'cloud.aliyun.dcdn',
+  'cloud.aliyun.oss',
+  'cloud.aliyun.waf',
+  'cloud.aliyun.esa',
   'cloud.tencent',
+  'cloud.tencent.cos',
+  'cloud.tencent.waf',
+  'cloud.tencent.edgeone',
+  'cloud.baidu',
+  'cloud.duojiyun',
   'cloud.huawei',
   'cloud.volcengine',
+  'cloud.volcengine.dcdn',
+  'cloud.qiniu.object-storage',
+  'cloud.qiniu',
   'ca.microsoft-adcs',
 ] as const;
 
@@ -91,12 +103,14 @@ function entry(
 }
 
 /**
- * 该表只描述当前可用的 Canonical Plugin ID。旧插件 ID、Recipe、Mapping 和产品映射不属于运行时注册表。
+ * 该表只描述当前登记的 Canonical Plugin ID。登记只提供稳定身份和执行 Profile，
+ * 不代表厂商 API、证书部署或真实业务验收已经可用；旧插件 ID、Recipe、Mapping
+ * 和产品映射不属于运行时注册表。
  */
 export const canonicalPluginIdRegistry: CanonicalPluginIdRegistryV1 = {
   apiVersion: canonicalPluginRegistryApiVersion,
   kind: canonicalPluginRegistryKind,
-  registryVersion: '2026-08-09',
+  registryVersion: '2026-09-13',
   entries: [
     entry('web.nginx.linux', 'plugins.canonical.webNginxLinux', ['linux.agent_plan.pem']),
     entry('web.nginx.windows', 'plugins.canonical.webNginxWindows', ['windows.agent_plan.pem']),
@@ -117,9 +131,21 @@ export const canonicalPluginIdRegistry: CanonicalPluginIdRegistryV1 = {
     entry('device.chaitin-safeline-waf', 'plugins.canonical.deviceChaitinSafelineWaf', ['control-plane.gateway']),
     entry('device.nginx-proxy-manager', 'plugins.canonical.deviceNginxProxyManager', ['control-plane.gateway']),
     entry('cloud.aliyun', 'plugins.canonical.cloudAliyun', ['control-plane.cloud']),
+    entry('cloud.aliyun.dcdn', 'plugins.canonical.cloudAliyunDcdn', ['control-plane.cloud']),
+    entry('cloud.aliyun.oss', 'plugins.canonical.cloudAliyunOss', ['control-plane.cloud']),
+    entry('cloud.aliyun.waf', 'plugins.canonical.cloudAliyunWaf', ['control-plane.cloud']),
+    entry('cloud.aliyun.esa', 'plugins.canonical.cloudAliyunEsa', ['control-plane.cloud']),
     entry('cloud.tencent', 'plugins.canonical.cloudTencent', ['control-plane.cloud']),
+    entry('cloud.tencent.cos', 'plugins.canonical.cloudTencentCos', ['control-plane.cloud']),
+    entry('cloud.tencent.waf', 'plugins.canonical.cloudTencentWaf', ['control-plane.cloud']),
+    entry('cloud.tencent.edgeone', 'plugins.canonical.cloudTencentEdgeone', ['control-plane.cloud']),
+    entry('cloud.baidu', 'plugins.canonical.cloudBaidu', ['control-plane.cloud']),
+    entry('cloud.duojiyun', 'plugins.canonical.cloudDuojiyun', ['control-plane.cloud']),
     entry('cloud.huawei', 'plugins.canonical.cloudHuawei', ['control-plane.cloud']),
     entry('cloud.volcengine', 'plugins.canonical.cloudVolcengine', ['control-plane.cloud']),
+    entry('cloud.volcengine.dcdn', 'plugins.canonical.cloudVolcengineDcdn', ['control-plane.cloud']),
+    entry('cloud.qiniu.object-storage', 'plugins.canonical.cloudQiniuObjectStorage', ['control-plane.cloud']),
+    entry('cloud.qiniu', 'plugins.canonical.cloudQiniu', ['control-plane.cloud']),
     entry('ca.microsoft-adcs', 'plugins.canonical.caMicrosoftAdcs', ['control-plane.ca', 'windows.agent_plan.adcs']),
   ],
 };

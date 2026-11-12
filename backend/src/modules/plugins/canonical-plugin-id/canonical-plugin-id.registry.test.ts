@@ -32,6 +32,28 @@ test('Canonical Registry 不携带历史别名或兼容身份字段', () => {
   }
 });
 
+test('已撤销云插件 ID 不属于当前 Canonical 白名单', () => {
+  const revokedIds = [
+    'cloud.aliyun.cas',
+    'cloud.tencent.clb',
+    'cloud.tencent.api-gateway',
+    'cloud.tencent.tke-ingress',
+    'cloud.tencent.live',
+    'cloud.tencent.vod',
+    'cloud.tencent.ssl',
+    'cloud.huawei.elb',
+    'cloud.huawei.waf',
+    'cloud.huawei.obs',
+    'cloud.huawei.ccm',
+    'cloud.volcengine.vod',
+    'cloud.rainyun',
+  ];
+  for (const pluginId of revokedIds) {
+    assert.equal(canonicalPluginIds.includes(pluginId as never), false, pluginId);
+    assert.equal(canonicalPluginIdRegistry.entries.some((entry) => entry.canonicalId === pluginId), false, pluginId);
+  }
+});
+
 test('Canonical Registry 负例 Fixture 拒绝重复、旧 ID、历史字段和进程内执行模式', () => {
   for (const item of invalidFixture.cases) {
     const candidate = structuredClone(validFixture) as Record<string, unknown>;

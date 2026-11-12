@@ -1,7 +1,7 @@
 {
   "apiVersion": "gcac.canonical-plugin-registry/v1",
   "kind": "CanonicalPluginIdRegistry",
-  "registryVersion": "2026-08-09",
+  "registryVersion": "2026-09-13",
   "entries": [
     { "canonicalId": "web.nginx.linux", "displayKey": "plugins.canonical.webNginxLinux", "executionMode": "isolated_process", "supportedPlatformProfiles": ["linux.agent_plan.pem"] },
     { "canonicalId": "web.nginx.windows", "displayKey": "plugins.canonical.webNginxWindows", "executionMode": "isolated_process", "supportedPlatformProfiles": ["windows.agent_plan.pem"] },
@@ -17,13 +17,26 @@
     { "canonicalId": "app.rabbitmq", "displayKey": "plugins.canonical.appRabbitmq", "executionMode": "isolated_process", "supportedPlatformProfiles": ["linux.agent_plan.pem"] },
     { "canonicalId": "app.service-certificate-file", "displayKey": "plugins.canonical.appServiceCertificateFile", "executionMode": "isolated_process", "supportedPlatformProfiles": ["windows.agent_plan.file"] },
     { "canonicalId": "device.citrix.netscaler-adc", "displayKey": "plugins.canonical.deviceCitrixNetscalerAdc", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.gateway"] },
+    { "canonicalId": "device.f5.bigip", "displayKey": "plugins.canonical.deviceF5Bigip", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.gateway"] },
     { "canonicalId": "device.synology-dsm", "displayKey": "plugins.canonical.deviceSynologyDsm", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.gateway"] },
     { "canonicalId": "device.chaitin-safeline-waf", "displayKey": "plugins.canonical.deviceChaitinSafelineWaf", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.gateway"] },
     { "canonicalId": "device.nginx-proxy-manager", "displayKey": "plugins.canonical.deviceNginxProxyManager", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.gateway"] },
     { "canonicalId": "cloud.aliyun", "displayKey": "plugins.canonical.cloudAliyun", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.cloud"] },
+    { "canonicalId": "cloud.aliyun.dcdn", "displayKey": "plugins.canonical.cloudAliyunDcdn", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.cloud"] },
+    { "canonicalId": "cloud.aliyun.oss", "displayKey": "plugins.canonical.cloudAliyunOss", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.cloud"] },
+    { "canonicalId": "cloud.aliyun.waf", "displayKey": "plugins.canonical.cloudAliyunWaf", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.cloud"] },
+    { "canonicalId": "cloud.aliyun.esa", "displayKey": "plugins.canonical.cloudAliyunEsa", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.cloud"] },
     { "canonicalId": "cloud.tencent", "displayKey": "plugins.canonical.cloudTencent", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.cloud"] },
+    { "canonicalId": "cloud.tencent.cos", "displayKey": "plugins.canonical.cloudTencentCos", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.cloud"] },
+    { "canonicalId": "cloud.tencent.waf", "displayKey": "plugins.canonical.cloudTencentWaf", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.cloud"] },
+    { "canonicalId": "cloud.tencent.edgeone", "displayKey": "plugins.canonical.cloudTencentEdgeone", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.cloud"] },
+    { "canonicalId": "cloud.baidu", "displayKey": "plugins.canonical.cloudBaidu", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.cloud"] },
+    { "canonicalId": "cloud.duojiyun", "displayKey": "plugins.canonical.cloudDuojiyun", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.cloud"] },
     { "canonicalId": "cloud.huawei", "displayKey": "plugins.canonical.cloudHuawei", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.cloud"] },
     { "canonicalId": "cloud.volcengine", "displayKey": "plugins.canonical.cloudVolcengine", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.cloud"] },
+    { "canonicalId": "cloud.volcengine.dcdn", "displayKey": "plugins.canonical.cloudVolcengineDcdn", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.cloud"] },
+    { "canonicalId": "cloud.qiniu.object-storage", "displayKey": "plugins.canonical.cloudQiniuObjectStorage", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.cloud"] },
+    { "canonicalId": "cloud.qiniu", "displayKey": "plugins.canonical.cloudQiniu", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.cloud"] },
     { "canonicalId": "ca.microsoft-adcs", "displayKey": "plugins.canonical.caMicrosoftAdcs", "executionMode": "isolated_process", "supportedPlatformProfiles": ["control-plane.ca", "windows.agent_plan.adcs"] }
   ]
 }
