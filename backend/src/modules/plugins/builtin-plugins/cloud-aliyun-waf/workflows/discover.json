@@ -4,7 +4,7 @@
   "metadata": {
     "name": "cloud-aliyun-waf-discover",
     "category": "cloud",
-    "version": "1.0.7",
+    "version": "1.0.19",
     "platforms": [
       "cloud"
     ],

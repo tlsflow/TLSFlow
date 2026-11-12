@@ -2,7 +2,7 @@
   "apiVersion": "gcac.plugin-manifest/v1",
   "kind": "GcacPlugin",
   "pluginId": "cloud.aliyun.waf",
-  "version": "1.0.7",
+  "version": "1.0.19",
   "displayNameKey": "plugin.cloud.aliyun.waf.name",
   "descriptionKey": "plugin.cloud.aliyun.waf.description",
   "productCategory": "CLOUD_PLATFORM",
@@ -33,6 +33,24 @@
         "CONTROL_PLANE",
         "GATEWAY"
       ]
+    },
+    {
+      "key": "cloud.service.execute",
+      "contractVersion": "v1",
+      "actionContractId": "cloud.service.execute.v1",
+      "riskLevel": "HIGH",
+      "executionLocations": [
+        "CONTROL_PLANE"
+      ]
+    },
+    {
+      "key": "certificate.deploy",
+      "contractVersion": "v1",
+      "actionContractId": "certificate.deploy.v1",
+      "riskLevel": "HIGH",
+      "executionLocations": [
+        "CONTROL_PLANE"
+      ]
     }
   ],
   "permissions": [
@@ -44,7 +62,8 @@
   ],
   "compatibility": {
     "serviceEndpoints": [
-      "https://wafopenapi.cn-hangzhou.aliyuncs.com"
+      "https://wafopenapi.cn-hangzhou.aliyuncs.com",
+      "https://wafopenapi.ap-southeast-1.aliyuncs.com"
     ],
     "executionLocations": [
       "CONTROL_PLANE",
@@ -53,7 +72,12 @@
     "productFamilies": [
       "cloud.aliyun.waf"
     ],
-    "artifactContracts": []
+    "targetTypes": [
+      "cloud.aliyun.waf.certificate"
+    ],
+    "artifactContracts": [
+      "certificate.deploy.v1"
+    ]
   },
   "resources": {
     "logos": {
@@ -63,14 +87,18 @@
     "runtimeEntrypoint": "runtime/index.js",
     "workflows": {
       "cloud.service.connection-test": "workflows/connection-test.json",
-      "cloud.service.discover": "workflows/discover.json"
+      "cloud.service.discover": "workflows/discover.json",
+      "cloud.service.execute": "workflows/certificate-deploy.json",
+      "certificate.deploy": "workflows/certificate-deploy.json"
     },
     "actionContracts": {
       "cloud.service.connection-test.v1": "action-contracts/connection-test.json",
-      "cloud.service.discover.v1": "action-contracts/discover.json"
+      "cloud.service.discover.v1": "action-contracts/discover.json",
+      "cloud.service.execute.v1": "action-contracts/cloud-service-execute.json",
+      "cloud.service.execute.bind-certificate.v1": "action-contracts/bind-certificate.json"
     },
     "credentialContracts": {
-      "cloudAccount": "credential-contracts/cloud-account.json"
+      "cloudAccount": "contracts/cloud-account.json"
     },
     "forms": {
       "cloud": "forms/cloud.json"
@@ -82,6 +110,7 @@
       "aliyun.waf": "discovery/aliyun-waf.json"
     },
     "onboarding": {
+      "applicationAsset": "onboarding/application-asset.json",
       "cloudAccount": "onboarding/cloud-account.json"
     },
     "locales": {

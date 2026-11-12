@@ -1,1 +1,42 @@
-{ "statusCode": 200, "body": { "resources": [{ "id": "waf-fixture-aliyun", "type": "waf.domain", "region": "cn-hangzhou", "provider": "cloud.aliyun.waf", "frameworkKey": "aliyun.waf", "frameworkDisplayName": "阿里云 WAF" }] } }
+[
+  {
+    "statusCode": 200,
+    "body": {
+      "InstanceId": "waf-fixture-instance"
+    }
+  },
+  {
+    "statusCode": 200,
+    "body": {
+      "Domains": {
+        "PageData": [
+          {
+            "Domain": "waf-fixture.example.com",
+            "DomainStatus": "Active",
+            "Region": "cn-hangzhou",
+            "Cname": "waf-fixture.example.com.waf.aliyun.com"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "statusCode": 200,
+    "body": {
+      "Domain": "waf-fixture.example.com",
+      "DomainId": "waf-fixture.example.com-waf",
+      "CertDetail": {
+        "Id": "fixture-cert-cn-hangzhou",
+        "Name": "GCAC-fixture",
+        "CommonName": "*.example.com",
+        "Sans": ["*.example.com", "example.com"],
+        "StartTime": 1756080000000,
+        "EndTime": 1787616000000
+      },
+      "Listen": {
+        "CertId": "fixture-cert-cn-hangzhou",
+        "HttpsPorts": [443]
+      }
+    }
+  }
+]

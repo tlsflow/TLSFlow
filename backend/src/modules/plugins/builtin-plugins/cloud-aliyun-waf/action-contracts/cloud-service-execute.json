@@ -1,0 +1,50 @@
+{
+  "apiVersion": "gcac.plugin-action-contract/v1",
+  "actionId": "cloud.service.execute.v1",
+  "capability": "cloud.service.execute",
+  "actionContractVersion": "v1",
+  "inputSchema": {
+    "type": "object",
+    "required": ["region", "credential", "leafPem", "privateKeyPem"],
+    "properties": {
+      "region": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },
+      "certificateName": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$" },
+      "credential": {
+        "type": "object",
+        "required": ["secretRefs"],
+        "properties": {
+          "secretRefs": {
+            "type": "object",
+            "required": ["accessKeyId", "accessKeySecret"],
+            "properties": {
+              "accessKeyId": { "type": "string", "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$" },
+              "accessKeySecret": { "type": "string", "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "leafPem": { "type": "string", "minLength": 1, "maxLength": 1048576 },
+      "privateKeyPem": { "type": "string", "minLength": 1, "maxLength": 1048576 },
+      "orderedChainPem": { "type": "string", "maxLength": 1048576 }
+    },
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": ["provider", "operation", "status", "instanceId", "certificateId", "certificateName", "requestId"],
+    "properties": {
+      "provider": { "const": "cloud.aliyun.waf" },
+      "operation": { "const": "certificate.upload" },
+      "status": { "const": "ACCEPTED" },
+      "instanceId": { "type": "string" },
+      "certificateId": { "type": "string" },
+      "certificateName": { "type": "string" },
+      "requestId": { "type": "string", "minLength": 1 }
+    },
+    "additionalProperties": false
+  },
+  "writeEffect": true,
+  "hostPermissions": ["crypto.hmac", "crypto.public-identifier", "network.http"]
+}

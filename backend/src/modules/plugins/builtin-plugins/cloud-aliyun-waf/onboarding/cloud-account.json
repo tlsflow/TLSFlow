@@ -12,7 +12,7 @@
     "compatibilityKeys": ["plugin.cloud.aliyun.waf.onboarding.compatibility"],
     "requiredInformationKeys": ["plugin.cloud.aliyun.waf.onboarding.requiredCredential"]
   },
-  "credentialContractResource": "credential-contracts/cloud-account.json",
+  "credentialContractResource": "contracts/cloud-account.json",
   "capabilities": {
     "connectionTest": "cloud.service.connection-test",
     "discover": "cloud.service.discover"

@@ -1,0 +1,48 @@
+{
+  "apiVersion": "gcac.plugin-action-contract/v1",
+  "actionId": "cloud.service.execute.bind-certificate.v1",
+  "capability": "cloud.service.execute",
+  "actionContractVersion": "v1",
+  "inputSchema": {
+    "type": "object",
+    "required": ["target", "region", "credential", "certificateId"],
+    "properties": {
+      "target": { "type": "string", "pattern": "^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,63}$" },
+      "region": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },
+      "credential": {
+        "type": "object",
+        "required": ["secretRefs"],
+        "properties": {
+          "secretRefs": {
+            "type": "object",
+            "required": ["accessKeyId", "accessKeySecret"],
+            "properties": {
+              "accessKeyId": { "type": "string", "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$" },
+              "accessKeySecret": { "type": "string", "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "certificateId": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,256}$" }
+    },
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": ["provider", "operation", "status", "domainName", "instanceId", "certificateId", "requestId"],
+    "properties": {
+      "provider": { "const": "cloud.aliyun.waf" },
+      "operation": { "const": "certificate.bind" },
+      "status": { "const": "ACCEPTED" },
+      "domainName": { "type": "string" },
+      "instanceId": { "type": "string" },
+      "certificateId": { "type": "string" },
+      "requestId": { "type": "string", "minLength": 1 }
+    },
+    "additionalProperties": false
+  },
+  "writeEffect": true,
+  "hostPermissions": ["crypto.hmac", "crypto.public-identifier", "network.http"]
+}
