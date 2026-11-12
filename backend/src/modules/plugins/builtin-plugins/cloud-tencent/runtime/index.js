@@ -141,6 +141,7 @@ function normalizeResource(resource, shape, descriptor, index) {
   const resourceType = shape === 'tencent-cdn' ? 'cdn.domain' : requiredIdentifier(resource.type, `resources.${index}.type`);
   const metadata = shape === 'tencent-cdn' ? compactMetadata({
     domainName: resource.Domain,
+    httpsSwitch: firstString(resource.Https?.Switch, resource.Https?.HttpsSwitch, resource.httpsSwitch),
     cname: resource.Cname,
     status: resource.Status,
     area: resource.Area,
@@ -197,12 +198,16 @@ function normalizeRegion(value) {
 }
 
 async function signRequest(hostApi, service, secretRefs, requestInput, body, idempotencyKey, operation, grantId, grantRefs) {
-  const serviceName = requiredService(requestInput.service ?? 'cdn');
+  const write = operation === 'certificate.deploy';
+  const expectedService = write ? 'ssl' : 'cdn';
+  const serviceName = requiredService(requestInput.service ?? expectedService);
   const config = ENDPOINTS[serviceName];
   const url = new URL('/', config.endpoint);
   const method = requiredMethod(requestInput.method ?? 'POST');
-  const action = requiredIdentifier(requestInput.action ?? (operation === 'discover' ? 'DescribeDomains' : 'DescribeCertificates'), 'request.action');
+  const action = requiredIdentifier(requestInput.action ?? (write ? 'UploadCertificate' : 'DescribeDomains'), 'request.action');
   const apiVersion = requiredIdentifier(requestInput.apiVersion ?? config.version, 'request.apiVersion');
+  const allowedActions = write ? ['UploadCertificate', 'DeployCertificateInstance'] : ['DescribeDomains', 'DescribeDomainsConfig'];
+  if (serviceName !== expectedService || !allowedActions.includes(action) || apiVersion !== ENDPOINTS[expectedService].version) throw contractError('CLOUD_INPUT_INVALID', write ? '腾讯云 CDN 证书写入必须使用 SSL 官方动作' : '腾讯云 CDN 发现必须使用 CDN 官方动作');
   const time = tencentTimestamp(requestInput.timestamp ?? new Date().toISOString());
   const region = requestInput.region === undefined ? '' : requiredRegion(requestInput.region);
   const contentType = typeof requestInput.contentType === 'string' && requestInput.contentType.trim() ? requestInput.contentType.trim() : 'application/json; charset=utf-8';
@@ -261,6 +266,7 @@ function tc3Operations(secretRef, date, service, stringToSign) {
 
 async function deployCdnCertificate(hostApi, secretRefs, input, idempotencyKey, grantId, grantRefs) {
   const target = requiredDomainName(input.target ?? input.domainName);
+  const httpsSwitch = requiredHttpsSwitch(input.httpsSwitch || input.sslSwitch || 'on');
   const leafPem = requiredPem(input.leafPem, 'leafPem', 'CERTIFICATE');
   const privateKeyPem = requiredPem(input.privateKeyPem, 'privateKeyPem', 'PRIVATE KEY');
   const orderedChainPem = input.orderedChainPem === undefined || input.orderedChainPem === '' ? '' : requiredPem(input.orderedChainPem, 'orderedChainPem', 'CERTIFICATE');
@@ -268,6 +274,7 @@ async function deployCdnCertificate(hostApi, secretRefs, input, idempotencyKey, 
   const uploadResponse = await callTencentWrite(hostApi, secretRefs, grantId, grantRefs, idempotencyKey, 'ssl', 'UploadCertificate', {
     CertificatePublicKey: `${leafPem}${orderedChainPem ? `\n${orderedChainPem}` : ''}`,
     CertificatePrivateKey: privateKeyPem,
+    CertificateType: 'SVR',
     CertificateUse: 'CDN',
     Alias: alias,
     Repeatable: false,
@@ -276,14 +283,14 @@ async function deployCdnCertificate(hostApi, secretRefs, input, idempotencyKey, 
   const certificateId = requiredCertificateId(uploadBody.CertificateId ?? uploadBody.RepeatCertId ?? uploadBody.Response?.CertificateId ?? uploadBody.Response?.RepeatCertId);
   const deployResponse = await callTencentWrite(hostApi, secretRefs, grantId, grantRefs, idempotencyKey, 'ssl', 'DeployCertificateInstance', {
     CertificateId: certificateId,
-    InstanceIdList: [target],
+    InstanceIdList: [`${target}|${httpsSwitch}`],
     ResourceType: 'cdn',
   });
   const deployBody = responseBody(deployResponse);
   const deployRecordId = deployBody.DeployRecordId ?? deployBody.Response?.DeployRecordId;
   const deployStatus = deployBody.DeployStatus ?? deployBody.Response?.DeployStatus;
   const requestId = safeVendorIdentifier(deployBody.RequestId ?? deployBody.Response?.RequestId);
-  return successResult({ provider: PROVIDER, operation: 'certificate.deploy', status: 'ACCEPTED', domainName: target, certificateId, certificateName: alias, ...(deployRecordId !== undefined ? { deployRecordId } : {}), ...(deployStatus !== undefined ? { deployStatus } : {}), ...(requestId ? { requestId } : {}) }, { provider: PROVIDER, operation: 'DeployCertificateInstance', certificateId, domainName: target, ...(deployRecordId !== undefined ? { deployRecordId } : {}), ...(requestId ? { requestId } : {}) });
+  return successResult({ provider: PROVIDER, operation: 'certificate.deploy', status: 'ACCEPTED', domainName: target, certificateId, certificateName: alias, resourceType: 'cdn', instanceIdList: [`${target}|${httpsSwitch}`], ...(deployRecordId !== undefined ? { deployRecordId } : {}), ...(deployStatus !== undefined ? { deployStatus } : {}), ...(requestId ? { requestId } : {}) }, { provider: PROVIDER, operation: 'DeployCertificateInstance', certificateId, domainName: target, resourceType: 'cdn', instanceIdList: [`${target}|${httpsSwitch}`], ...(deployRecordId !== undefined ? { deployRecordId } : {}), ...(requestId ? { requestId } : {}) });
 }
 
 async function callTencentWrite(hostApi, secretRefs, grantId, grantRefs, idempotencyKey, service, action, body) {
@@ -341,6 +348,7 @@ function requiredSecretRef(value) { if (typeof value !== 'string' || !/^secret:\
 function requiredCredential(value, path) { if (typeof value !== 'string' || value.length === 0 || value.length > 512) throw contractError('CLOUD_CREDENTIAL_INVALID', `${path} 缺失`); return value; }
 function requiredMethod(value) { if (typeof value !== 'string' || value.toUpperCase() !== 'POST') throw contractError('CLOUD_INPUT_INVALID', '腾讯云 API 只允许 POST'); return 'POST'; }
 function requiredRegion(value) { if (typeof value !== 'string' || !/^[a-z0-9-]{1,64}$/.test(value)) throw contractError('CLOUD_INPUT_INVALID', '腾讯云地域无效'); return value; }
+function requiredHttpsSwitch(value) { if (value !== 'on' && value !== 'off') throw contractError('CLOUD_INPUT_INVALID', 'CDN HTTPS 开关必须为 on 或 off'); return value; }
 function tencentTimestamp(value) { if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) throw contractError('CLOUD_INPUT_INVALID', '请求时间戳无效'); const date = new Date(value); return { seconds: Math.floor(date.getTime() / 1000), date: date.toISOString().slice(0, 10) }; }
 function requiredDomainName(value, path = 'target') { if (typeof value !== 'string' || !/^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/.test(value.trim())) throw contractError('CLOUD_INPUT_INVALID', `${path} 域名无效`); return value.trim().toLowerCase(); }
 function requiredCertificateName(value) { if (typeof value !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(value)) throw contractError('CLOUD_INPUT_INVALID', '证书名称无效'); return value; }

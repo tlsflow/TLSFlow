@@ -1,16 +1,103 @@
 {
   "apiVersion": "gcac.workflow/v1",
   "kind": "CurlSshWorkflow",
-  "metadata": { "name": "cloud-tencent-connection-test", "category": "cloud", "version": "2.0.12", "platforms": ["cloud"], "updateMethods": ["curl"], "maintainer": "GCAC" },
+  "metadata": {
+    "name": "cloud-tencent-connection-test",
+    "category": "cloud",
+    "version": "2.0.14",
+    "platforms": [
+      "cloud"
+    ],
+    "updateMethods": [
+      "curl"
+    ],
+    "maintainer": "GCAC"
+  },
   "inputContract": {
     "apiVersion": "gcac.deployment-input/v1",
     "variables": {
-      "cloudServiceRef": { "type": "string", "required": true, "configurationMode": "required", "source": { "kind": "binding" }, "lifecycle": "pre_execution", "bindingPolicy": "required_binding" },
-      "secretIdSecretRef": { "type": "string", "required": true, "configurationMode": "required", "source": { "kind": "binding" }, "lifecycle": "pre_execution", "bindingPolicy": "required_binding", "sensitive": true },
-      "secretKeySecretRef": { "type": "string", "required": true, "configurationMode": "required", "source": { "kind": "binding" }, "lifecycle": "pre_execution", "bindingPolicy": "required_binding", "sensitive": true },
-      "request": { "type": "object", "required": true, "configurationMode": "required", "source": { "kind": "binding" }, "lifecycle": "pre_execution", "bindingPolicy": "required_binding" },
-      "idempotencyKey": { "type": "string", "required": true, "configurationMode": "runtime", "source": { "kind": "system", "key": "execution.idempotencyKey" }, "lifecycle": "pre_execution", "bindingPolicy": "fixed" }
-    }, "connections": {}, "credentials": {}, "artifacts": {}
+      "cloudServiceRef": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "required",
+        "source": {
+          "kind": "binding"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "required_binding"
+      },
+      "secretIdSecretRef": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "required",
+        "source": {
+          "kind": "binding"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "required_binding",
+        "sensitive": true
+      },
+      "secretKeySecretRef": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "required",
+        "source": {
+          "kind": "binding"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "required_binding",
+        "sensitive": true
+      },
+      "request": {
+        "type": "object",
+        "required": true,
+        "configurationMode": "required",
+        "source": {
+          "kind": "binding"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "required_binding"
+      },
+      "idempotencyKey": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "runtime",
+        "source": {
+          "kind": "system",
+          "key": "execution.idempotencyKey"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "fixed"
+      }
+    },
+    "connections": {},
+    "credentials": {},
+    "artifacts": {}
   },
-  "steps": [{ "name": "executeConnectionTest", "type": "plugin.action", "stage": "prepare", "pluginId": "cloud.tencent", "capability": "cloud.service.connection-test", "actionId": "cloud.service.connection-test.v1", "actionContractVersion": "v1", "input": { "cloudServiceRef": "{{variables.cloudServiceRef}}", "credential": { "secretRefs": { "secretId": "{{variables.secretIdSecretRef}}", "secretKey": "{{variables.secretKeySecretRef}}" } }, "request": "{{variables.request}}" }, "inputSchemaSha256": "sha256:7758276d58fb93d49924e1d5dd715c3224a36b206359a6b943e1789ee7e3acf0", "outputSchemaSha256": "sha256:997ee50f0da28771ae5a719e240975db492d6c3497a3f018a3848c62f8ae5d24", "timeoutSeconds": 30, "writeEffect": false, "idempotencyKeyRef": "{{variables.idempotencyKey}}" }]
+  "steps": [
+    {
+      "name": "executeConnectionTest",
+      "type": "plugin.action",
+      "stage": "prepare",
+      "pluginId": "cloud.tencent",
+      "capability": "cloud.service.connection-test",
+      "actionId": "cloud.service.connection-test.v1",
+      "actionContractVersion": "v1",
+      "input": {
+        "cloudServiceRef": "{{variables.cloudServiceRef}}",
+        "credential": {
+          "secretRefs": {
+            "secretId": "{{variables.secretIdSecretRef}}",
+            "secretKey": "{{variables.secretKeySecretRef}}"
+          }
+        },
+        "request": "{{variables.request}}"
+      },
+      "inputSchemaSha256": "sha256:027bc015a53d251db1940e7c690af356b068017ded5e7896e004b42d55b814bf",
+      "outputSchemaSha256": "sha256:fa0e78bb51a64c9d180992e0ceb086c5d71f9d153bd365bd7f9532ac6a701515",
+      "timeoutSeconds": 30,
+      "writeEffect": false,
+      "idempotencyKeyRef": "{{variables.idempotencyKey}}"
+    }
+  ]
 }

@@ -2,7 +2,7 @@
   "apiVersion": "gcac.plugin-manifest/v1",
   "kind": "GcacPlugin",
   "pluginId": "cloud.tencent",
-  "version": "2.0.12",
+  "version": "2.0.14",
   "displayNameKey": "plugin.cloud.tencent.name",
   "descriptionKey": "plugin.cloud.tencent.description",
   "productCategory": "CLOUD_PLATFORM",
@@ -28,7 +28,7 @@
   ],
   "compatibility": {
     "serviceEndpoints": ["https://cdn.tencentcloudapi.com", "https://ssl.tencentcloudapi.com"],
-    "productFamilies": ["cloud.tencent.cdn", "cloud.tencent.ssl", "cloud.tencent.live"],
+    "productFamilies": ["cloud.tencent.cdn"],
     "targetTypes": ["cloud.tencent.cdn.certificate"],
     "artifactContracts": ["certificate.deploy.v1"],
     "managementMethods": ["PLUGIN"],

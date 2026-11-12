@@ -3,7 +3,7 @@
   "platformKey": "cloud.tencent.cdn",
   "displayNameKey": "plugin.cloud.tencent.name",
   "platformMetadata": { "capabilityVersion": "v1", "compatibilityKeys": ["plugin.cloud.tencent.onboarding.compatibility"], "requiredInformationKeys": ["plugin.cloud.tencent.onboarding.requiredCredential"] },
-  "supportStatus": "SUPPORTED",
+  "supportStatus": "IN_REVIEW",
   "deploymentMode": "DIRECT_WORKFLOW",
   "deviceSelection": "NONE",
   "forms": {},

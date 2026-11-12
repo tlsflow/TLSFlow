@@ -1,1 +1,1 @@
-{ "statusCode": 200, "body": { "resources": [{ "id": "ssl-fixture-tencent", "type": "ssl.certificate", "region": "ap-guangzhou" }] } }
+{ "statusCode": 200, "body": { "Response": { "RequestId": "fixture-tencent-discover", "Domains": [{ "Domain": "example.tencent.com", "Area": "ap-guangzhou", "Status": "online", "Https": { "Switch": "on" } }] } } }

@@ -9,6 +9,7 @@
     "properties": {
       "target": { "type": "string", "pattern": "^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,63}$" },
       "certificateName": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$" },
+      "httpsSwitch": { "type": "string", "enum": ["on", "off"] },
       "credential": { "$ref": "#/definitions/tencentCredential" },
       "leafPem": { "type": "string", "minLength": 1, "maxLength": 1048576 },
       "privateKeyPem": { "type": "string", "minLength": 1, "maxLength": 1048576 },
@@ -19,7 +20,7 @@
     },
     "additionalProperties": false
   },
-  "outputSchema": { "type": "object", "required": ["provider", "operation", "status", "domainName", "certificateId", "certificateName"], "properties": { "provider": { "const": "cloud.tencent" }, "operation": { "const": "certificate.deploy" }, "status": { "const": "ACCEPTED" }, "domainName": { "type": "string" }, "certificateId": { "type": "string" }, "certificateName": { "type": "string" }, "deployRecordId": {}, "deployStatus": {}, "requestId": { "type": "string" } }, "additionalProperties": false },
+  "outputSchema": { "type": "object", "required": ["provider", "operation", "status", "domainName", "certificateId", "certificateName", "resourceType", "instanceIdList"], "properties": { "provider": { "const": "cloud.tencent" }, "operation": { "const": "certificate.deploy" }, "status": { "const": "ACCEPTED" }, "domainName": { "type": "string" }, "certificateId": { "type": "string" }, "certificateName": { "type": "string" }, "resourceType": { "const": "cdn" }, "instanceIdList": { "type": "array", "items": { "type": "string" } }, "deployRecordId": {}, "deployStatus": {}, "requestId": { "type": "string" } }, "additionalProperties": false },
   "writeEffect": true,
   "hostPermissions": ["crypto.hmac", "crypto.public-identifier", "network.http"]
 }
