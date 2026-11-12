@@ -446,6 +446,7 @@ export class WorkflowTemplatesDomainService {
           ...(input.tenantId ? { tenantId: input.tenantId } : {}),
           ...(input.templateVersionId ? { workflowVersionId: input.templateVersionId } : {}),
           ...(input.authorization ? { authorization: input.authorization } : {}),
+          ...(input.networkRoute ? { networkRoute: input.networkRoute } : {}),
         })
         : undefined;
       const structuredOutput = normalizeStepOutput(step, dispatchOutput ?? mockOutput);

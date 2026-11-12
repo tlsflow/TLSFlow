@@ -1,5 +1,6 @@
 import type { DeploymentInputContractV1 } from '../../deployment-inputs/dto/deployment-input-contract.dto.js';
 import type { ResolvedDeploymentInputV1 } from '../../deployment-inputs/dto/resolved-deployment-input.dto.js';
+import type { NetworkRoute } from '../../../common/http/network-route.js';
 
 export type WorkflowTemplateStatus = 'draft' | 'published' | 'disabled';
 export type WorkflowTemplateVersionStatus = 'draft' | 'published' | 'disabled';
@@ -473,6 +474,8 @@ export interface WorkflowRuntimeInput {
   tenantId?: string;
   /** 由宿主调用方透传的兼容授权上下文；TLS 证书校验例外不再依赖其中的审批号。 */
   authorization?: WorkflowExecutionAuthorization;
+  /** 当前资产的逻辑网络路由；空值表示控制面直连。 */
+  networkRoute?: NetworkRoute;
 }
 
 export type WorkflowExecutionBranch = 'deploy' | 'rollback';
@@ -588,6 +591,7 @@ export interface WorkflowExecutorDispatchInput {
   mode?: WorkflowTestRunMode;
   /** 由宿主调用方透传的审批上下文。 */
   authorization?: WorkflowExecutionAuthorization;
+  networkRoute?: NetworkRoute;
 }
 
 export interface WorkflowExecutorDispatchResult extends WorkflowMockStepOutput {
