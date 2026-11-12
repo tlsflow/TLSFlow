@@ -1,0 +1,14 @@
+{
+  "plugin.cloud.aliyun.esa.name": "Alibaba Cloud ESA",
+  "plugin.cloud.aliyun.esa.description": "Alibaba Cloud ESA control-plane plugin",
+  "plugin.cloud.aliyun.esa.cloudService": "ESA service object",
+  "plugin.cloud.aliyun.esa.credential": "Alibaba Cloud account credential",
+  "plugin.cloud.aliyun.esa.region": "ESA region",
+  "plugin.cloud.aliyun.esa.accessKeyId": "AccessKey ID",
+  "plugin.cloud.aliyun.esa.accessKeySecret": "AccessKey Secret",
+  "plugin.cloud.aliyun.esa.accountSection": "Cloud account",
+  "plugin.cloud.aliyun.esa.onboarding.compatibility": "Alibaba Cloud ESA domain services",
+  "plugin.cloud.aliyun.esa.onboarding.requiredCredential": "A saved Alibaba Cloud account credential",
+  "plugin.cloud.aliyun.esa.resourceSection": "Resource connection",
+  "plugin.cloud.aliyun.esa.displayName": "Asset name"
+}

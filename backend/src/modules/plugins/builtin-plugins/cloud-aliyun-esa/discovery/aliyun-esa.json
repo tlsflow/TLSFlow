@@ -1,0 +1,8 @@
+{
+  "provider": "cloud.aliyun.esa",
+  "productFamily": "cloud.aliyun.esa",
+  "readOnly": false,
+  "standardObject": "CloudResource",
+  "identityFields": ["resourceId", "resourceType", "region"],
+  "responseFields": { "resources": "resources", "resourceId": "id", "resourceType": "esa.site", "region": "region" }
+}

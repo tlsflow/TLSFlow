@@ -1,0 +1,14 @@
+{
+  "plugin.cloud.aliyun.esa.name": "阿里云 ESA",
+  "plugin.cloud.aliyun.esa.description": "阿里云 ESA 控制面插件",
+  "plugin.cloud.aliyun.esa.cloudService": "ESA 云服务对象",
+  "plugin.cloud.aliyun.esa.credential": "阿里云账号凭据",
+  "plugin.cloud.aliyun.esa.region": "ESA 地域",
+  "plugin.cloud.aliyun.esa.accessKeyId": "AccessKey ID",
+  "plugin.cloud.aliyun.esa.accessKeySecret": "AccessKey Secret",
+  "plugin.cloud.aliyun.esa.onboarding.compatibility": "阿里云 ESA 域名服务",
+  "plugin.cloud.aliyun.esa.onboarding.requiredCredential": "已保存的阿里云账号凭据",
+  "plugin.cloud.aliyun.esa.accountSection": "云账号配置",
+  "plugin.cloud.aliyun.esa.resourceSection": "资源接入",
+  "plugin.cloud.aliyun.esa.displayName": "资产名称"
+}

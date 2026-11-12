@@ -1,0 +1,37 @@
+{
+  "protocol": "gcac.cloud-account-onboarding/v2",
+  "assetKind": "CLOUD_ACCOUNT",
+  "providerKey": "cloud.aliyun.esa",
+  "display": {
+    "nameKey": "plugin.cloud.aliyun.esa.name",
+    "descriptionKey": "plugin.cloud.aliyun.esa.description",
+    "logoResource": "logos/logo-square.svg"
+  },
+  "platformMetadata": {
+    "capabilityVersion": "v1",
+    "compatibilityKeys": ["plugin.cloud.aliyun.esa.onboarding.compatibility"],
+    "requiredInformationKeys": ["plugin.cloud.aliyun.esa.onboarding.requiredCredential"]
+  },
+  "credentialContractResource": "credential-contracts/cloud-account.json",
+  "capabilities": {
+    "connectionTest": "cloud.service.connection-test",
+    "discover": "cloud.service.discover"
+  },
+  "submit": {
+    "target": "CLOUD_ACCOUNT_ASSET",
+    "scopeSchema": "cloud.aliyun.esa"
+  },
+  "projection": {
+    "apiVersion": "gcac.cloud-service/v1",
+    "resourceMapping": "aliyun.esa"
+  },
+  "defaults": {
+    "request": {
+      "uri": "/",
+      "method": "POST",
+      "action": "ListSites",
+      "apiVersion": "esa-20240910",
+      "endpoint": "https://esa.ap-southeast-1.aliyuncs.com"
+    }
+  }
+}

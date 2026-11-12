@@ -1,0 +1,1 @@
+{ "statusCode": 200, "body": { "resources": [{ "id": "esa-fixture-aliyun", "type": "esa.site", "region": "cn-hangzhou", "provider": "cloud.aliyun.esa", "frameworkKey": "aliyun.esa", "frameworkDisplayName": "阿里云 ESA" }] } }
