@@ -1083,7 +1083,7 @@ const workflowStepReady = computed(() => {
   const selectedVersionIsPublished = assetDraft.workflowVersionId
     && workflowVersionStatus(selectedWorkflowVersion.value) === 'published'
   const versionSelectionReady = selectedVersionIsPublished
-  const gatewayReady = assetDraft.workflowRunner === 'CONTROL_PLANE' || assetDraft.workflowGatewayId.trim()
+  const gatewayReady = true
   return Boolean(
     assetDraft.workflowId.trim()
     && versionSelectionReady
@@ -2003,7 +2003,7 @@ async function loadExistingWorkflowExecutionBinding(bindingId: string) {
   assetDraft.workflowId = String(binding.workflowTemplateId ?? '')
   assetDraft.workflowVersionSelection = 'LATEST_PUBLISHED'
   assetDraft.workflowVersionId = ''
-  assetDraft.workflowRunner = String(binding.runner ?? 'CONTROL_PLANE') as WorkflowRunnerType
+  assetDraft.workflowRunner = 'CONTROL_PLANE' as WorkflowRunnerType
   assetDraft.workflowGatewayId = String(binding.gatewayId ?? '')
   const inputBindings = readInputBindingsV1(binding.inputBindings) ?? createInputBindingsV1()
   deploymentInputBindings.value = inputBindings
@@ -2648,8 +2648,8 @@ function buildWorkflowExecutionInput(): Record<string, unknown> {
     ...(identity.workflowKey ? { workflowKey: identity.workflowKey } : {}),
     workflowTemplateId: assetDraft.workflowId.trim(),
     workflowVersionSelection: 'CURRENT',
-    runner: assetDraft.workflowRunner,
-    ...(assetDraft.workflowRunner === 'GATEWAY' ? { gatewayId: assetDraft.workflowGatewayId.trim() } : {}),
+    runner: 'CONTROL_PLANE',
+
     inputBindings: deploymentInputBindings.value,
     ...(assetDraft.workflowExecutionBindingId ? {
       bindingId: assetDraft.workflowExecutionBindingId,
@@ -3244,7 +3244,7 @@ function buildDeploymentStrategyPayload(workflowTarget?: WorkflowTargetInfo): Re
         capabilityKey: identity.capabilityKey || undefined,
         workflowId: assetDraft.workflowId.trim(),
         workflowVersionSelection: 'CURRENT',
-        runner: assetDraft.workflowRunner,
+        runner: 'CONTROL_PLANE',
         gatewayId,
         target: workflowTarget,
         inputBindings: deploymentInputBindings.value,
@@ -5226,14 +5226,12 @@ function managedTargetLabel(target: ApiRecord): string {
           <template v-if="workflowExecutionEnabled">
             <div class="asset-form__grid">
               <GcWorkflowExecutionForm
+                hide-routing
                 v-model:workflow-id="assetDraft.workflowId"
                 v-model:runner="assetDraft.workflowRunner"
-                v-model:gateway-id="assetDraft.workflowGatewayId"
                 class="asset-form__field--wide"
                 :workflows="workflowItems"
-                :gateways="gatewayItems"
                 :workflow-loading="workflowListLoading"
-                :gateway-loading="gatewayListLoading"
                 :labels="{
                   workflow: t('assets.fields.selectWorkflow'), workflowPlaceholder: t('assets.select.workflow'), runner: t('assets.fields.runner'), controlPlane: t('assets.runners.controlPlane'), gateway: t('assets.runners.gateway'), gatewayPlaceholder: t('assets.select.gateway'),
                 }"

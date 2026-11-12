@@ -1,16 +1,14 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
 import BusinessResourcePage from '@/views/BusinessResourcePage.vue'
 import type { BusinessPageConfig } from '@/views/business-page.types'
-import {
-  createAgentInstallMaterials,
-} from '@/api/modules/assets.api'
-import { listGateways } from '@/api/modules/gateways.api'
+import { createGatewayInstallSession, listGateways, getGatewayPolicy, deleteGateway } from '@/api/modules/gateways.api'
 import { readNumber, readPath, readString, type ViewRow } from '@/composables/useBusinessPage'
 import type { ApiRecord } from '@/api/modules/common'
 import { GcModal, GcStatusTag } from '@/design-system/components'
+import { copyTextToClipboard } from '@/utils/clipboard'
 import { formatBrowserLocalTime, formatMaybeLocalTimeByCandidates } from '@/utils/browser-local-time'
 
 type GatewayPlatform = 'linux_go' | 'windows_go'
@@ -26,15 +24,11 @@ const gatewayPlatformProfiles: Record<GatewayPlatform, {
   },
 }
 
-interface InstallMaterialSession {
+interface GatewayInstallSession {
   platform: GatewayPlatform
   zone: string
-  enrollmentToken: string
+  installCommand: string
   expiresAt?: string
-  relayAllowedTargets: string[]
-  relayAllowedPorts: number[]
-  materials: unknown[]
-  task: unknown
 }
 
 const pageRef = ref<InstanceType<typeof BusinessResourcePage> | null>(null)
@@ -43,11 +37,12 @@ const detailModalOpen = ref(false)
 const installModalOpen = ref(false)
 const installPending = ref(false)
 const installError = ref('')
+const commandCopied = ref(false)
 const selectedInstallPlatform = ref<GatewayPlatform>('linux_go')
 const installZone = ref('default')
-const installTargets = ref('')
-const installPorts = ref('')
-const installSession = ref<InstallMaterialSession | null>(null)
+const installSession = ref<GatewayInstallSession | null>(null)
+const reinstallAgentKey = ref('')
+const deleteError = ref('')
 const { t } = useI18n()
 const route = useRoute?.() ?? { query: {} as Record<string, string | string[] | undefined> }
 const gatewayFilters = ref<Record<string, string>>({
@@ -68,7 +63,7 @@ const gatewayStats = computed(() => ({
   successRate: formatSuccessRate(readPath(gatewayRaw.value ?? {}, 'successRate') ?? readPath(gatewayRaw.value ?? {}, 'statistics.successRate')),
   lastHeartbeatAt: formatMaybeLocalTimeByCandidates(readString(gatewayRaw.value ?? {}, ['lastHeartbeatAt', 'lastSeenAt', 'heartbeatAt', 'updatedAt']), ['lastHeartbeatAt'])
 }))
-const gatewayRegion = computed(() => firstDisplayValue(gatewayRaw.value, ['zoneName', 'zoneId', 'zoneIds', 'networkZone']) || t('gateways.values.defaultRegion'))
+const gatewayRegion = computed(() => firstDisplayValue(gatewayRaw.value, ['zoneNames', 'zoneName', 'zoneId', 'zoneIds', 'networkZone']) || t('gateways.values.defaultRegion'))
 const gatewayStatus = computed(() => readString(gatewayRaw.value ?? {}, ['status', 'state', 'onlineStatus']) || String(selectedGateway.value?.status ?? ''))
 const gatewayDisplayName = computed(() => {
   const name = String(selectedGateway.value?.name ?? '').trim()
@@ -96,50 +91,90 @@ const gatewayAbilities = computed(() => {
   return abilities
 })
 
+const policy = ref<Record<string, unknown>>({})
+const policyError = ref('')
+const policyBindings = computed(() => Array.isArray(policy.value.bindings) ? policy.value.bindings as Array<{ targetId: string; name?: string }> : [])
+const policyRules = computed(() => Array.isArray(policy.value.rules) ? policy.value.rules as Array<{ host: string; port: number; sources: string[] }> : [])
+let policyTimer: ReturnType<typeof setInterval> | undefined
+
+async function refreshPolicy() {
+  const id = selectedGateway.value?.id
+  if (!id) return
+  try {
+    const result = await getGatewayPolicy(String(id))
+    if (selectedGateway.value?.id === id) { policy.value = result.data ?? {}; policyError.value = '' }
+  } catch (cause) { policyError.value = cause instanceof Error ? cause.message : t('api.errors.requestFailed') }
+}
+
+watch(detailModalOpen, open => {
+  if (policyTimer) clearInterval(policyTimer)
+  if (open) {
+    policy.value = {}
+    void refreshPolicy()
+    policyTimer = setInterval(() => { void refreshPolicy() }, 10000)
+  }
+})
+onUnmounted(() => { if (policyTimer) clearInterval(policyTimer) })
+
 function openGatewayInstallModal() {
   installModalOpen.value = true
   installError.value = ''
   installSession.value = null
-  installTargets.value = ''
-  installPorts.value = ''
+  reinstallAgentKey.value = ''
+  commandCopied.value = false
 }
 
-async function requestGatewayInstallMaterials() {
+async function openGatewayReinstallModal(row: ViewRow) {
+  selectedGateway.value = row
+  const raw = row.raw ?? {}
+  const platform = readString(raw, ['platform', 'agentPlatform', 'os'])
+  selectedInstallPlatform.value = /windows/i.test(platform) ? 'windows_go' : 'linux_go'
+  installZone.value = firstDisplayValue(raw, ['zoneNames', 'zoneName', 'zoneId', 'networkZone']) || 'default'
+  reinstallAgentKey.value = readString(raw, ['agentKey', 'id'])
+  openGatewayInstallModal()
+}
+
+async function removeOfflineGateway(row: ViewRow) {
+  deleteError.value = ''
+  if (String(row.status ?? '').toLowerCase() !== 'offline') return
+  try {
+    // 网关目录 ID 与注册身份 ID 不可互换，删除接口需要关联的 Agent ID。
+    await deleteGateway(String(row.id))
+    await pageRef.value?.reload?.()
+  } catch (cause) {
+    deleteError.value = cause instanceof Error ? cause.message : t('api.errors.requestFailed')
+  }
+}
+
+async function requestGatewayInstallCommand() {
+  commandCopied.value = false
   installPending.value = true
   installError.value = ''
   try {
-    const relayAllowedTargets = parseTargetList(installTargets.value)
-    const relayAllowedPorts = parsePortList(installPorts.value)
-    if (!relayAllowedTargets.length || !relayAllowedPorts.length) {
-      throw new Error(t('gateways.errors.relayPolicyRequired'))
-    }
-    const result = await createAgentInstallMaterials({
-      platform: selectedInstallPlatform.value,
-      zone: installZone.value || 'default',
-      role: 'gateway',
-      relayAllowedTargets,
-      relayAllowedPorts,
-    })
+    const platform = selectedInstallPlatform.value
+    const zone = installZone.value || 'default'
+    const result = reinstallAgentKey.value
+      ? await createGatewayInstallSession(platform, zone, reinstallAgentKey.value)
+      : await createGatewayInstallSession(platform, zone)
     const data = result.data ?? {}
-    const materials = Array.isArray(data.materials) ? data.materials : []
-    if (!materials.length || !isRecord(materials[0]) || !isRecord(data.task)) {
-      throw new Error(t('api.errors.requestFailed'))
-    }
+    const installCommand = readString(data, ['installCommand'])
+    if (!installCommand) throw new Error(t('api.errors.requestFailed'))
     installSession.value = {
-      platform: selectedInstallPlatform.value,
-      zone: readString(data, ['zone']) || installZone.value || 'default',
-      enrollmentToken: readString(data, ['enrollmentToken']) || '',
+      platform,
+      zone: readString(data, ['zone']) || zone,
+      installCommand,
       expiresAt: readString(data, ['expiresAt']),
-      relayAllowedTargets: normalizeList(data, ['relayAllowedTargets']),
-      relayAllowedPorts: normalizeList(data, ['relayAllowedPorts']).map(Number).filter((value) => Number.isInteger(value)),
-      materials,
-      task: data.task,
     }
   } catch (cause) {
     installError.value = cause instanceof Error ? cause.message : t('api.errors.requestFailed')
   } finally {
     installPending.value = false
   }
+}
+
+async function copyInstallCommand() {
+  if (!installSession.value) return
+  commandCopied.value = await copyTextToClipboard(installSession.value.installCommand)
 }
 
 function handleGatewaySelection(row: ViewRow | null) {
@@ -203,14 +238,6 @@ function hasAny(values: Set<string>, candidates: readonly string[]): boolean {
   return candidates.some((candidate) => values.has(candidate))
 }
 
-function parseTargetList(value: string): string[] {
-  return [...new Set(value.split(/[\n,]/u).map((item) => item.trim()).filter(Boolean))]
-}
-
-function parsePortList(value: string): number[] {
-  return [...new Set(value.split(/[\n,]/u).map((item) => Number(item.trim())).filter((item) => Number.isInteger(item) && item >= 1 && item <= 65535))]
-}
-
 function isTechnicalId(value: string): boolean {
   return /^(agt|gw|gateway|agent)_[a-z0-9_:-]+$/iu.test(value.trim())
 }
@@ -258,9 +285,10 @@ const config = computed<BusinessPageConfig>(() => ({
   defaultStatus: 'ONLINE',
   defaultRisk: 'MEDIUM',
   columns: [
-    { key: 'name', title: t('gateways.columns.gateway'), candidates: ['name', 'gatewayName', 'id'] },
-    { key: 'agentId', title: 'Agent', candidates: ['agentId'] },
-    { key: 'zone', title: t('gateways.columns.region'), candidates: ['zoneName', 'zoneId', 'zoneIds', 'networkZone'] },
+    { key: 'name', title: t('gateways.columns.hostname'), candidates: ['hostname', 'name', 'gatewayName', 'id'] },
+    { key: 'zone', title: t('gateways.columns.region'), candidates: ['zoneNames', 'zoneName', 'zoneId', 'zoneIds', 'networkZone'] },
+    { key: 'ipAddress', title: t('gateways.columns.ipAddress'), candidates: ['ipAddress'] },
+    { key: 'version', title: t('gateways.columns.agentVersion'), candidates: ['version'] },
     { key: 'status', title: t('gateways.columns.status'), candidates: ['status', 'state', 'onlineStatus'] },
     { key: 'load', title: t('gateways.columns.load'), candidates: ['currentLoad', 'load', 'activeTasks'] },
     { key: 'updatedAt', title: t('gateways.columns.lastHeartbeat'), candidates: ['lastHeartbeatAt', 'lastSeenAt', 'heartbeatAt', 'updatedAt'] },
@@ -288,7 +316,14 @@ const config = computed<BusinessPageConfig>(() => ({
   onFiltersChange: (next) => { gatewayFilters.value = next },
   emptyTitle: t('gateways.empty.title'),
   emptyDescription: t('gateways.empty.description'),
-  load: (query) => listGateways({ ...query, sort: 'updatedAt:desc', filters: gatewayFilters.value }),
+  load: async (query) => {
+    const response = await listGateways({ ...query, sort: 'updatedAt:desc', filters: gatewayFilters.value })
+    if (!response.data) return response
+    // 通用列表用 name 生成主链接，在此优先使用网关上报的主机名。
+    return { ...response, data: { ...response.data, items: response.data.items.map(record => ({
+      ...record, name: readString(record, ['hostname', 'name', 'gatewayName', 'id'])
+    })) } }
+  },
   actions: [],
   rowActions: [
     {
@@ -297,6 +332,19 @@ const config = computed<BusinessPageConfig>(() => ({
       reloadAfterRun: false,
       run: openDetailModal,
     },
+    {
+      label: t('gateways.actions.installGatewayAgent'),
+      permission: 'gateway.write',
+      reloadAfterRun: false,
+      run: openGatewayReinstallModal,
+    },
+    {
+      label: t('common.delete'),
+      permission: 'gateway.write',
+      hidden: row => String(row.status ?? '').toLowerCase() !== 'offline',
+      reloadAfterRun: false,
+      run: removeOfflineGateway,
+    },
   ],
   onSelectionChange: handleGatewaySelection,
 }))
@@ -304,6 +352,7 @@ const config = computed<BusinessPageConfig>(() => ({
 
 <template>
   <section class="gc-page gateway-page">
+    <p v-if="deleteError" role="alert" class="gateway-command-modal__error">{{ deleteError }}</p>
     <BusinessResourcePage ref="pageRef" :config="config" />
 
     <GcModal v-model:open="installModalOpen" :title="t('gateways.modals.install.title')" size="lg" :close-on-backdrop="false">
@@ -330,30 +379,22 @@ const config = computed<BusinessPageConfig>(() => ({
           <input v-model.trim="installZone" type="text" :placeholder="t('gateways.fields.defaultRegion')">
         </label>
 
-        <label class="gateway-command-modal__field">
-          <span class="gateway-command-modal__label">{{ t('gateways.fields.relayTargets') }}</span>
-          <textarea v-model="installTargets" rows="3" :placeholder="t('gateways.fields.relayTargetsPlaceholder')"></textarea>
-        </label>
+        <p>{{ t('gateways.policy.installHint') }}</p>
 
-        <label class="gateway-command-modal__field">
-          <span class="gateway-command-modal__label">{{ t('gateways.fields.relayPorts') }}</span>
-          <input v-model="installPorts" type="text" :placeholder="t('gateways.fields.relayPortsPlaceholder')">
-        </label>
-
-        <button class="gc-button gateway-command-modal__primary" type="button" :disabled="installPending" @click="requestGatewayInstallMaterials">
-          {{ installPending ? t('gateways.actions.generating') : t('gateways.modals.install.title') }}
+        <button class="gc-button gateway-command-modal__primary" type="button" :disabled="installPending" @click="requestGatewayInstallCommand">
+          {{ installPending ? t('gateways.actions.generating') : t('gateways.actions.generateInstallCommand') }}
         </button>
         <p v-if="installError" class="gateway-command-modal__error">{{ installError }}</p>
 
-        <div v-if="installSession" class="gateway-material-modal__result">
+        <div v-if="installSession" class="gateway-command-modal__result">
           <dl class="gateway-command-modal__meta">
             <div><dt>{{ t('gateways.fields.platform') }}</dt><dd>{{ platformLabel(installSession.platform) }}</dd></div>
             <div><dt>{{ t('gateways.fields.region') }}</dt><dd>{{ installSession.zone }}</dd></div>
-            <div><dt>{{ t('gateways.fields.relayTargets') }}</dt><dd>{{ installSession.relayAllowedTargets.join(', ') }}</dd></div>
-            <div><dt>{{ t('gateways.fields.relayPorts') }}</dt><dd>{{ installSession.relayAllowedPorts.join(', ') }}</dd></div>
             <div><dt>{{ t('gateways.fields.expiresAt') }}</dt><dd>{{ formatBrowserLocalTime(installSession.expiresAt) || '-' }}</dd></div>
           </dl>
-          <pre class="gateway-material-modal__payload">{{ JSON.stringify({ enrollmentToken: installSession.enrollmentToken, materials: installSession.materials, task: installSession.task }, null, 2) }}</pre>
+          <p>{{ t(installSession.platform === 'windows_go' ? 'gateways.installScript.windowsHint' : 'gateways.installScript.linuxHint') }}</p>
+          <pre class="gateway-command-modal__command"><code>{{ installSession.installCommand }}</code></pre>
+          <button class="gc-button" type="button" @click="copyInstallCommand">{{ t(commandCopied ? 'gateways.actions.copied' : 'gateways.actions.copyInstallCommand') }}</button>
         </div>
       </section>
 
@@ -376,6 +417,18 @@ const config = computed<BusinessPageConfig>(() => ({
         </header>
 
         <section class="gateway-detail-modal__sections">
+          <article class="gateway-detail-modal__section">
+            <h3>{{ t('gateways.policy.title') }}</h3>
+            <p>{{ t(policy.status === 'applied' ? 'gateways.policy.applied' : 'gateways.policy.pending') }}</p>
+            <p v-if="policyError" class="gateway-command-modal__error">{{ policyError }}</p>
+            <p>{{ t('gateways.policy.assetManaged') }}</p>
+            <p v-if="!policyBindings.length">{{ t('gateways.policy.empty') }}</p>
+            <div v-for="binding in policyBindings" :key="binding.targetId">
+              <span>{{ binding.name || binding.targetId }}</span>
+            </div>
+            <p v-for="rule in policyRules" :key="`${rule.host}:${rule.port}`">{{ rule.host }}:{{ rule.port }}</p>
+          </article>
+
           <article class="gateway-detail-modal__section">
             <div class="gateway-detail-modal__section-head">
               <h3>{{ t('gateways.detail.sections.overview') }}</h3>
@@ -420,7 +473,7 @@ const config = computed<BusinessPageConfig>(() => ({
 <style scoped>
 .gateway-page { display: grid; gap: var(--gc-space-5); }
 .gateway-command-modal,
-.gateway-detail-modal { display: grid; gap: var(--gc-space-4); }
+.gateway-detail-modal { display: grid; min-width: 0; gap: var(--gc-space-4); overflow-wrap: anywhere; }
 .gateway-command-modal__field { display: grid; gap: var(--gc-space-2); }
 .gateway-command-modal__label { margin: 0; color: var(--gc-color-text-muted); font-size: var(--gc-font-size-xs); font-weight: 850; }
 .gateway-command-modal__platforms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gc-space-3); }
@@ -460,7 +513,9 @@ const config = computed<BusinessPageConfig>(() => ({
 .gateway-command-modal textarea:focus { border-color: var(--gc-color-focus); outline: none; box-shadow: var(--gc-shadow-focus); background: var(--gc-color-surface-field-focus); }
 .gateway-command-modal__primary { justify-self: start; box-shadow: var(--gc-shadow-button-primary); }
 .gateway-command-modal__error { margin: 0; border: var(--gc-border-width-default) solid var(--gc-color-danger-border); border-radius: var(--gc-radius-md); padding: var(--gc-space-3); color: var(--gc-color-danger); background: var(--gc-color-danger-bg); font-weight: 800; }
-.gateway-command-modal__result { display: grid; gap: var(--gc-space-3); }
+.gateway-command-modal__result { display: grid; min-width: 0; gap: var(--gc-space-3); }
+.gateway-command-modal > * { min-width: 0; }
+.gateway-command-modal__command { min-width: 0; max-width: 100%; margin: 0; padding: var(--gc-space-3); white-space: pre-wrap; overflow-wrap: anywhere; border-radius: var(--gc-radius-control); background: var(--gc-color-surface-raised); font-family: var(--gc-font-family-mono); }
 .gateway-command-modal__meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gc-space-3); margin: 0; }
 .gateway-command-modal__meta > div { border: var(--gc-border-width-default) solid var(--gc-color-border); border-radius: var(--gc-radius-control); padding: var(--gc-space-3); background: var(--gc-color-surface-raised); }
 .gateway-command-modal__meta dt { margin-bottom: var(--gc-space-1); color: var(--gc-color-text-muted); font-size: var(--gc-font-size-xs); font-weight: 850; }

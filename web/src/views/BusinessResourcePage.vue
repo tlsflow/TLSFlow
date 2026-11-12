@@ -424,6 +424,12 @@ defineExpose({
         </slot>
       </template>
 
+      <template #cell-managementMethod="{ row }">
+        <slot name="cell-managementMethod" :row="row">
+          {{ row.managementMethod }}
+        </slot>
+      </template>
+
       <template #cell-deviceVersion="{ row }">
         <slot name="cell-deviceVersion" :row="row">
           {{ row.deviceVersion }}

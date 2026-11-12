@@ -1790,7 +1790,13 @@ export default {
     }
   },
   gateways: {
+    installScript: {"linuxHint": "Execute este comando como root ou com sudo no host Linux de destino.", "windowsHint": "Execute este comando no PowerShell como administrador no host Windows de destino."},
+    policy: {
+      direct: 'Conexão direta', directShort: 'Direto', relayShort: 'Relay',
+      bidirectional: 'Instalação, relatórios e gerenciamento usam o gateway selecionado.',
+      assetManaged: 'A conexão pelo gateway é configurada nos ativos. Aqui os registros são somente leitura.',"title": "Autorização automática", "installHint": "Vincule ativos ou aplicativos após a instalação. Endereços e portas são sincronizados automaticamente. Sem destinos, o encaminhamento é negado.", "applied": "Aplicado", "pending": "Sincronização pendente", "search": "Pesquisar ativos ou aplicativos", "target": "Destino da conexão", "select": "Selecione um destino", "bind": "Conectar por este gateway", "unbind": "Desvincular", "empty": "Nenhum destino vinculado. Encaminhamento negado."},
     actions: {
+      installGatewayAgent: 'Instalar',
       addGatewayAgent: 'Adicionar Gateway agent',
       close: 'Fechar',
       copied: 'Copiado',
@@ -1805,6 +1811,9 @@ export default {
       probeRisk: 'Inicia uma sondagem de acessibilidade a partir da região deste Gateway.'
     },
     columns: {
+      hostname: 'Nome do host',
+      ipAddress: 'Endereço IP',
+      agentVersion: 'Versão do Agent',
       actions: 'Ações',
       gateway: 'Gateway',
       lastHeartbeat: 'Último heartbeat',

@@ -8,6 +8,7 @@
   "managementListenAddress": "0.0.0.0",
   "managementPort": 18935,
   "relayEnabled": false,
+  "relayPolicyMode": "managed",
   "relayListenAddress": "0.0.0.0",
   "relayPort": 18934,
   "relayClientPublicKeys": [],

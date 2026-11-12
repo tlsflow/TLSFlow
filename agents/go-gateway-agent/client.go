@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime"
 	"strings"
@@ -46,24 +47,51 @@ func gatewayMachineID() string {
 }
 
 func gatewayPreferredSourceIP(config *AgentConfig) string {
-	host := strings.TrimSpace(config.ControlPlane)
-	if host == "" {
-		return ""
+	rawURL := strings.TrimSpace(config.ControlPlane)
+	if rawURL != "" {
+		parsed, err := url.Parse(rawURL)
+		if err == nil && parsed.Hostname() != "" {
+			port := parsed.Port()
+			if port == "" {
+				if strings.EqualFold(parsed.Scheme, "https") {
+					port = "443"
+				} else {
+					port = "80"
+				}
+			}
+			// UDP connect 只计算路由，不要求控制面端口正在监听。
+			connection, err := net.DialTimeout("udp", net.JoinHostPort(parsed.Hostname(), port), 3*time.Second)
+			if err == nil {
+				defer connection.Close()
+				if address, ok := connection.LocalAddr().(*net.UDPAddr); ok && address.IP != nil {
+					return address.IP.String()
+				}
+			}
+		}
 	}
-	parsed := strings.SplitN(strings.TrimPrefix(strings.TrimPrefix(host, "https://"), "http://"), "/", 2)[0]
-	if strings.Contains(parsed, ":") {
-		parsed = parsed[:strings.LastIndex(parsed, ":")]
-	}
-	connection, err := net.DialTimeout("tcp", net.JoinHostPort(parsed, "443"), 3*time.Second)
-	if err != nil {
-		connection, err = net.DialTimeout("tcp", net.JoinHostPort(parsed, "80"), 3*time.Second)
-	}
-	if err != nil {
-		return ""
-	}
-	defer connection.Close()
-	if address, ok := connection.LocalAddr().(*net.TCPAddr); ok {
-		return address.IP.String()
+	// 控制面地址无效或路由尚未建立时，选择第一条已启用的非回环 IPv4。
+	if interfaces, err := net.Interfaces(); err == nil {
+		for _, networkInterface := range interfaces {
+			if networkInterface.Flags&net.FlagUp == 0 || networkInterface.Flags&net.FlagLoopback != 0 {
+				continue
+			}
+			addresses, err := networkInterface.Addrs()
+			if err != nil {
+				continue
+			}
+			for _, address := range addresses {
+				var ip net.IP
+				switch value := address.(type) {
+				case *net.IPNet:
+					ip = value.IP
+				case *net.IPAddr:
+					ip = value.IP
+				}
+				if ip != nil && ip.To4() != nil {
+					return ip.To4().String()
+				}
+			}
+		}
 	}
 	return ""
 }
@@ -93,8 +121,11 @@ type registerResponse struct {
 }
 
 type heartbeatRequest struct {
+	PolicyNonce        string   `json:"gatewayPolicyNonce,omitempty"`
+	PolicyVersion      string   `json:"gatewayPolicyVersion,omitempty"`
 	AgentID            string   `json:"agentId"`
 	Version            string   `json:"version"`
+	IPAddress          string   `json:"ipAddress,omitempty"`
 	ManagementEndpoint string   `json:"managementEndpoint,omitempty"`
 	Adapters           []string `json:"adapters,omitempty"`
 	Capabilities       []string `json:"capabilities,omitempty"`
@@ -225,9 +256,26 @@ func registerAgent(ctx context.Context, client *http.Client, config *AgentConfig
 	return &runtimeState{AgentID: response.ID, Hostname: hostname, Version: agentVersion}, nil
 }
 
-func postHeartbeat(ctx context.Context, client *http.Client, config *AgentConfig, state *runtimeState) error {
-	request := heartbeatRequest{AgentID: state.AgentID, Version: state.Version, Adapters: gatewayRouteChannels(), Capabilities: gatewayCapabilityKeys()}
-	return doJSONRequest(ctx, client, config, http.MethodPost, "/api/v1/agents/heartbeat", request, nil)
+func postHeartbeat(ctx context.Context, client *http.Client, config *AgentConfig, state *runtimeState, identity gatewayIdentity) error {
+	request := heartbeatRequest{AgentID: state.AgentID, Version: state.Version, IPAddress: identity.PrimaryIPAddress, ManagementEndpoint: managementEndpointForIdentity(identity, config), Adapters: gatewayRouteChannels(), Capabilities: gatewayCapabilityKeys()}
+	if !managedRelayPolicy(config) {
+		return doJSONRequest(ctx, client, config, http.MethodPost, "/api/v1/agents/heartbeat", request, nil)
+	}
+	nonce, err := newPolicyNonce()
+	if err != nil {
+		return err
+	}
+	request.PolicyNonce = nonce
+	if policy := config.policy.Load(); policy != nil && policy.ExpiresAt.After(time.Now()) {
+		request.PolicyVersion = policy.Version
+	}
+	var response struct {
+		RelayPolicy signedGatewayPolicy `json:"relayPolicy"`
+	}
+	if err := doJSONRequest(ctx, client, config, http.MethodPost, "/api/v1/agents/heartbeat", request, &response); err != nil {
+		return err
+	}
+	return applyGatewayPolicy(config, state, nonce, response.RelayPolicy)
 }
 
 func reportGatewayCapabilities(ctx context.Context, client *http.Client, config *AgentConfig, state *runtimeState) error {

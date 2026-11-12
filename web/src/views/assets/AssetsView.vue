@@ -64,6 +64,12 @@ function includesAction(row: ViewRow, action: string): boolean {
   return Array.isArray(row.raw.availableActions) && (row.raw.availableActions as unknown[]).includes(action)
 }
 
+function assetUsesGateway(row: ViewRow): boolean {
+  const record = row.raw
+  const metadata = asRecord(record.metadata)
+  return Boolean(String(record.gatewayId ?? metadata.gatewayId ?? '').trim())
+}
+
 function assetRefOf(row: ViewRow): UnifiedAssetRef {
   const ref = asRecord(row.raw.assetRef)
   const rootType = ref.rootType
@@ -280,6 +286,16 @@ const config = computed<BusinessPageConfig>(() => ({
       <template #cell-deviceVersion="{ row }">
         <span>{{ row.deviceVersion }}</span>
       </template>
+      <template #cell-managementMethod="{ row }">
+        <span class="devices-page__management-method">
+          <span>{{ row.managementMethod }}</span>
+          <GcStatusTag
+            :status="assetUsesGateway(row) ? 'gateway-relay' : 'direct-connection'"
+            :label="t(assetUsesGateway(row) ? 'gateways.policy.relayShort' : 'gateways.policy.directShort')"
+            :tone="assetUsesGateway(row) ? 'info' : 'success'"
+          />
+        </span>
+      </template>
       <template #cell-controlVersion="{ row }">
         <span class="devices-page__control-version">
           <span>{{ row.controlVersion }}</span>
@@ -337,6 +353,13 @@ const config = computed<BusinessPageConfig>(() => ({
 .devices-page {
   display: grid;
   gap: var(--gc-space-3);
+}
+
+.devices-page__management-method {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gc-space-2);
+  white-space: nowrap;
 }
 
 .devices-page :deep(.business-page__row-actions) {

@@ -1816,7 +1816,13 @@ export default {
     }
   },
   gateways: {
+    installScript: {"linuxHint": "対象 Linux ホストで root または sudo 権限で実行してください。", "windowsHint": "対象 Windows ホストの管理者 PowerShell で実行してください。"},
+    policy: {
+      direct: '直接接続', directShort: '直接', relayShort: '中継',
+      bidirectional: 'インストール、Agent の報告、管理接続は選択したゲートウェイを経由します。',
+      assetManaged: 'ゲートウェイ接続は資産で設定します。ここでは関連レコードのみ表示します。',"title": "アクセス権限の自動管理", "installHint": "インストール後に資産やアプリを関連付けると、アドレスとポートが自動同期されます。未設定の場合は転送を拒否します。", "applied": "適用済み", "pending": "同期待ち", "search": "資産やアプリを検索", "target": "接続先", "select": "接続先を選択", "bind": "このゲートウェイ経由で接続", "unbind": "関連付け解除", "empty": "接続先が未設定のため転送できません。"},
     actions: {
+      installGatewayAgent: 'インストール',
       addGatewayAgent: '追加 Gateway agent',
       close: '閉じる',
       copied: 'コピー済み',
@@ -1831,6 +1837,9 @@ export default {
       probeRisk: 'この Gateway が属するゾーンから到達性プローブを 1 回実行します。'
     },
     columns: {
+      hostname: 'ホスト名',
+      ipAddress: 'IP アドレス',
+      agentVersion: 'Agent バージョン',
       actions: '操作',
       gateway: 'ゲートウェイ',
       lastHeartbeat: '直近ハートビート',

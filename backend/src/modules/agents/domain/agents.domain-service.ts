@@ -69,6 +69,16 @@ export class AgentsDomainService {
     const hostname = normalizeRequired(input.hostname, 'hostname').toLowerCase();
     const version = normalizeRequired(input.version, 'version');
     const osType = normalizeRequired(input.osType, 'osType').toUpperCase();
+    const ipAddress = input.ipAddress?.trim();
+    const managementEndpoint = normalizeManagementEndpoint(input.managementEndpoint);
+    if (normalizeOptionalKey(input.role ?? '') === 'gateway') {
+      if (ipAddress && isIP(ipAddress) === 0) {
+        throw new AppError('VALIDATION_FAILED', 'Gateway 的 ipAddress 必须是数值 IP 地址');
+      }
+      if (managementEndpoint && isIP(new URL(managementEndpoint).hostname) === 0) {
+        throw new AppError('VALIDATION_FAILED', 'Gateway 的 managementEndpoint 必须使用数值 IP 地址');
+      }
+    }
     return {
       agentKey,
       machineId: input.machineId?.trim(),
@@ -78,8 +88,10 @@ export class AgentsDomainService {
       version,
       osType,
       arch: input.arch?.trim(),
-      ipAddress: input.ipAddress?.trim(),
-      managementEndpoint: normalizeManagementEndpoint(input.managementEndpoint),
+      ipAddress,
+      managementEndpoint,
+      gatewayId: input.gatewayId?.trim() || undefined,
+      gatewayProxyUrl: input.gatewayProxyUrl?.trim() || undefined,
       linuxDistribution: input.linuxDistribution?.trim(),
       osVersion: input.osVersion?.trim(),
       labels: [...new Set((input.labels ?? []).map((label) => label.trim().toLowerCase()).filter(Boolean))],
@@ -193,7 +205,7 @@ export class AgentsDomainService {
     const platform = normalizeInstallSessionPlatform(input.platform);
     const platformFamily = normalizeLinuxPlatformFamily(platform, input.platformFamily);
     const role = normalizeInstallSessionRole(input.role);
-    if (WINDOWS_FULL_AGENT_PLATFORMS.has(platform) && role !== 'full_agent') throw new AppError('VALIDATION_FAILED', 'Windows Full/Compatibility Agent 安装会话只允许 full_agent 角色');
+    if (WINDOWS_FULL_AGENT_PLATFORMS.has(platform) && role !== 'full_agent' && !(platform === 'windows_go_service' && role === 'gateway')) throw new AppError('VALIDATION_FAILED', 'Windows Full/Compatibility Agent 安装会话只允许 full_agent 角色');
     if (platform === WINDOWS_ADCS_PLATFORM && role !== 'adcs_agent') throw new AppError('VALIDATION_FAILED', 'Windows AD CS Agent 安装会话只允许 adcs_agent 角色');
     if (platform === 'linux_go_systemd' && role === 'adcs_agent') throw new AppError('VALIDATION_FAILED', 'AD CS Agent 只支持 Windows AD CS 平台');
 
@@ -210,7 +222,7 @@ export class AgentsDomainService {
     const now = new Date();
     const id = newId('aginst');
     const bootstrapToken = createInstallBootstrapToken();
-    const profile = isWindowsFullAgentPlatform(platform) || platform === WINDOWS_ADCS_PLATFORM
+    const profile = role === 'gateway' ? normalizeGatewayInstallProfile(input, platform) : isWindowsFullAgentPlatform(platform) || platform === WINDOWS_ADCS_PLATFORM
       ? normalizeWindowsInstallProfile(input, id, platform)
       : normalizeLinuxInstallProfile(input);
     const defaultAgentKey = `${INSTALL_AGENT_KEY_PREFIX[platform]}.${id.toLowerCase()}`;
@@ -250,6 +262,7 @@ export class AgentsDomainService {
       }
       return {};
     }
+    if (targets === undefined && ports === undefined) return {};
     if (!targets?.length || !ports?.length) {
       throw new AppError('VALIDATION_FAILED', 'Gateway 安装必须显式提供 relayAllowedTargets 和 relayAllowedPorts', {
         reason: 'GATEWAY_RELAY_POLICY_REQUIRED',
@@ -735,6 +748,24 @@ function normalizeInstallSessionRole(value: CreateAgentInstallSessionInput['role
   if (!value) return 'full_agent';
   if (value === 'full_agent' || value === 'gateway' || value === 'adcs_agent') return value;
   throw new AppError('VALIDATION_FAILED', '不支持的 Agent 安装角色', { role: value });
+}
+
+/** 网关安装复用会话/脚本机制，目录和服务固定隔离，不能覆盖 Full Agent。 */
+function normalizeGatewayInstallProfile(input: CreateAgentInstallSessionInput, platform: AgentInstallSession['platform']): Pick<AgentInstallSession, 'serviceName' | 'displayName' | 'installRoot' | 'configDir' | 'dataDir' | 'logDir' | 'managementPort'> {
+  const windows = platform === 'windows_go_service';
+  const root = windows ? 'C:\\ProgramData\\GCAC\\Gateway' : '';
+  const profile = {
+    serviceName: 'gcac-gateway-agent', displayName: 'GCAC Gateway Agent',
+    installRoot: windows ? 'C:\\Program Files\\GCAC\\Gateway' : '/opt/gcac/gateway',
+    configDir: windows ? `${root}\\config` : '/etc/gcac/gateway',
+    dataDir: windows ? `${root}\\data` : '/var/lib/gcac/gateway',
+    logDir: windows ? `${root}\\logs` : '/var/log/gcac/gateway',
+    managementPort: 18935,
+  };
+  for (const field of ['serviceName', 'installRoot', 'configDir', 'dataDir', 'logDir'] as const) {
+    if (input[field] !== undefined && input[field] !== profile[field]) throw new AppError('VALIDATION_FAILED', `Gateway 的 ${field} 必须使用独立安装配置`, { field });
+  }
+  return profile;
 }
 
 function normalizeWindowsInstallProfile(

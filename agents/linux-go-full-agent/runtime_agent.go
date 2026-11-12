@@ -41,6 +41,8 @@ type registerRequest struct {
 	Arch               string   `json:"arch,omitempty"`
 	IPAddress          string   `json:"ipAddress,omitempty"`
 	ManagementEndpoint string   `json:"managementEndpoint,omitempty"`
+	GatewayID          string   `json:"gatewayId,omitempty"`
+	GatewayProxyURL    string   `json:"gatewayProxyUrl,omitempty"`
 	LinuxDistribution  string   `json:"linuxDistribution,omitempty"`
 	OSVersion          string   `json:"osVersion,omitempty"`
 	Labels             []string `json:"labels,omitempty"`
@@ -1153,6 +1155,8 @@ func registerAgent(ctx context.Context, client *http.Client, config *AgentConfig
 		Arch:               runtime.GOARCH,
 		IPAddress:          identity.PrimaryIPAddress,
 		ManagementEndpoint: managementEndpointForIdentity(identity, config),
+		GatewayID:          strings.TrimSpace(config.GatewayID),
+		GatewayProxyURL:    config.GatewayProxyURL,
 		LinuxDistribution:  identity.LinuxDistribution,
 		OSVersion:          identity.OSVersion,
 		Labels:             labels,

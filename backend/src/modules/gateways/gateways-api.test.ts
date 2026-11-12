@@ -70,6 +70,26 @@ describe('Gateway Relay 控制面 API', () => {
     assert.deepEqual(body.gateway?.capabilities, ['gateway.relay.tcp']);
   });
 
+  it('Gateway 管理地址拒绝主机名，避免代理解析到不可控 DNS', async () => {
+    const app = await createMigratedApp('gateway-hostname-rejected');
+    const response = await app.inject({
+      method: 'POST',
+      path: '/api/v1/agents/register',
+      headers: testAuthHeaders('gateway-hostname-rejected', 'tenant-gateway-hostname-rejected'),
+      body: {
+        agentKey: 'gateway-agent-hostname',
+        hostname: 'gateway-agent-hostname',
+        version: '1.0.0',
+        osType: 'linux',
+        role: 'gateway',
+        zoneIds: ['zone-prod'],
+        managementEndpoint: 'http://tlsflow:18935',
+      },
+    });
+    assert.equal(response.statusCode, 400);
+    assert.equal((response.body as { errorCode?: string }).errorCode, 'VALIDATION_FAILED');
+  });
+
   it('Gateway 状态 API 只接受 relay.tcp 能力并可查询列表', async () => {
     const app = await createMigratedApp('gateway-status');
     const headers = testAuthHeaders('gateway-status', 'tenant-gateway-status');

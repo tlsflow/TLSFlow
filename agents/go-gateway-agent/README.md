@@ -26,7 +26,7 @@ Gateway 不拉取、确认或提交 Agent Task，不执行探测任务，不生�
 `relayEnabled`、`relayListenAddress`、`relayPort`、`relayClientPublicKeys`（hex ed25519 公钥，兼容字符串或数组）、
 `relayAllowedTargets`、`relayAllowedPorts`、`relayIdleTimeoutSeconds`。
 
-安全边界：缺少客户端公钥或目标/端口白名单时中继启动失败关闭；握手限时 10 秒；并发会话上限 128；空闲超时强制断开；进程关闭时主动关闭所有活动连接。
+安全边界：缺少客户端公钥时中继启动失败；旧静态模式缺少目标/端口白名单也启动失败。新 managed 模式允许空策略上线，但拒绝所有目标连接；握手限时 10 秒；并发会话上限 128；空闲超时强制断开；进程关闭时主动关闭所有活动连接。
 
 ## 构建
 
@@ -63,3 +63,21 @@ Windows 由控制面 bootstrap 脚本安装（服务名 `gcac-gateway-agent`，�
 ```bash
 go test ./...
 ```
+
+## 自动策略（0.1.1）
+
+新安装使用 `relayPolicyMode: "managed"`，安装界面只需平台和区域。在 Gateway 详情中选择已登记资产或应用后，控制面从登记端点自动生成地址与端口配对规则，通过默认 10 秒心跳响应下发 Ed25519 签名快照；下一次心跳确认生效版本。
+
+无需重启服务。解绑、切换、目标地址/端口变更、禁用或删除在后续心跳重新生成策略。没有目标的空策略拒绝所有转发；网络中断超过 60 秒或进程重启后首次同步前也拒绝新连接。撤销不强制关闭已经建立的业务流，其仍按原有超时结束。
+
+策略仅绑定精确 host:port，允许登记的私网端点，不接受 CIDR 扩权；回环、链路本地和云元数据地址仍被拒绝。手写静态配置在不设置 managed 模式时保留兼容，但不会获得动态更新。
+
+## 一键脚本安装（0.1.2）
+
+在 Gateway 页面选择平台和区域，点击“生成安装命令”并复制。在 Linux 终端使用具有 sudo 权限的账户执行，在 Windows 管理员 PowerShell 中执行。命令通过一次性安装会话下载脚本，脚本安装 Gateway 专用产物并注册服务；不需要手工处理安装材料 JSON。
+
+Linux 使用 systemd，Windows 已实现 SCM（服务控制管理器）的 `service run` 入口及停止/关机处理。服务名固定为 `gcac-gateway-agent`，安装目录、配置目录和防火墙规则独立于 Full Agent，管理端口为 18935，Relay 端口为 18934。
+
+Windows 产物为交叉编译结果，真实 Windows 安装、启动和停止验收尚未完成，不能把构建通过视为真机验收通过。
+
+Linux bootstrap 的配置由控制面生成，目标主机无需 Node.js、Python 或 jq；仍需 Bash、curl、tar 及 systemd 等系统安装工具。

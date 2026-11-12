@@ -1815,7 +1815,13 @@ export default {
     }
   },
   gateways: {
+    installScript: {"linuxHint": "在目標 Linux 主機以 root 或 sudo 權限執行以下命令。", "windowsHint": "在目標 Windows 主機的系統管理員 PowerShell 中執行以下命令。"},
+    policy: {
+      direct: '直接連線（不使用閘道）', directShort: '直連', relayShort: '中轉',
+      bidirectional: '安裝、Agent 回報及控制面管理存取均透過所選閘道。',
+      assetManaged: '閘道連線由資產設定，此處僅顯示關聯記錄。',"title": "自動存取授權", "installHint": "安裝後綁定需要透過閘道連線的資產或應用程式，系統會自動同步位址和連接埠；未綁定時拒絕所有轉送。", "applied": "已生效", "pending": "待同步", "search": "搜尋資產或應用程式", "target": "連線目標", "select": "請選擇目標", "bind": "透過此閘道連線", "unbind": "解除綁定", "empty": "尚未綁定目標，目前不允許轉送。"},
     actions: {
+      installGatewayAgent: '安裝',
       addGatewayAgent: "新增 Gateway Agent",
       close: "關閉",
       copied: "已複製",
@@ -1830,6 +1836,9 @@ export default {
       probeRisk: "將從該 Gateway 所在區域啟動一次可連線性探測。"
     },
     columns: {
+      hostname: '主機名稱',
+      ipAddress: 'IP 位址',
+      agentVersion: 'Agent 版本',
       actions: "操作",
       gateway: "閘道",
       lastHeartbeat: "最近心跳",

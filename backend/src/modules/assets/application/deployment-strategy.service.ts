@@ -80,9 +80,10 @@ export function normalizeDeploymentStrategy(input: DeploymentStrategyDto, contex
       };
     }
     const pluginBindingId = optionalNonEmpty(workflow.pluginBindingId);
-    const runner = workflow.runner;
-    if (runner !== 'CONTROL_PLANE' && runner !== 'GATEWAY') throw strategyError('workflow.runner 只支持 CONTROL_PLANE/GATEWAY');
-    if (runner === 'GATEWAY' && !optionalNonEmpty(workflow.gatewayId)) throw strategyError('runner=GATEWAY 时 gatewayId 必填');
+    const requestedRunner = workflow.runner;
+    if (requestedRunner !== 'CONTROL_PLANE' && requestedRunner !== 'GATEWAY') throw strategyError('workflow.runner 只支持 CONTROL_PLANE/GATEWAY');
+    // 应用执行宿主不再承担网络路由；历史 GATEWAY 值兼容读取并在保存时归一为控制面。
+    const runner = 'CONTROL_PLANE' as const;
     const executionBranch = workflow.executionBranch ?? 'deploy';
     if (executionBranch !== 'deploy' && executionBranch !== 'rollback') throw strategyError('workflow.executionBranch 只支持 deploy/rollback');
     const workflowVersionSelection = normalizeWorkflowVersionSelection(workflow.workflowVersionSelection, workflow.workflowVersionId, Boolean(pluginBindingId));

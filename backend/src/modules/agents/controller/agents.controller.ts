@@ -180,6 +180,18 @@ export class AgentsController {
   private async getWindowsBootstrap(request: HttpRequest) {
     const token = readQuery(request, 'token');
     const session = await this.service.getInstallSessionByToken(token);
+    const payloadMode = singleQuery(request, 'payload') === '1';
+    if (request.path === '/agent-install.ps1' && !payloadMode) {
+      return {
+        statusCode: 200,
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'cache-control': 'no-store, no-cache, must-revalidate',
+          'referrer-policy': 'no-referrer',
+        },
+        body: renderWindowsBootstrapLauncher(resolveInstallPublicBaseUrl(request), token),
+      };
+    }
     const manifest = await this.service.buildWindowsInstallManifest(session, resolveInstallPublicBaseUrl(request), token);
     await this.service.consumeInstallSessionByToken(token, request.context.ip);
     return {
@@ -357,6 +369,7 @@ export class AgentsController {
       arch: { type: 'string' },
       ipAddress: { type: 'string' },
       managementEndpoint: { type: 'string' },
+      gatewayId: { type: 'string' },
       linuxDistribution: { type: 'string' },
       osVersion: { type: 'string' },
       labels: { type: 'array' },
@@ -454,9 +467,12 @@ export class AgentsController {
   private heartbeat(request: HttpRequest) {
     rejectRetiredDirectControl(request.body);
     const body = validateObject(request.body, {
+      gatewayPolicyNonce: { type: 'string' },
+      gatewayPolicyVersion: { type: 'string' },
       agentId: { type: 'string', required: true },
       status: { type: 'string', enum: AgentStatuses },
       version: { type: 'string', required: true },
+      ipAddress: { type: 'string' },
       managementEndpoint: { type: 'string' },
       taskSummary: { type: 'object' },
       runtimeHealth: { type: 'object' },
@@ -467,7 +483,7 @@ export class AgentsController {
       maxConcurrentTasks: { type: 'number' },
       successRate: { type: 'number' },
     });
-    return this.service.heartbeat(tenantId(request), body as unknown as AgentHeartbeatInput, requestId(request));
+    return this.service.heartbeat(tenantId(request), body as unknown as AgentHeartbeatInput, requestId(request), request.context.actorType === 'AGENT' ? request.context.actorId : undefined);
   }
 
   private reportCapabilities(request: HttpRequest) {
@@ -889,6 +905,7 @@ export function getAgentsRouteContracts(): RouteContract[] {
           platformFamily: { type: 'string', enum: ['red-hat', 'debian-ubuntu', 'kylin', 'uos'] },
           zone: { type: 'string' },
           agentKey: { type: 'string' },
+          gatewayId: { type: 'string' },
           relayAllowedTargets: { type: 'array', items: { type: 'string' } },
           relayAllowedPorts: { type: 'array', items: { type: 'number' } },
           serviceName: { type: 'string' },
@@ -924,6 +941,7 @@ export function getAgentsRouteContracts(): RouteContract[] {
           zone: { type: 'string' },
           role: { type: 'string', enum: ['full_agent', 'gateway', 'adcs_agent'] },
           platformFamily: { type: 'string', enum: ['red-hat', 'debian-ubuntu', 'kylin', 'uos'] },
+          gatewayId: { type: 'string' },
           relayAllowedTargets: { type: 'array', items: { type: 'string' } },
           relayAllowedPorts: { type: 'array', items: { type: 'number' } },
           bundleUrl: { type: 'string' },
@@ -1018,6 +1036,7 @@ export function getAgentsRouteContracts(): RouteContract[] {
           platformFamily: { type: 'string', enum: ['red-hat', 'debian-ubuntu', 'kylin', 'uos'] },
           zone: { type: 'string' },
           agentKey: { type: 'string' },
+          gatewayId: { type: 'string' },
           relayAllowedTargets: { type: 'array', items: { type: 'string' } },
           relayAllowedPorts: { type: 'array', items: { type: 'number' } },
           serviceName: { type: 'string' },
@@ -1367,6 +1386,7 @@ function validateAgentInstallSessionBody(input: unknown): CreateAgentInstallSess
     platformFamily: { type: 'string', enum: ['red-hat', 'debian-ubuntu', 'kylin', 'uos'] },
     zone: { type: 'string' },
     agentKey: { type: 'string' },
+    gatewayId: { type: 'string' },
     serviceName: { type: 'string' },
     displayName: { type: 'string' },
     installRoot: { type: 'string' },
@@ -1391,6 +1411,11 @@ function resolveInstallPublicBaseUrl(request: HttpRequest): string {
 
 function singleHeader(request: HttpRequest, key: string): string | undefined {
   const value = request.headers[key];
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function singleQuery(request: HttpRequest, key: string): string | undefined {
+  const value = request.query[key];
   return Array.isArray(value) ? value[0] : value;
 }
 
@@ -1432,6 +1457,38 @@ function renderWindowsBootstrapScript(manifest: unknown): string {
   const script = WINDOWS_COMPATIBILITY_PLATFORMS.has(String(platform)) ? renderWindowsCompatibilityBootstrapScript(manifest) : renderWindowsGoBootstrapScript(manifest);
   // 此入口固定由 `irm | iex` 执行。BOM 会被 Invoke-Expression 当成命令名称的一部分。
   return script.charCodeAt(0) === 0xFEFF ? script.slice(1) : script;
+}
+
+function renderWindowsBootstrapLauncher(baseUrl: string, token: string): string {
+  const payloadUrl = `${baseUrl}/agent-install.ps1?token=${encodeURIComponent(token)}&payload=1`;
+  const escapedPayloadUrl = payloadUrl.replace(/'/gu, "''");
+  return [
+    '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::UTF8',
+    "$ErrorActionPreference = 'Stop'",
+    "$ProgressPreference = 'SilentlyContinue'",
+    `$payloadUrl = '${escapedPayloadUrl}'`,
+    "$payloadPath = Join-Path ([System.IO.Path]::GetTempPath()) ('gcac-agent-bootstrap-' + [guid]::NewGuid().ToString('N') + '.ps1')",
+    "$debugPath = Join-Path ([System.IO.Path]::GetTempPath()) ('gcac-agent-install-' + [guid]::NewGuid().ToString('N') + '.log')",
+    'function Write-GcacInstallLog { param([string]$Message) $line = "[$([DateTime]::Now.ToString(\'s\'))] $Message"; Add-Content -LiteralPath $debugPath -Value $line; Write-Host "[GCAC] $Message" }',
+    'function Download-GcacPayload { param([string]$Uri, [string]$OutFile) $last = $null; for ($attempt = 1; $attempt -le 3; $attempt++) { try { $request = [System.Net.HttpWebRequest]::Create($Uri); $request.Method = \'GET\'; $request.Proxy = $null; $request.KeepAlive = $true; $request.Timeout = 30000; $response = $request.GetResponse(); try { Write-GcacInstallLog ("HTTP {0} {1}" -f [int]$response.StatusCode, $response.StatusDescription); $stream = $response.GetResponseStream(); try { $file = [System.IO.File]::Create($OutFile); try { $stream.CopyTo($file) } finally { $file.Dispose() } } finally { $stream.Dispose() } } finally { $response.Dispose() }; return } catch { $last = $_.Exception; Write-GcacInstallLog ("Download attempt {0}/3 failed: {1}" -f $attempt, $last.Message); if ($attempt -lt 3) { Start-Sleep -Seconds $attempt } } }; throw $last }',
+    'try {',
+    '  Write-GcacInstallLog "Downloading full bootstrap payload..."',
+    '  Download-GcacPayload -Uri $payloadUrl -OutFile $payloadPath',
+    '  Write-GcacInstallLog "Payload downloaded: $((Get-Item -LiteralPath $payloadPath).Length) bytes"',
+    '  Write-GcacInstallLog "Executing bootstrap payload in memory (ExecutionPolicy independent)..."',
+    '  $payload = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($payloadPath))',
+    '  Invoke-Expression $payload',
+    '  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }',
+    '  Write-GcacInstallLog "Bootstrap payload completed successfully"',
+    '} catch {',
+    '  Write-GcacInstallLog ("ERROR: " + $_.Exception.Message)',
+    '  if ($_.Exception.InnerException) { Write-GcacInstallLog ("INNER ERROR: " + $_.Exception.InnerException.Message) }',
+    '  Write-Host "[GCAC] Debug log: $debugPath" -ForegroundColor Yellow',
+    '  throw',
+    '} finally {',
+    '  Remove-Item -LiteralPath $payloadPath -Force -ErrorAction SilentlyContinue',
+    '}',
+  ].join('\r\n');
 }
 
 function renderWindowsAdcsBootstrapScript(manifest: unknown): string {
@@ -1540,6 +1597,13 @@ function renderWindowsGoBootstrapScript(manifest: unknown): string {
     '  if ($null -ne (Get-Service -Name $Name -ErrorAction SilentlyContinue)) { throw "Go Agent service deletion timed out: $Name" }',
     '  Wait-GoAgentProcessReleased -BinaryPath $BinaryPath',
     '}',
+    'if ($manifest.gatewayProxyUrl) {',
+    '  $proxyUri = [Uri]$manifest.gatewayProxyUrl',
+    '  $proxy = New-Object System.Net.WebProxy($proxyUri.GetLeftPart([UriPartial]::Authority))',
+    '  $proxy.Credentials = New-Object System.Net.NetworkCredential("agent", $proxyUri.UserInfo.Split(":")[1])',
+    '  [System.Net.WebRequest]::DefaultWebProxy = $proxy',
+    '  $env:HTTP_PROXY = [string]$manifest.gatewayProxyUrl; $env:HTTPS_PROXY = $env:HTTP_PROXY; $env:NO_PROXY = ""',
+    '}',
     '$isGateway = ([string]$manifest.role -eq "gateway")',
     '$binaryName = if ($isGateway) { "gcac-gateway-agent.exe" } else { "gcac-agent.exe" }',
     'if (-not $isGateway) {',
@@ -1575,13 +1639,13 @@ function renderWindowsGoBootstrapScript(manifest: unknown): string {
     '  if ($null -eq $getRule -or $null -eq $removeRule) { return }',
     '  Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { [string]$_.DisplayName -like "GCAC Agent Direct Control (*)" } | Remove-NetFirewallRule -ErrorAction SilentlyContinue',
     '}',
-    'Remove-GoAgentLegacyFirewallRules',
+    'if (-not $isGateway) { Remove-GoAgentLegacyFirewallRules }',
     'function Configure-GoAgentFirewall {',
     '  param([string]$ProgramPath, [int]$Port)',
     '  $ruleName = "GCAC Go Full Agent Management TCP $Port"',
     '  if (Get-Command Get-NetFirewallRule -ErrorAction SilentlyContinue) {',
     '    Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object {',
-    '      [string]$_.DisplayName -eq $ruleName -or [string]$_.DisplayName -like "GCAC Agent Direct Control (*)"',
+    '      [string]$_.DisplayName -eq $ruleName',
     '    } | Remove-NetFirewallRule -ErrorAction SilentlyContinue',
     '  } else {',
     '    $deleteOutput = (& netsh.exe advfirewall firewall delete rule name="GCAC Go Full Agent Management TCP $Port" 2>&1 | Out-String)',
@@ -1600,6 +1664,8 @@ function renderWindowsGoBootstrapScript(manifest: unknown): string {
     'New-Item -ItemType Directory -Force -Path $manifest.installRoot, $manifest.configDir | Out-Null',
     'Copy-Item -LiteralPath $agentSource -Destination $agentTarget -Force',
     "$configPath = Join-Path $manifest.configDir 'agent.config.json'",
+    // Full Agent、Compatibility Agent 和 Gateway Agent 重装都必须复用本机已有身份。
+    'if (Test-Path -LiteralPath $configPath) { try { $existingConfig = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json; if (-not [string]::IsNullOrWhiteSpace([string]$existingConfig.agentKey)) { $manifest.agentKey = [string]$existingConfig.agentKey } } catch { } }',
     "$policyDir = Join-Path ([string]$manifest.dataDir) 'policy'",
     '$authorizationTrustKeySet = if ($null -eq $manifest.authorizationTrustKeySet) { @{} } else { $manifest.authorizationTrustKeySet }',
     '$upgradeTrustKeySet = if ($null -eq $manifest.upgradeTrustKeySet) { @{} } else { $manifest.upgradeTrustKeySet }',
@@ -1611,6 +1677,8 @@ function renderWindowsGoBootstrapScript(manifest: unknown): string {
     '  enrollmentToken = [string]$manifest.enrollmentToken',
     '  zone = [string]$manifest.zone',
     '  controlPlaneUrl = [string]$manifest.controlPlaneUrl',
+    '  gatewayId = if ($null -eq $manifest.gatewayId) { "" } else { [string]$manifest.gatewayId }',
+    '  gatewayProxyUrl = if ($null -eq $manifest.gatewayProxyUrl) { "" } else { [string]$manifest.gatewayProxyUrl }',
     '  heartbeatIntervalSeconds = 10',
     '  taskPollIntervalSeconds = 5',
     '  healthCheckIntervalSeconds = 30',
@@ -1632,6 +1700,7 @@ function renderWindowsGoBootstrapScript(manifest: unknown): string {
     '  $config.Remove("authorizationMaterialPath")',
     '  $config.Remove("authorizationTrustKeySet")',
     '  $config.relayEnabled = $true',
+    '  $config.relayPolicyMode = "managed"',
     '  $config.relayListenAddress = "0.0.0.0"',
     '  $config.relayPort = 18934',
     '  $config.relayClientPublicKeys = @(if ($null -eq $manifest.relayClientPublicKeys) { @() } else { $manifest.relayClientPublicKeys })',
@@ -1644,6 +1713,7 @@ function renderWindowsGoBootstrapScript(manifest: unknown): string {
     'if ($LASTEXITCODE -ne 0) { throw "Go Agent policy directory ACL configuration failed: $policyDir" }',
     'if (-not $isGateway) { Remove-Item -LiteralPath (Join-Path $policyDir "agent-trust-material.json") -Force -ErrorAction SilentlyContinue }',
     '[System.IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 10), $utf8Bom)',
+    'if (-not $isGateway) { if ([string]::IsNullOrWhiteSpace([string]$manifest.gatewayProxyUrl)) { Write-Host "GCAC Gateway proxy: direct control-plane connection" } else { Write-Host ("GCAC Gateway proxy configured: " + [string]$manifest.gatewayId) } }',
     'New-Item -ItemType Directory -Force -Path $manifest.installRoot | Out-Null',
     'Copy-Item -LiteralPath $agentSource -Destination $agentTarget -Force',
     'if (-not $isGateway) {',
@@ -1652,10 +1722,12 @@ function renderWindowsGoBootstrapScript(manifest: unknown): string {
     '  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $pluginTarget) | Out-Null',
     '  Copy-Item -LiteralPath $pluginSource -Destination $pluginTarget -Force',
     '}',
-    '$serviceRunVerb = if ($isGateway) { "run" } else { "service run" }',
+    '$serviceRunVerb = "service run"',
     '$serviceCommand = "`"" + $agentTarget + "`" " + $serviceRunVerb + " --config=`"" + $configPath + "`""',
     '$serviceDescription = if ($isGateway) { "GCAC Gateway Agent service" } else { "GCAC Windows Go Full Agent service" }',
     'New-Service -Name ([string]$manifest.serviceName) -BinaryPathName $serviceCommand -DisplayName ([string]$manifest.displayName) -Description $serviceDescription -StartupType Automatic | Out-Null',
+    'if ($manifest.gatewayProxyUrl) { New-ItemProperty -Path ("HKLM:\\SYSTEM\\CurrentControlSet\\Services\\" + [string]$manifest.serviceName) -Name Environment -PropertyType MultiString -Value @("HTTP_PROXY=$($manifest.gatewayProxyUrl)","HTTPS_PROXY=$($manifest.gatewayProxyUrl)","NO_PROXY=") -Force | Out-Null }',
+
     'sc.exe failure ([string]$manifest.serviceName) reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null',
     'sc.exe failureflag ([string]$manifest.serviceName) 1 | Out-Null',
     '$metadata = [ordered]@{ ServiceName = [string]$manifest.serviceName; DisplayName = [string]$manifest.displayName; InstallRoot = [string]$manifest.installRoot; ConfigPath = [string]$configPath; DataDir = [string]$manifest.dataDir; LogDir = [string]$manifest.logDir; BinaryPath = [string]$agentTarget; InstalledAt = (Get-Date).ToString("o"); Mode = "windows-service-go-bootstrap" }',
@@ -1764,8 +1836,52 @@ function renderWindowsCompatibilityGoBootstrapScript(manifest: unknown): string 
 }
 
 
+// Gateway 配置由控制面完成序列化，目标主机只需 Shell 和系统安装工具。
+function renderGatewayLinuxConfig(manifest: Record<string, unknown>): string {
+  return JSON.stringify({
+    schemaVersion: 'gcac.gateway-agent.v1',
+    tenantId: manifest.tenantId,
+    agentKey: manifest.agentKey,
+    enrollmentToken: manifest.enrollmentToken,
+    zone: manifest.zone,
+    platformFamily: manifest.platformFamily || 'linux',
+    controlPlaneUrl: manifest.controlPlaneUrl,
+    ...(manifest.gatewayId ? { gatewayId: manifest.gatewayId } : {}),
+    ...(manifest.gatewayProxyUrl ? { gatewayProxyUrl: manifest.gatewayProxyUrl } : {}),
+    heartbeatIntervalSeconds: 10,
+    managementListenAddress: '0.0.0.0',
+    managementPort: 18935,
+    paths: { linux: { configPath: `${manifest.configDir}/agent.config.json`, dataDir: manifest.dataDir, logDir: manifest.logDir } },
+    service: { name: manifest.serviceName, displayName: manifest.displayName },
+    relayEnabled: true,
+    relayPolicyMode: 'managed',
+    relayListenAddress: '0.0.0.0',
+    relayPort: 18934,
+    relayClientPublicKeys: manifest.relayClientPublicKeys || [],
+    relayAllowedTargets: manifest.relayAllowedTargets || [],
+    relayAllowedPorts: manifest.relayAllowedPorts || [],
+    relayIdleTimeoutSeconds: 300,
+  }, null, 2);
+}
+
+function renderFullLinuxConfig(manifest: Record<string, unknown>): string {
+  return JSON.stringify({
+    schemaVersion: 'full-agent.linux-go.config.v1', tenantId: manifest.tenantId, agentKey: manifest.agentKey,
+    enrollmentToken: manifest.enrollmentToken, zone: manifest.zone, platformFamily: manifest.platformFamily || 'linux',
+    controlPlaneUrl: manifest.controlPlaneUrl, ...(manifest.gatewayId ? { gatewayId: manifest.gatewayId } : {}), ...(manifest.gatewayProxyUrl ? { gatewayProxyUrl: manifest.gatewayProxyUrl } : {}), heartbeatIntervalSeconds: 10, taskPollIntervalSeconds: 60,
+    healthCheckIntervalSeconds: 30, offlineTimeoutSeconds: 60, managementListenAddress: '0.0.0.0', managementPort: 18931,
+    authorizationTrustKeySet: manifest.authorizationTrustKeySet || {}, receiptKeyId: '',
+    receiptSigningKeyPath: `${manifest.dataDir}/policy/agent-receipt-signing-key.bin`,
+    receiptKeySetPath: `${manifest.dataDir}/policy/agent-receipt-keyset.json`,
+    authorizationMaterialPath: `${manifest.dataDir}/policy/agent-trust-material.json`,
+    paths: { linux: { configPath: `${manifest.configDir}/agent.config.json`, dataDir: manifest.dataDir, logDir: manifest.logDir } },
+    service: { name: manifest.serviceName, displayName: manifest.displayName },
+    capabilityRescanIntervalSeconds: 300, capabilityRescanEnabled: true,
+    upgradeTrustKeySet: manifest.upgradeTrustKeySet || {}, releaseTrustKeySet: manifest.releaseTrustKeySet || {},
+  }, null, 2);
+}
+
 function renderLinuxBootstrapScript(manifest: unknown): string {
-  const manifestJson = JSON.stringify(manifest, null, 2);
   const installManifest = manifest as {
     role?: string;
     gatewayBundleUrl?: string;
@@ -1780,6 +1896,7 @@ function renderLinuxBootstrapScript(manifest: unknown): string {
     platformFamily?: string;
   };
   const isGateway = installManifest.role === 'gateway';
+  const proxyUrl = String((manifest as Record<string, unknown>).gatewayProxyUrl ?? '');
   return [
     '#!/usr/bin/env bash',
     'set -euo pipefail',
@@ -1794,77 +1911,8 @@ function renderLinuxBootstrapScript(manifest: unknown): string {
     'trap cleanup EXIT',
     '',
     'cat <<\'JSON\' > "$WORKDIR/manifest.json"',
-    manifestJson,
+    isGateway ? renderGatewayLinuxConfig(manifest as Record<string, unknown>) : renderFullLinuxConfig(manifest as Record<string, unknown>),
     'JSON',
-    'MANIFEST_PATH="$WORKDIR/manifest.json" node <<\'NODE\'',
-    'const fs = require("node:fs");',
-    'const path = process.env.MANIFEST_PATH;',
-    'const manifest = JSON.parse(fs.readFileSync(path, "utf8"));',
-    'const isGateway = manifest.role === "gateway";',
-    'const sameKeySet = (left, right) => {',
-    '  const leftEntries = Object.entries(left || {}).sort(([leftKey], [rightKey]) => leftKey.localeCompare(rightKey));',
-    '  const rightEntries = Object.entries(right || {}).sort(([leftKey], [rightKey]) => leftKey.localeCompare(rightKey));',
-    '  return JSON.stringify(leftEntries) === JSON.stringify(rightEntries);',
-    '};',
-    'const quarantineStaleTrustMaterial = (materialPath, trustedKeySet) => {',
-    '  if (Object.keys(trustedKeySet || {}).length === 0 || !fs.existsSync(materialPath)) return;',
-    '  let material;',
-    '  try {',
-    '    material = JSON.parse(fs.readFileSync(materialPath, "utf8"));',
-    '  } catch (error) {',
-    '    if (!(error instanceof SyntaxError)) throw error;',
-    '    material = undefined;',
-    '  }',
-    '  const matchesTrustedKeySet = material',
-    '    && sameKeySet(material.capabilityKeySet, trustedKeySet)',
-    '    && sameKeySet(material.policyAuthorityKeySet, trustedKeySet);',
-    '  if (matchesTrustedKeySet) return;',
-    '  const backupPath = `${materialPath}.bak.${new Date().toISOString().replace(/[^0-9]/g, "")}.trust-root-rotated`;',
-    '  fs.renameSync(materialPath, backupPath);',
-    '  process.stderr.write(`已备份与本次安装信任根不一致的 Agent 授权材料：${backupPath}\\n`);',
-    '};',
-    'const config = {',
-    '  schemaVersion: isGateway ? "gcac.gateway-agent.v1" : "full-agent.linux-go.config.v1",',
-    '  tenantId: manifest.tenantId,',
-    '  agentKey: manifest.agentKey,',
-    '  enrollmentToken: manifest.enrollmentToken,',
-    '  zone: manifest.zone,',
-    '  platformFamily: manifest.platformFamily || "linux",',
-    '  controlPlaneUrl: manifest.controlPlaneUrl,',
-    '  heartbeatIntervalSeconds: 10,',
-    '  taskPollIntervalSeconds: 60,',
-    '  healthCheckIntervalSeconds: 30,',
-    '  offlineTimeoutSeconds: 60,',
-    '  managementListenAddress: "0.0.0.0",',
-    '  managementPort: isGateway ? 18935 : 18931,',
-    '  authorizationTrustKeySet: manifest.authorizationTrustKeySet || {},',
-    '  receiptKeyId: "",',
-    '  receiptSigningKeyPath: `${manifest.dataDir}/policy/agent-receipt-signing-key.bin`,',
-    '  receiptKeySetPath: `${manifest.dataDir}/policy/agent-receipt-keyset.json`,',
-    '  paths: { linux: { configPath: `${manifest.configDir}/agent.config.json`, dataDir: manifest.dataDir, logDir: manifest.logDir } },',
-    '  service: { name: manifest.serviceName, displayName: manifest.displayName },',
-    '};',
-    'if (isGateway) {',
-    '  // 独立 Gateway Agent：独立中继端口 18934 + 控制面中继公钥，无 Full Agent 字段。',
-    '  config.relayEnabled = true;',
-    '  config.relayListenAddress = "0.0.0.0";',
-    '  config.relayPort = 18934;',
-    '  config.relayClientPublicKeys = manifest.relayClientPublicKeys || [];',
-    '  config.relayAllowedTargets = manifest.relayAllowedTargets || [];',
-    '  config.relayAllowedPorts = manifest.relayAllowedPorts || [];',
-    '  config.relayIdleTimeoutSeconds = 300;',
-    '} else {',
-    '  config.capabilityRescanIntervalSeconds = 300;',
-    '  config.capabilityRescanEnabled = true;',
-    '  config.upgradeTrustKeySet = manifest.upgradeTrustKeySet || {};',
-    '  config.releaseTrustKeySet = manifest.releaseTrustKeySet || {};',
-    '  config.authorizationMaterialPath = `${manifest.dataDir}/policy/agent-trust-material.json`;',
-    '  // 旧材料不能用新安装固定的信任根验证时，必须先隔离，允许注册流程拉取新材料。',
-    '  // 文件只改名备份；运行期仍然对新材料执行严格的 fail-closed 签名验证。',
-    '  quarantineStaleTrustMaterial(config.authorizationMaterialPath, config.authorizationTrustKeySet);',
-    '}',
-    'fs.writeFileSync(path, JSON.stringify(config, null, 2) + "\\n");',
-    'NODE',
     '',
     `BUNDLE_URL=${toBashSingleQuoted(isGateway ? (installManifest.gatewayBundleUrl ?? '') : (installManifest.bundleUrl ?? ''))}`,
     `SERVICE_NAME=${toBashSingleQuoted(installManifest.serviceName ?? (isGateway ? 'gcac-gateway-agent' : 'gcac-linux-agent'))}`,
@@ -1876,12 +1924,30 @@ function renderLinuxBootstrapScript(manifest: unknown): string {
     `START_AFTER_INSTALL=${toBashSingleQuoted(installManifest.startAfterInstall === true ? 'true' : 'false')}`,
     `BINARY_NAME=${toBashSingleQuoted(isGateway ? 'gcac-gateway-agent' : 'gcac-linux-agent')}`,
     '',
+    // 重装时保留目标主机现有身份；首次安装才使用本次会话签发的身份。
+    'if [[ -f "$CONFIG_DIR/agent.config.json" ]]; then',
+    '  EXISTING_AGENT_KEY="$(sed -nE \'s/^[[:space:]]*"agentKey"[[:space:]]*:[[:space:]]*"([^"]+)".*/\\1/p\' "$CONFIG_DIR/agent.config.json" | head -n 1)"',
+    '  if [[ -n "$EXISTING_AGENT_KEY" ]]; then sed -i -E "s/^(\\s*\\\"agentKey\\\"\\s*:\\s*\\\")[^\\\"]*(\\\".*)$/\\1${EXISTING_AGENT_KEY}\\2/" "$WORKDIR/manifest.json"; fi',
+    'fi',
+    '',
+    ...(proxyUrl ? [`export http_proxy=${toBashSingleQuoted(proxyUrl)} https_proxy=${toBashSingleQuoted(proxyUrl)} HTTP_PROXY=${toBashSingleQuoted(proxyUrl)} HTTPS_PROXY=${toBashSingleQuoted(proxyUrl)}`] : []),
+    ...(proxyUrl ? ['export no_proxy= NO_PROXY='] : []),
     'curl -fsSL "$BUNDLE_URL" -o "$WORKDIR/bundle.tar.gz"',
     'tar -xzf "$WORKDIR/bundle.tar.gz" -C "$WORKDIR"',
     'install -d "$WORKDIR/config"',
     'install -m 0644 "$WORKDIR/manifest.json" "$WORKDIR/config/agent.config.template.json"',
     'chmod +x "$WORKDIR/linux/install-systemd.sh"',
-    'GCAC_SKIP_RELEASE_SIGNATURE_VERIFY=bootstrap-fixed-bundle SERVICE_NAME="$SERVICE_NAME" DISPLAY_NAME="$DISPLAY_NAME" INSTALL_ROOT="$INSTALL_ROOT" CONFIG_DIR="$CONFIG_DIR" DATA_DIR="$DATA_DIR" LOG_DIR="$LOG_DIR" START_AFTER_INSTALL="$START_AFTER_INSTALL" bash "$WORKDIR/linux/install-systemd.sh"',
+    'GCAC_SKIP_RELEASE_SIGNATURE_VERIFY=bootstrap-fixed-bundle SERVICE_NAME="$SERVICE_NAME" DISPLAY_NAME="$DISPLAY_NAME" INSTALL_ROOT="$INSTALL_ROOT" CONFIG_DIR="$CONFIG_DIR" DATA_DIR="$DATA_DIR" LOG_DIR="$LOG_DIR" START_AFTER_INSTALL="false" bash "$WORKDIR/linux/install-systemd.sh"',
+    ...(proxyUrl ? [
+      'install -d -m 0755 "/etc/systemd/system/$SERVICE_NAME.service.d"',
+      `cat > "/etc/systemd/system/$SERVICE_NAME.service.d/gateway-proxy.conf" <<'PROXY'`,
+      '[Service]',
+      `Environment="HTTP_PROXY=${proxyUrl}" "HTTPS_PROXY=${proxyUrl}" "NO_PROXY="`,
+      'PROXY',
+      'chmod 0600 "/etc/systemd/system/$SERVICE_NAME.service.d/gateway-proxy.conf"',
+    ] : ['rm -f "/etc/systemd/system/$SERVICE_NAME.service.d/gateway-proxy.conf"']),
+    'systemctl daemon-reload',
+    'if [[ "$START_AFTER_INSTALL" == "true" ]]; then systemctl restart "$SERVICE_NAME.service"; fi',
     '"$INSTALL_ROOT/$BINARY_NAME" self-check --config "$CONFIG_DIR/agent.config.json"',
     'echo "GCAC Agent bootstrap completed: $BINARY_NAME"',
   ].join('\n');

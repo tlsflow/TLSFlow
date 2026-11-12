@@ -2,11 +2,12 @@
 import type { ApiRecord } from '@/api/modules/common'
 
 defineProps<{
+  hideRouting?: boolean
   workflowId: string
   runner: 'CONTROL_PLANE' | 'GATEWAY'
-  gatewayId: string
+  gatewayId?: string
   workflows: readonly ApiRecord[]
-  gateways: readonly ApiRecord[]
+  gateways?: readonly ApiRecord[]
   workflowLoading?: boolean
   gatewayLoading?: boolean
   labels: {
@@ -47,14 +48,14 @@ function recordText(record: ApiRecord, keys: readonly string[]): string {
         </option>
       </select>
     </label>
-    <label>
+    <label v-if="!hideRouting">
       <span>{{ labels.runner }}</span>
       <select :value="runner" @change="emit('update:runner', ($event.target as HTMLSelectElement).value as 'CONTROL_PLANE' | 'GATEWAY')">
         <option value="CONTROL_PLANE">{{ labels.controlPlane }}</option>
         <option value="GATEWAY">{{ labels.gateway }}</option>
       </select>
     </label>
-    <label v-if="runner === 'GATEWAY'">
+    <label v-if="!hideRouting && runner === 'GATEWAY'">
       <span>{{ labels.gateway }}</span>
       <select :value="gatewayId" :disabled="gatewayLoading" @change="emit('update:gatewayId', ($event.target as HTMLSelectElement).value)">
         <option value="">{{ labels.gatewayPlaceholder }}</option>

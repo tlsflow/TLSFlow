@@ -1790,7 +1790,13 @@ export default {
     }
   },
   gateways: {
+    installScript: {"linuxHint": "대상 Linux 호스트에서 root 또는 sudo 권한으로 실행하세요.", "windowsHint": "대상 Windows 호스트의 관리자 PowerShell에서 실행하세요."},
+    policy: {
+      direct: '직접 연결', directShort: '직접', relayShort: '중계',
+      bidirectional: '설치, Agent 보고 및 관리 연결은 선택한 게이트웨이를 사용합니다.',
+      assetManaged: '게이트웨이 연결은 자산에서 설정합니다. 여기서는 연결된 기록만 표시합니다.',"title": "자동 접근 권한", "installHint": "설치 후 자산 또는 앱을 연결하면 주소와 포트가 자동 동기화됩니다. 대상이 없으면 전달을 거부합니다.", "applied": "적용됨", "pending": "동기화 대기", "search": "자산 또는 앱 검색", "target": "연결 대상", "select": "대상 선택", "bind": "이 게이트웨이로 연결", "unbind": "연결 해제", "empty": "연결된 대상이 없어 전달이 거부됩니다."},
     actions: {
+      installGatewayAgent: '설치',
       addGatewayAgent: 'Gateway agent 추가',
       close: '닫기',
       copied: '복사됨',
@@ -1805,6 +1811,9 @@ export default {
       probeRisk: '이 Gateway 구역으로부터 접근 가능 탐지를 시작할 것이다.'
     },
     columns: {
+      hostname: '호스트 이름',
+      ipAddress: 'IP 주소',
+      agentVersion: 'Agent 버전',
       actions: '작업',
       gateway: '게이트웨이',
       lastHeartbeat: '최근 하트비트',

@@ -1898,7 +1898,13 @@ export default {
     }
   },
   gateways: {
+    installScript: {"linuxHint": "Run this command as root or with sudo on the target Linux host.", "windowsHint": "Run this command in an administrator PowerShell on the target Windows host."},
+    policy: {
+      direct: 'Direct connection', directShort: 'Direct', relayShort: 'Relay',
+      bidirectional: 'Installation, Agent reporting and control-plane management use the selected gateway.',
+      assetManaged: 'Gateway routing is configured on assets. Related records are read-only here.',"title": "Automatic access policy", "installHint": "Bind assets or applications after installation. Addresses and ports sync automatically; no targets means no forwarding.", "applied": "Applied", "pending": "Pending sync", "search": "Search assets or applications", "target": "Connection target", "select": "Select a target", "bind": "Connect through this gateway", "unbind": "Unbind", "empty": "No targets bound. Forwarding is denied."},
     actions: {
+      installGatewayAgent: 'Install',
       addGatewayAgent: 'Add gateway agent',
       close: 'Close',
       copied: 'Copied',
@@ -1913,6 +1919,9 @@ export default {
       probeRisk: 'Starts a reachability probe from this Gateway region.'
     },
     columns: {
+      hostname: 'Hostname',
+      ipAddress: 'IP address',
+      agentVersion: 'Agent version',
       actions: 'Actions',
       gateway: 'Gateway',
       lastHeartbeat: 'Last heartbeat',

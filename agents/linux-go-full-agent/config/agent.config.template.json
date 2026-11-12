@@ -5,6 +5,7 @@
   "zone": "default",
   "platformFamily": "linux",
   "controlPlaneUrl": "https://gcac.example.invalid",
+  "gatewayId": "",
   "heartbeatIntervalSeconds": 10,
   "taskPollIntervalSeconds": 60,
   "healthCheckIntervalSeconds": 30,

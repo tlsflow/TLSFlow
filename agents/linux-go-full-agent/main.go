@@ -40,6 +40,8 @@ type AgentConfig struct {
 	Zone                       string            `json:"zone"`
 	PlatformFamily             string            `json:"platformFamily,omitempty"`
 	ControlPlane               string            `json:"controlPlaneUrl"`
+	GatewayID                  string            `json:"gatewayId,omitempty"`
+	GatewayProxyURL            string            `json:"gatewayProxyUrl,omitempty"`
 	Heartbeat                  int               `json:"heartbeatIntervalSeconds"`
 	TaskPollIntervalSeconds    int               `json:"taskPollIntervalSeconds"`
 	HealthCheckIntervalSeconds int               `json:"healthCheckIntervalSeconds"`

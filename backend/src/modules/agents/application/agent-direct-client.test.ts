@@ -30,6 +30,42 @@ test('AgentDirectClient 只向管理端点提交 Web 重新发现请求', async 
   await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 });
 
+test('AgentDirectClient 有 Gateway 代理时不直连 Agent 管理端点', async () => {
+  const requests: Array<{ url?: string; host?: string; authorization?: string; body: string }> = [];
+  const proxy = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => {
+      requests.push({
+        url: request.url,
+        host: request.headers.host,
+        authorization: request.headers['proxy-authorization'],
+        body: Buffer.concat(chunks).toString('utf8'),
+      });
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ success: true, detail: { via: 'gateway' } }));
+    });
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  const address = proxy.address();
+  assert.ok(address && typeof address === 'object');
+  const agent = createAgent('http://isolated-agent.invalid:18930');
+  agent.descriptor.gatewayProxyUrl = `http://agent:proxy-secret@127.0.0.1:${address.port}`;
+  const client = new AgentDirectClient(async () => { throw new Error('不应直连 Agent'); }, 5000);
+  const response = await client.refreshWebInventory(agent, {
+    requestId: 'request-via-gateway',
+    payload: { refreshWebInventory: true },
+  });
+  assert.equal(response.detail?.via, 'gateway');
+  assert.deepEqual(requests, [{
+    url: 'http://isolated-agent.invalid:18930/api/v1/control/discovery',
+    host: 'isolated-agent.invalid:18930',
+    authorization: `Basic ${Buffer.from('agent:proxy-secret').toString('base64')}`,
+    body: JSON.stringify({ refreshWebInventory: true }),
+  }]);
+  await new Promise<void>((resolve, reject) => proxy.close((error) => error ? reject(error) : resolve()));
+});
+
 test('AgentDirectClient 超时时返回明确中文错误', async () => {
   const fetcher: typeof fetch = async (_input, init) => {
     await new Promise((_resolve, reject) => {

@@ -3,7 +3,7 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 OUTPUT_DIR="$SCRIPT_DIR/dist"
-VERSION_VALUE="${VERSION:-0.1.0}"
+VERSION_VALUE="${VERSION:-0.1.3}"
 
 if ! command -v go >/dev/null 2>&1; then
   echo "错误：未找到 Go，请先安装 Go。" >&2

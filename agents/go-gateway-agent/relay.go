@@ -102,6 +102,9 @@ func effectiveRelayIdleTimeout(config *AgentConfig) time.Duration {
 }
 
 func relayTargetPolicyConfigured(config *AgentConfig) bool {
+	if managedRelayPolicy(config) {
+		return true
+	}
 	if len(config.RelayAllowedTargets) == 0 || len(config.RelayAllowedPorts) == 0 {
 		return false
 	}
@@ -201,6 +204,9 @@ func restrictedRelayIP(ip net.IP) bool {
 }
 
 func resolveRelayTarget(config *AgentConfig, host string, port int) ([]net.IP, string, error) {
+	if managedRelayPolicy(config) {
+		return resolveManagedRelayTarget(config, host, port)
+	}
 	if !relayPortAllowed(config, port) {
 		return nil, "PORT_NOT_ALLOWED", errors.New("目标 port 未被 Relay 端口白名单允许")
 	}

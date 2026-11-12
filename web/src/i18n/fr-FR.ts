@@ -1812,7 +1812,13 @@ export default {
     }
   },
   gateways: {
+    installScript: {"linuxHint": "Exécutez cette commande avec root ou sudo sur le serveur Linux cible.", "windowsHint": "Exécutez cette commande dans PowerShell en tant qu’administrateur sur le serveur Windows cible."},
+    policy: {
+      direct: 'Connexion directe', directShort: 'Direct', relayShort: 'Relais',
+      bidirectional: 'Installation, rapports Agent et gestion passent par la passerelle choisie.',
+      assetManaged: 'Le routage est configuré sur les actifs. Les enregistrements associés sont en lecture seule.',"title": "Autorisations automatiques", "installHint": "Associez des ressources ou applications après installation. Les adresses et ports sont synchronisés automatiquement. Sans cible, aucun transfert.", "applied": "Appliqué", "pending": "Synchronisation en attente", "search": "Rechercher des ressources ou applications", "target": "Cible de connexion", "select": "Sélectionner une cible", "bind": "Connecter via cette passerelle", "unbind": "Dissocier", "empty": "Aucune cible associée. Transfert refusé."},
     actions: {
+      installGatewayAgent: 'Installer',
       addGatewayAgent: 'Add gateway agent',
       close: 'Close',
       copied: 'Copied',
@@ -1827,6 +1833,9 @@ export default {
       probeRisk: 'Starts a reachability probe from this Gateway region.'
     },
     columns: {
+      hostname: 'Nom d’hôte',
+      ipAddress: 'Adresse IP',
+      agentVersion: 'Version de l’agent',
       actions: 'Actions',
       gateway: 'Gateway',
       lastHeartbeat: 'Last heartbeat',

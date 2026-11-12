@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"os/signal"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -34,9 +36,11 @@ const (
 	gatewayRelayCapability = "gateway.relay.tcp"
 )
 
-var agentVersion = "0.1.0"
+var agentVersion = "0.1.3"
 
 type AgentConfig struct {
+	RelayPolicyMode         string `json:"relayPolicyMode,omitempty"`
+	policy                  atomic.Pointer[gatewayPolicy]
 	SchemaVersion           string                   `json:"schemaVersion"`
 	TenantID                string                   `json:"tenantId"`
 	AgentKey                string                   `json:"agentKey"`
@@ -81,9 +85,9 @@ func main() {
 	case "run":
 		err = handleRun(os.Args[2:])
 	case "service":
-		// Windows 服务启动入口：service run 与 run 等价。
+		// Windows 服务必须向 SCM 注册状态和停止回调。
 		if len(os.Args) >= 3 && os.Args[2] == "run" {
-			err = handleRun(os.Args[3:])
+			err = handleGatewayService(os.Args[3:])
 		} else {
 			usage()
 			os.Exit(2)
@@ -136,12 +140,12 @@ func gatewayCapabilityKeys() []string {
 }
 
 func loadConfig(path string) (*AgentConfig, error) {
-	bytes, err := os.ReadFile(path)
+	content, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("读取配置失败: %w", err)
 	}
 	var config AgentConfig
-	if err := json.Unmarshal(bytes, &config); err != nil {
+	if err := json.Unmarshal(bytes.TrimPrefix(content, []byte{0xef, 0xbb, 0xbf}), &config); err != nil {
 		return nil, fmt.Errorf("解析配置失败: %w", err)
 	}
 	return &config, nil
@@ -266,6 +270,12 @@ func handleStatus(args []string) error {
 }
 
 func handleRun(args []string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	return runGateway(ctx, args)
+}
+
+func runGateway(ctx context.Context, args []string) error {
 	configPath := parseConfigPath(args)
 	config, err := loadConfig(configPath)
 	if err != nil {
@@ -290,9 +300,6 @@ func handleRun(args []string) error {
 		return errors.New("TCP 中继已启用但未配置 relayAllowedTargets/relayAllowedPorts")
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
 	client := &http.Client{Timeout: 15 * time.Second}
 	identity := collectGatewayIdentity(config)
 	state, err := registerAgent(ctx, client, config, identity)
@@ -314,7 +321,7 @@ func handleRun(args []string) error {
 		defer relayServer.Close()
 	}
 
-	if err := postHeartbeat(ctx, client, config, state); err != nil {
+	if err := postHeartbeat(ctx, client, config, state, identity); err != nil {
 		fmt.Fprintf(os.Stderr, "[heartbeat] first report failed: %v\n", err)
 	} else {
 		fmt.Fprintf(os.Stderr, "[heartbeat] first report ok agent=%s agentId=%s\n", config.AgentKey, state.AgentID)
@@ -334,7 +341,7 @@ func handleRun(args []string) error {
 			fmt.Fprintf(os.Stderr, "GCAC Gateway Agent stopped\n")
 			return nil
 		case <-heartbeatTicker.C:
-			if err := postHeartbeat(ctx, client, config, state); err != nil {
+			if err := postHeartbeat(ctx, client, config, state, identity); err != nil {
 				fmt.Fprintf(os.Stderr, "[heartbeat] %v\n", err)
 			}
 		}
@@ -389,6 +396,10 @@ func startManagementServer(config *AgentConfig, identity gatewayIdentity) (*http
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if request.Method == http.MethodConnect || request.URL.IsAbs() {
+				serveAgentProxy(config, writer, request)
+				return
+			}
 			if request.Method == http.MethodGet && (request.URL.Path == "/api/v1/control/health" || request.URL.Path == "/healthz") {
 				writer.Header().Set("Content-Type", "application/json")
 				hostname, _ := os.Hostname()
@@ -411,9 +422,6 @@ func startManagementServer(config *AgentConfig, identity gatewayIdentity) (*http
 
 func managementEndpointForIdentity(identity gatewayIdentity, config *AgentConfig) string {
 	host := strings.TrimSpace(identity.PrimaryIPAddress)
-	if host == "" {
-		host, _ = os.Hostname()
-	}
 	if host == "" {
 		host = "127.0.0.1"
 	}

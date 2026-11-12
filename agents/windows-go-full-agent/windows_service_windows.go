@@ -44,7 +44,9 @@ func runWindowsService(name string, program *serviceProgram) error {
 	}
 	activeWindowsService = service
 	serviceNamePtr, err := syscall.UTF16PtrFromString(name)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	table := []serviceTableEntry{{serviceName: serviceNamePtr, serviceProc: syscall.NewCallback(serviceMain)}, {}}
 	ret, _, callErr := procStartServiceCtrlDispatcher.Call(uintptr(unsafe.Pointer(&table[0])))
 	if ret == 0 {
@@ -57,13 +59,22 @@ func runWindowsService(name string, program *serviceProgram) error {
 }
 
 func serviceMain(argc uint32, argv uintptr) uintptr {
-	_ = argc; _ = argv
+	_ = argc
+	_ = argv
 	service := activeWindowsService
-	if service == nil { return 0 }
+	if service == nil {
+		return 0
+	}
 	namePtr, err := syscall.UTF16PtrFromString(service.name)
-	if err != nil { service.done <- err; return 0 }
+	if err != nil {
+		service.done <- err
+		return 0
+	}
 	handler, _, callErr := procRegisterServiceCtrlHandler.Call(uintptr(unsafe.Pointer(namePtr)), syscall.NewCallback(serviceControlHandler), 0)
-	if handler == 0 { service.done <- fmt.Errorf("RegisterServiceCtrlHandlerExW 失败: %v", callErr); return 0 }
+	if handler == 0 {
+		service.done <- fmt.Errorf("RegisterServiceCtrlHandlerExW 失败: %v", callErr)
+		return 0
+	}
 	service.handle = serviceStatusHandle(handler)
 	service.setStatus(serviceStatus{serviceType: serviceWin32OwnProcess, currentState: serviceStartPending, waitHint: 15000})
 	go func() {
@@ -83,9 +94,13 @@ func serviceMain(argc uint32, argv uintptr) uintptr {
 }
 
 func serviceControlHandler(control, eventType, eventData, context uintptr) uintptr {
-	_ = eventType; _ = eventData; _ = context
+	_ = eventType
+	_ = eventData
+	_ = context
 	service := activeWindowsService
-	if service == nil { return noError }
+	if service == nil {
+		return noError
+	}
 	switch uint32(control) {
 	case serviceControlInterrogate:
 		return noError
@@ -97,9 +112,12 @@ func serviceControlHandler(control, eventType, eventData, context uintptr) uintp
 }
 
 func (s *windowsService) setStatus(status serviceStatus) {
-	s.statusMu.Lock(); defer s.statusMu.Unlock()
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
 	s.status = status
-	if s.handle != 0 { _, _, _ = procSetServiceStatus.Call(uintptr(s.handle), uintptr(unsafe.Pointer(&s.status))) }
+	if s.handle != 0 {
+		_, _, _ = procSetServiceStatus.Call(uintptr(s.handle), uintptr(unsafe.Pointer(&s.status)))
+	}
 }
 
 func isInteractiveSession() bool { ret, _, _ := procGetConsoleWindow.Call(); return ret != 0 }

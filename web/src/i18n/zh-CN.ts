@@ -1920,7 +1920,13 @@ export default {
     }
   },
   gateways: {
+    installScript: {"linuxHint": "在目标 Linux 主机以 root 或 sudo 权限执行以下命令。", "windowsHint": "在目标 Windows 主机的管理员 PowerShell 中执行以下命令。"},
+    policy: {
+      direct: '直连（不使用网关）', directShort: '直连', relayShort: '中转',
+      bidirectional: '安装、Agent 上报和控制面管理访问均通过所选网关。',
+      assetManaged: '网关连接由资产配置，此处仅展示关联记录。',"title": "自动访问授权", "installHint": "安装后绑定需要通过网关连接的资产或应用，系统会自动同步地址和端口；未绑定时拒绝所有转发。", "applied": "已生效", "pending": "待同步", "search": "搜索资产或应用", "target": "连接目标", "select": "请选择目标", "bind": "通过此网关连接", "unbind": "解除绑定", "empty": "尚未绑定目标，当前不允许转发。"},
     actions: {
+      installGatewayAgent: '安装',
       addGatewayAgent: '新增 Gateway Agent',
       close: '关闭',
       copied: '已复制',
@@ -1935,6 +1941,9 @@ export default {
       probeRisk: '将从该 Gateway 所在区域发起一次可达性探测。'
     },
     columns: {
+      hostname: '主机名',
+      ipAddress: 'IP 地址',
+      agentVersion: 'Agent 版本',
       actions: '操作',
       gateway: '网关',
       lastHeartbeat: '最近心跳',

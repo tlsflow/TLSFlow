@@ -11,7 +11,7 @@ import type { LinuxBundleFile } from './linux-agent-bundle.js';
  * Gateway Agent 与 Full Agent 完全独立：独立二进制、独立配置、独立端口与安装路径。
  */
 
-export const GATEWAY_AGENT_RELEASE_VERSION = '0.1.0' as const;
+export const GATEWAY_AGENT_RELEASE_VERSION = '0.1.3' as const;
 export const GATEWAY_AGENT_RELEASE_SIGNING_KEY_ID = 'gcac-agent-release-v1' as const;
 
 export interface GatewayAgentArtifactReference {
@@ -34,20 +34,20 @@ const pinnedGatewayArtifacts: Readonly<Record<'linux_go' | 'windows_go', Readonl
     amd64: Object.freeze({
       platform: 'linux_go',
       arch: 'amd64',
-      artifactRef: 'artifact://gcac/agents/go-gateway-agent/0.1.0/linux-amd64/gcac-gateway-agent',
+      artifactRef: 'artifact://gcac/agents/go-gateway-agent/0.1.3/linux-amd64/gcac-gateway-agent',
       version: GATEWAY_AGENT_RELEASE_VERSION,
-      digest: '7680c625404ecc4da0dc0d76e93169f8bbd7bf0bef459365256152dfd2792462',
-      signature: 'artifact://gcac/signatures/agents/go-gateway-agent/0.1.0/linux-amd64.sig',
+      digest: '88fb2937d9c2d138effccbb82b533554bee5f0aa6ce96b10ceca0b5398d2427d',
+      signature: 'artifact://gcac/signatures/agents/go-gateway-agent/0.1.3/linux-amd64.sig',
       signatureAlgorithm: 'Ed25519',
       signingKeyId: GATEWAY_AGENT_RELEASE_SIGNING_KEY_ID,
     }),
     arm64: Object.freeze({
       platform: 'linux_go',
       arch: 'arm64',
-      artifactRef: 'artifact://gcac/agents/go-gateway-agent/0.1.0/linux-arm64/gcac-gateway-agent',
+      artifactRef: 'artifact://gcac/agents/go-gateway-agent/0.1.3/linux-arm64/gcac-gateway-agent',
       version: GATEWAY_AGENT_RELEASE_VERSION,
-      digest: '796f316eec1aff5d8eae6ebee2f4e3e77e257360489468b0d156f905426cfdda',
-      signature: 'artifact://gcac/signatures/agents/go-gateway-agent/0.1.0/linux-arm64.sig',
+      digest: '5c1b8d470c8344c8162f1ac686dfad3297d0356ce1e3c9f4a37b932989ddfab8',
+      signature: 'artifact://gcac/signatures/agents/go-gateway-agent/0.1.3/linux-arm64.sig',
       signatureAlgorithm: 'Ed25519',
       signingKeyId: GATEWAY_AGENT_RELEASE_SIGNING_KEY_ID,
     }),
@@ -56,20 +56,20 @@ const pinnedGatewayArtifacts: Readonly<Record<'linux_go' | 'windows_go', Readonl
     amd64: Object.freeze({
       platform: 'windows_go',
       arch: 'amd64',
-      artifactRef: 'artifact://gcac/agents/go-gateway-agent/0.1.0/windows-amd64/gcac-gateway-agent.exe',
+      artifactRef: 'artifact://gcac/agents/go-gateway-agent/0.1.3/windows-amd64/gcac-gateway-agent.exe',
       version: GATEWAY_AGENT_RELEASE_VERSION,
-      digest: '5307d8c34655698e76d4dbd17e8cbf8c3a39c815f7341300704e4eef2dfa58db',
-      signature: 'artifact://gcac/signatures/agents/go-gateway-agent/0.1.0/windows-amd64.sig',
+      digest: 'a7995c76947f455a3edb090fe11fa245aaa267706e004eeef639a422f7a3019a',
+      signature: 'artifact://gcac/signatures/agents/go-gateway-agent/0.1.3/windows-amd64.sig',
       signatureAlgorithm: 'Ed25519',
       signingKeyId: GATEWAY_AGENT_RELEASE_SIGNING_KEY_ID,
     }),
     arm64: Object.freeze({
       platform: 'windows_go',
       arch: 'arm64',
-      artifactRef: 'artifact://gcac/agents/go-gateway-agent/0.1.0/windows-arm64/gcac-gateway-agent.exe',
+      artifactRef: 'artifact://gcac/agents/go-gateway-agent/0.1.3/windows-arm64/gcac-gateway-agent.exe',
       version: GATEWAY_AGENT_RELEASE_VERSION,
-      digest: 'cd8d1d09df6eb5f6d44504a7650ad9e08d6eaf88f2fa0848a945b6cb5b1f8de8',
-      signature: 'artifact://gcac/signatures/agents/go-gateway-agent/0.1.0/windows-arm64.sig',
+      digest: 'c11692ff7935982f85de526ca05103632fcdd1fb71cfba0c5535d306898974ee',
+      signature: 'artifact://gcac/signatures/agents/go-gateway-agent/0.1.3/windows-arm64.sig',
       signatureAlgorithm: 'Ed25519',
       signingKeyId: GATEWAY_AGENT_RELEASE_SIGNING_KEY_ID,
     }),

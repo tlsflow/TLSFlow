@@ -1,4 +1,6 @@
 import { sign, type KeyObject } from 'node:crypto';
+import http from 'node:http';
+import https from 'node:https';
 import { AppError } from '../../../common/errors/app-error.js';
 import { canonicalize } from '../../../shared/canonical-json.js';
 import type { AgentRegistration } from '../schema/agents.schema.js';
@@ -145,7 +147,9 @@ export class AgentManagementClient {
     } catch {
       throw new AppError('EXECUTION_TARGET_UNAVAILABLE', 'Agent 管理端点地址无效', { agentId: agent.id, reason: 'MANAGEMENT_ENDPOINT_INVALID' });
     }
-    const raw = await requestWithFetcher(this.fetcher, url, method, payload, this.timeoutMs);
+    const raw = agent.descriptor.gatewayProxyUrl
+      ? await requestViaHttpProxy(agent.descriptor.gatewayProxyUrl, url, method, payload, this.timeoutMs)
+      : await requestWithFetcher(this.fetcher, url, method, payload, this.timeoutMs);
     const body = parseBody(raw.bodyText);
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       throw new AppError('EXECUTION_TARGET_UNAVAILABLE', '调用 Agent 升级管理端点失败', {
@@ -157,6 +161,22 @@ export class AgentManagementClient {
     }
     return body as AgentManagementResponse;
   }
+}
+
+function requestViaHttpProxy(proxyUrl: string, target: URL, method: 'GET' | 'POST', payload: unknown, timeoutMs: number): Promise<{ statusCode: number; bodyText: string }> {
+  return new Promise<{ statusCode: number; bodyText: string }>((resolve, reject) => {
+    const proxy = new URL(proxyUrl);
+    const transport = proxy.protocol === 'https:' ? https : http;
+    const req = transport.request({ hostname: proxy.hostname, port: proxy.port || (proxy.protocol === 'https:' ? 443 : 80), method, path: target.toString(), headers: { host: target.host, ...(proxy.username ? { 'proxy-authorization': `Basic ${Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString('base64')}` } : {}), ...(payload === undefined ? {} : { 'content-type': 'application/json' }) }, timeout: timeoutMs }, res => {
+      const chunks: Buffer[] = [];
+      res.on('data', chunk => chunks.push(Buffer.from(chunk)));
+      res.on('end', () => resolve({ statusCode: res.statusCode ?? 0, bodyText: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+    if (payload !== undefined) req.write(JSON.stringify(payload));
+    req.end();
+  }).catch(error => { throw new AppError('EXECUTION_TARGET_UNAVAILABLE', '通过 Gateway 代理调用 Agent 管理端点失败', { reason: 'AGENT_GATEWAY_PROXY_FAILED', error: error instanceof Error ? error.message : String(error) }); });
 }
 
 function assertResponseIdentity(body: AgentManagementResponse, transactionId: string, agentId: string): void {

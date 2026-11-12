@@ -56,6 +56,9 @@ export interface AgentDescriptor {
    * 它不提供任务执行入口，所有动作仍必须通过控制面任务队列。
    */
   managementEndpoint?: string;
+  /** 资产安装时选择的 Gateway；为空表示 Agent 直连控制面。 */
+  gatewayId?: string;
+  gatewayProxyUrl?: string;
   linuxDistribution?: string;
   osVersion?: string;
   labels: string[];
@@ -330,6 +333,8 @@ export interface AgentUpgradePlan {
 }
 
 export interface AgentInstallSession {
+  gatewayId?: string;
+  gatewayProxyUrl?: string;
   id: string;
   tenantId: string;
   platform: AgentInstallSessionPlatform;

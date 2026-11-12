@@ -52,6 +52,8 @@ type AgentConfig struct {
 	EnrollmentToken            string            `json:"enrollmentToken"`
 	Zone                       string            `json:"zone"`
 	ControlPlane               string            `json:"controlPlaneUrl"`
+	GatewayID                  string            `json:"gatewayId,omitempty"`
+	GatewayProxyURL            string            `json:"gatewayProxyUrl,omitempty"`
 	Heartbeat                  int               `json:"heartbeatIntervalSeconds"`
 	TaskPollIntervalSeconds    int               `json:"taskPollIntervalSeconds"`
 	HealthCheckIntervalSeconds int               `json:"healthCheckIntervalSeconds"`
@@ -129,6 +131,8 @@ type registerRequest struct {
 	Arch               string   `json:"arch,omitempty"`
 	IPAddress          string   `json:"ipAddress,omitempty"`
 	ManagementEndpoint string   `json:"managementEndpoint,omitempty"`
+	GatewayID          string   `json:"gatewayId,omitempty"`
+	GatewayProxyURL    string   `json:"gatewayProxyUrl,omitempty"`
 	OSVersion          string   `json:"osVersion,omitempty"`
 	Labels             []string `json:"labels,omitempty"`
 	EnrollmentToken    string   `json:"enrollmentToken,omitempty"`
@@ -189,6 +193,7 @@ type heartbeatRequest struct {
 	AgentID            string                  `json:"agentId"`
 	Version            string                  `json:"version"`
 	ManagementEndpoint string                  `json:"managementEndpoint,omitempty"`
+	GatewayProxyURL    string                  `json:"gatewayProxyUrl,omitempty"`
 	RuntimeHealth      *heartbeatRuntimeHealth `json:"runtimeHealth,omitempty"`
 	TaskSummary        struct {
 		Running   int `json:"running"`
@@ -1959,6 +1964,8 @@ func registerAgent(ctx context.Context, client *http.Client, config *AgentConfig
 		Arch:               runtime.GOARCH,
 		IPAddress:          identity.PrimaryIPAddress,
 		ManagementEndpoint: managementEndpointForIdentity(identity, config),
+		GatewayID:          strings.TrimSpace(config.GatewayID),
+		GatewayProxyURL:    config.GatewayProxyURL,
 		OSVersion:          identity.WindowsVersion,
 		Labels:             []string{"windows-go", "windows-service"},
 		EnrollmentToken:    strings.TrimSpace(config.EnrollmentToken),
@@ -1990,6 +1997,7 @@ func postHeartbeat(ctx context.Context, client *http.Client, config *AgentConfig
 		AgentID:            registration.AgentID,
 		Version:            registration.Version,
 		ManagementEndpoint: managementEndpointForIdentity(collectRuntimeIdentity(config.ControlPlane), config),
+		GatewayProxyURL:    config.GatewayProxyURL,
 	}
 	request.TaskSummary.Running = counters.Running
 	request.TaskSummary.Queued = counters.Queued

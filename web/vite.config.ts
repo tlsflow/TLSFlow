@@ -1,7 +1,7 @@
 import { fileURLToPath, URL } from 'node:url'
 import { readFileSync } from 'node:fs'
 import vue from '@vitejs/plugin-vue'
-import { loadEnv } from 'vite'
+import { loadEnv, type ProxyOptions } from 'vite'
 import { defineConfig } from 'vitest/config'
 
 const gcacVersion = readFileSync(fileURLToPath(new URL('../version', import.meta.url)), 'utf8').trim()
@@ -18,6 +18,15 @@ function resolveProductEdition(value: string | undefined): 'public' | 'enterpris
   if (!value) return 'public'
   if (value === 'public' || value === 'enterprise') return value
   throw new Error('VITE_PRODUCT_EDITION 只允许 public 或 enterprise')
+}
+
+// Windows PowerShell 的 HttpWebRequest 对代理转发的 Connection: close 响应不稳定；
+// 删除上游连接头，由 Vite 根据客户端连接状态生成标准响应头。
+function configureAgentDownloadProxy(proxy: Parameters<NonNullable<ProxyOptions['configure']>>[0]) {
+  proxy.on('proxyRes', (proxyResponse) => {
+    delete proxyResponse.headers.connection
+    delete proxyResponse.headers['keep-alive']
+  })
 }
 
 export default defineConfig(({ mode }) => {
@@ -62,11 +71,13 @@ export default defineConfig(({ mode }) => {
         },
         '/agent-install': {
           target: 'http://127.0.0.1:3003',
-          changeOrigin: true
+          changeOrigin: true,
+          configure: configureAgentDownloadProxy,
         },
         '/agent-releases': {
           target: 'http://127.0.0.1:3003',
-          changeOrigin: true
+          changeOrigin: true,
+          configure: configureAgentDownloadProxy,
         },
         '/tls-inspector': {
           // 统一经过 Backend，Inspector 不可用时由 Backend 回放持久化快照。

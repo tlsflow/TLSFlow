@@ -82,6 +82,12 @@ export interface AgentsRepository {
   listUpgradePlansForAgent(tenantId: string, agentId: string): Promise<AgentUpgradePlan[]>;
   createInstallSession(session: AgentInstallSession): Promise<AgentInstallSession>;
   getInstallSession(tenantId: string, sessionId: string): Promise<AgentInstallSession | undefined>;
+  /** 按安装会话中的 Agent Key 查找最近一次安装意图。 */
+  findInstallSessionByAgentKey?(tenantId: string, agentKey: string): Promise<AgentInstallSession | undefined>;
+  /** 按安装会话下发给 Agent 的 enrollmentToken 查找安装意图。 */
+  findInstallSessionByEnrollmentToken?(tenantId: string, enrollmentToken: string): Promise<AgentInstallSession | undefined>;
+  /** 将安装会话临时键迁移到主机已有的稳定键，并清理直连安装遗留路由。 */
+  reconcileAgentGatewayRoute?(tenantId: string, sourceAgentKey: string, targetAgentKey: string, gatewayId?: string): Promise<void>;
   findInstallSessionByTokenHashAnyTenant(tokenHash: string): Promise<AgentInstallSession | undefined>;
   consumeInstallSessionByTokenHash(tokenHash: string, usedAt: string, usedByIp?: string): Promise<AgentInstallSession | undefined>;
 }
@@ -231,13 +237,26 @@ export class PgAgentsRepository implements AgentsRepository {
   }
 
   async deleteRegistration(agentId: string): Promise<void> {
-    const current = await this.registrations.get(agentId);
+    let resolvedAgentId = agentId;
+    let current = await this.registrations.get(resolvedAgentId);
+    if (!current) {
+      const gateway = (await this.db.query<{ agent_id: string }>('select agent_id from pg_gateways where id = $1 limit 1', [agentId])).rows[0];
+      if (gateway?.agent_id) {
+        resolvedAgentId = gateway.agent_id;
+        current = await this.registrations.get(resolvedAgentId);
+      }
+    }
     await this.db.transaction(async (tx) => {
+      await tx.query('delete from pg_gateways where id = $1 or agent_id = $1', [agentId]);
       await tx.query(
         `delete from pg_documents where namespace = $1 and document_id = $2`,
-        ['agents:registrations', agentId],
+        ['agents:registrations', resolvedAgentId],
       );
       if (current) {
+        if (current.role === 'gateway') {
+          // 注册和网关目录必须同时删除，避免列表留下无法再次操作的孤立记录。
+          await tx.query('delete from pg_gateways where tenant_id = $1 and agent_id = $2', [current.tenantId, resolvedAgentId]);
+        }
         if (!isAdcsAgent(current)) {
           await tx.query(
             `update pg_hosts
@@ -251,7 +270,11 @@ export class PgAgentsRepository implements AgentsRepository {
   }
 
   async getRegistration(tenantId: string, agentId: string): Promise<AgentRegistration | undefined> {
-    const row = await this.registrations.get(agentId);
+    let row = await this.registrations.get(agentId);
+    if (!row) {
+      const gateway = (await this.db.query<{ agent_id: string }>('select agent_id from pg_gateways where tenant_id = $1 and id = $2 limit 1', [tenantId, agentId])).rows[0];
+      if (gateway?.agent_id) row = await this.registrations.get(gateway.agent_id);
+    }
     return row?.tenantId === tenantId ? row : undefined;
   }
 
@@ -869,6 +892,57 @@ export class PgAgentsRepository implements AgentsRepository {
   async getInstallSession(tenantId: string, sessionId: string): Promise<AgentInstallSession | undefined> {
     const row = await this.installSessions.get(sessionId);
     return row?.tenantId === tenantId ? row : undefined;
+  }
+
+  async findInstallSessionByAgentKey(tenantId: string, agentKey: string): Promise<AgentInstallSession | undefined> {
+    return findDocument(this.db, 'agents:installSessions', `
+      and payload->>'tenantId' = $2
+      and payload->>'agentKey' = $3
+      order by payload->>'createdAt' desc
+      limit 1`, [tenantId, agentKey]);
+  }
+
+  async findInstallSessionByEnrollmentToken(tenantId: string, enrollmentToken: string): Promise<AgentInstallSession | undefined> {
+    return findDocument(this.db, 'agents:installSessions', `
+      and payload->>'tenantId' = $2
+      and payload->>'enrollmentToken' = $3
+      order by payload->>'createdAt' desc
+      limit 1`, [tenantId, enrollmentToken]);
+  }
+
+  async reconcileAgentGatewayRoute(tenantId: string, sourceAgentKey: string, targetAgentKey: string, gatewayId?: string): Promise<void> {
+    const source = sourceAgentKey.trim();
+    const target = targetAgentKey.trim();
+    if (!source || !target || source === target && gatewayId) return;
+    await this.db.transaction(async (tx) => {
+      if (gatewayId) {
+        // 注册流程会先执行一次 register-once，随后服务启动时还会再次注册。
+        // 第二次注册时临时键已经迁移完毕，不能先删掉稳定键再尝试迁移一个不存在的源键。
+        if (source !== target) {
+          const sourceRoute = await tx.query(
+            `select 1 as present from pg_agent_gateway_routes where tenant_id = $1 and agent_key = $2`,
+            [tenantId, source],
+          );
+          if (sourceRoute.rows.length > 0) {
+            // 只有确认源路由存在时才清理旧目标，避免重复注册把有效路由删空。
+            await tx.query(
+              `delete from pg_agent_gateway_routes where tenant_id = $1 and agent_key = $2`,
+              [tenantId, target],
+            );
+            await tx.query(
+              `update pg_agent_gateway_routes set agent_key = $3 where tenant_id = $1 and agent_key = $2`,
+              [tenantId, source, target],
+            );
+          }
+        }
+        return;
+      }
+      // 直连安装是明确的最新意图，必须删除临时键和稳定键上的旧中转路由。
+      await tx.query(
+        `delete from pg_agent_gateway_routes where tenant_id = $1 and agent_key in ($2, $3)`,
+        [tenantId, source, target],
+      );
+    });
   }
 
   async findInstallSessionByTokenHashAnyTenant(tokenHash: string): Promise<AgentInstallSession | undefined> {

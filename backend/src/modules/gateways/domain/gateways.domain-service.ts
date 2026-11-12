@@ -62,6 +62,9 @@ export class GatewaysDomainService {
     if (endpoint.zoneId && endpoint.zoneId !== input.zoneId) return blockedRoute('target_not_allowed');
 
     const { zones, gateways } = await this.repository.toZoneRouterInputs(tenantId);
+    const boundGatewayId = await this.repository.findTargetBinding?.(tenantId, input.targetId);
+    if (!boundGatewayId) return blockedRoute('target_not_allowed');
+    const routeGateways = gateways.filter(gateway => gateway.id === boundGatewayId);
     const persistedReachability = await this.repository.listReachability(tenantId, undefined, input.targetId);
     const reachability = new ReachabilityService();
     for (const record of persistedReachability) {
@@ -77,7 +80,7 @@ export class GatewaysDomainService {
         now: new Date(record.checkedAt),
       });
     }
-    const result = new ZoneRouter(zones, gateways, reachability, new GatewayFailoverService()).route({
+    const result = new ZoneRouter(zones, routeGateways, reachability, new GatewayFailoverService()).route({
       ...input,
       targetHost,
       targetPort,

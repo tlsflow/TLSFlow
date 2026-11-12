@@ -27,7 +27,8 @@ describe('Agent 一键安装会话', () => {
     const body = response.body as InstallSessionResponse;
     assert.equal(body.platform, 'windows_go_service');
     assert.match(body.bootstrapUrl, /^http:\/\/10\.255\.0\.85:5172\/agent-install\.ps1\?token=/);
-    assert.match(body.installCommand, /^irm 'http:\/\/10\.255\.0\.85:5172\/agent-install\.ps1\?token=\d{8}' \| iex$/);
+    assert.match(body.installCommand, /HttpWebRequest/);
+    assert.match(body.installCommand, /Install failed/);
 
     const token = new URL(body.bootstrapUrl).searchParams.get('token');
     assert.ok(token);
@@ -41,7 +42,21 @@ describe('Agent 一键安装会话', () => {
       }),
     });
     assert.equal(bootstrap.statusCode, 200, JSON.stringify(bootstrap.body));
-    const script = String(bootstrap.body);
+    const launcher = String(bootstrap.body);
+    assert.ok(launcher.length < 10_000, `短入口不应内嵌二进制，实际 ${launcher.length} 字节`);
+    assert.match(launcher, /Download-GcacPayload -Uri \$payloadUrl -OutFile \$payloadPath/);
+    assert.match(launcher, /Invoke-Expression \$payload/);
+    assert.doesNotMatch(launcher, /& \$payloadPath/);
+    const payload = await app.inject({
+      method: 'GET',
+      path: `/agent-install.ps1?token=${encodeURIComponent(token)}&payload=1`,
+      headers: requestHeaders('tenant_windows_go_install_session', 'req_windows_go_payload', {
+        host: '127.0.0.1:3003',
+        origin: 'http://10.255.0.85:5172',
+      }),
+    });
+    assert.equal(payload.statusCode, 200, JSON.stringify(payload.body));
+    const script = String(payload.body);
     assert.notEqual(script.charCodeAt(0), 0xFEFF, 'Windows bootstrap 通过 irm | iex 执行，不能包含 UTF-8 BOM');
     assert.match(script, /gcac-agent\.exe/);
     assert.match(script, /register-once/);
@@ -78,6 +93,45 @@ describe('Agent 一键安装会话', () => {
     assertWindowsGoBootstrapUsesLatestAmd64Artifact(readWindowsBootstrapManifest(script));
   });
 
+  it('选择 Gateway 时仍返回原始短安装命令，并由 token 对应会话注入代理配置', async () => {
+    const app = await createTestApp();
+    const tenantId = 'tenant_windows_go_gateway_short_command';
+    const agents = app.getResource<import('./application/agents.application-service.js').AgentsApplicationService>('agentsService')!;
+    const enrollment = await agents.createEnrollmentToken(tenantId, {
+      allowedRoles: ['gateway'], allowedZones: ['default'], maxUses: 1, ttlSeconds: 1800, createdBy: 'test',
+    }, 'req_gateway_enrollment');
+    const gateway = await agents.register(tenantId, {
+      agentKey: 'gateway-short-command', hostname: 'tlsflow', ipAddress: '10.255.0.74', managementEndpoint: 'http://10.255.0.74:18935',
+      machineId: 'gateway-short-command-machine', version: '0.1.3', osType: 'linux', role: 'gateway',
+      zone: 'default', zoneIds: ['default'], adapters: ['relay.tcp'], capabilities: ['gateway.relay.tcp'],
+      enrollmentToken: enrollment.token,
+    }, 'req_gateway_register');
+    const response = await app.inject({
+      method: 'POST',
+      path: '/api/v1/agents/install-sessions/windows-go',
+      headers: requestHeaders(tenantId, 'req_gateway_install_session', { origin: 'http://10.255.0.85:5172' }),
+      body: { zone: 'default', gatewayId: gateway.id },
+    });
+    assert.equal(response.statusCode, 201, JSON.stringify(response.body));
+    const body = response.body as InstallSessionResponse & { gatewayId?: string };
+    assert.equal(body.gatewayId, gateway.id);
+    assert.match(body.installCommand, /HttpWebRequest/);
+    assert.doesNotMatch(body.installCommand, /WebProxy|NetworkCredential|--proxy/);
+
+    const token = new URL(body.bootstrapUrl).searchParams.get('token');
+    assert.ok(token);
+    const bootstrap = await app.inject({
+      method: 'GET', path: `/agent-install.ps1?token=${encodeURIComponent(token)}&payload=1`,
+      headers: requestHeaders(tenantId, 'req_gateway_bootstrap', { origin: 'http://10.255.0.85:5172' }),
+    });
+    assert.equal(bootstrap.statusCode, 200, JSON.stringify(bootstrap.body));
+    const manifest = readWindowsBootstrapManifest(String(bootstrap.body));
+    assert.equal(manifest.gatewayId, gateway.id);
+    assert.match(String(manifest.gatewayProxyUrl), /^http:\/\/agent:[^@]+@10\.255\.0\.74:18935\//);
+    assert.match(String(bootstrap.body), /gatewayProxyUrl = if \(\$null -eq \$manifest\.gatewayProxyUrl\)/);
+    assert.match(String(bootstrap.body), /GCAC Gateway proxy configured/);
+  });
+
   it('Windows Go bootstrap 将安装固定的授权 KeySet 写入 manifest', async () => {
     const authorityDirectory = mkdtempSync(join(tmpdir(), 'gcac-windows-go-authority-'));
     const previous = process.env.GCAC_LOCAL_AGENT_AUTHORITY_DIR;
@@ -106,7 +160,7 @@ describe('Agent 一键安装会话', () => {
       assert.ok(token);
       const bootstrap = await app.inject({
         method: 'GET',
-        path: `/agent-install.ps1?token=${encodeURIComponent(token)}`,
+        path: `/agent-install.ps1?token=${encodeURIComponent(token)}&payload=1`,
         headers: requestHeaders('tenant_windows_go_trust_manifest', 'req_windows_go_trust_manifest_bootstrap', {
           host: '127.0.0.1:3003',
           origin: 'http://10.255.0.85:5172',
@@ -151,7 +205,7 @@ describe('Agent 一键安装会话', () => {
     assert.equal(body.platform, 'windows_compatibility_service');
     assert.equal(body.serviceName, 'GCACWindowsCompatibilityAgent');
     assert.match(body.bootstrapUrl, /^http:\/\/10\.255\.0\.85:5172\/agent-install\.ps1\?token=/);
-    assert.match(body.installCommand, /^irm 'http:\/\/10\.255\.0\.85:5172\/agent-install\.ps1\?token=\d{8}' \| iex$/);
+    assert.match(body.installCommand, /HttpWebRequest/);
 
     const token = new URL(body.bootstrapUrl).searchParams.get('token');
     assert.ok(token);
@@ -224,7 +278,7 @@ describe('Agent 一键安装会话', () => {
     assert.equal(bootstrap.statusCode, 200, JSON.stringify(bootstrap.body));
     const script = String(bootstrap.body);
     assert.notEqual(script.charCodeAt(0), 0xFEFF, 'AD CS bootstrap 通过 irm | iex 执行，不能包含 UTF-8 BOM');
-    assert.match(script, /"controlPlaneUrl":\s*"http:\/\/10\.255\.0\.85:3003"/u, 'Agent 配置必须直连控制面端口');
+    assert.match(script, /"controlPlaneUrl":\s*"http:\/\/10\.255\.0\.85:5172"/u, 'Agent 配置必须沿用公开前端代理入口');
     assert.match(script, /^\[Console\]::OutputEncoding/m);
     assert.match(script, /gcac-adcs-agent\.exe/);
     assert.match(script, /GCACWindowsAdcsAgent/);
@@ -296,10 +350,8 @@ describe('Agent 一键安装会话', () => {
     assert.match(script, /agent\.config\.json/);
     assert.match(script, /bundle\.tar\.gz/);
     assert.match(script, /enrollmentToken/);
-    assert.match(script, /quarantineStaleTrustMaterial/);
-    assert.match(script, /trust-root-rotated/);
-    assert.match(script, /已备份与本次安装信任根不一致的 Agent 授权材料/);
-    assert.ok(script.indexOf('quarantineStaleTrustMaterial(config.authorizationMaterialPath, config.authorizationTrustKeySet)') < script.indexOf('fs.writeFileSync(path, JSON.stringify(config, null, 2)'));
+    assert.match(script, /cat <<'JSON' > "\$WORKDIR\/manifest\.json"/);
+    assert.doesNotMatch(script, /\bnode\b/);
     assert.doesNotMatch(script, /manifest\?token=/);
 
     const secondBootstrap = await app.inject({
@@ -331,7 +383,7 @@ describe('Agent 一键安装会话', () => {
       headers: requestHeaders('tenant_linux_platform_family', 'req_linux_platform_family_bootstrap', { host: '127.0.0.1:3003' }),
     });
     assert.equal(bootstrap.statusCode, 200, JSON.stringify(bootstrap.body));
-    assert.match(String(bootstrap.body), /platformFamily: manifest\.platformFamily \|\| "linux"/u);
+    assert.match(String(bootstrap.body), /platformFamily/);
     assert.match(String(bootstrap.body), /"platformFamily": "kylin"/u);
   });
 

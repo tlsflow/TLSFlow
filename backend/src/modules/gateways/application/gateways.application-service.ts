@@ -1,3 +1,5 @@
+import { AppError } from '../../../common/errors/app-error.js';
+import { gatewayPolicySnapshot } from '../../gateway-agents/gateway-policy.service.js';
 import type { PageQuery } from '../../../common/pagination/pagination.js';
 import { GatewaysDomainService } from '../domain/gateways.domain-service.js';
 import type { ProbeGatewayInput, RegisterGatewayInput, RouteGatewayInput, UpdateGatewayStatusInput } from '../dto/gateways.dto.js';
@@ -51,6 +53,18 @@ export class GatewaysApplicationService {
 
   async probe(tenantId: string, input: ProbeGatewayInput) {
     return this.domain.probe(tenantId, input);
+  }
+
+  async policy(tenantId: string, gatewayId: string) {
+    const snapshot = await gatewayPolicySnapshot(this.repository, tenantId, gatewayId);
+    const state = await this.repository.getPolicyState?.(tenantId, gatewayId);
+    const applied = state?.appliedVersion === snapshot.version && Date.parse(state?.appliedExpiresAt ?? '') > Date.now();
+    return { bindings: snapshot.bindings, rules: snapshot.rules, version: snapshot.version,
+      status: applied ? 'applied' : 'pending', appliedExpiresAt: state?.appliedExpiresAt };
+  }
+
+  async bindTarget(_tenantId: string, _gatewayId: string, _targetId: string, _enabled: boolean) {
+    throw new AppError('VALIDATION_FAILED', '请在资产连接设置中选择 Gateway，网关详情仅供查看', { reason: 'GATEWAY_ROUTE_ASSET_OWNED' });
   }
 
   async targetHistory(tenantId: string, delegatedTargetId: string) {

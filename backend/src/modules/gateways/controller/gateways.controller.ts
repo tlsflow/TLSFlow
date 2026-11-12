@@ -27,6 +27,8 @@ export class GatewaysController {
   constructor(private readonly service = new GatewaysApplicationService(), private readonly security?: SecurityServices) {}
 
   register(router: Router): void {
+    router.get('/api/v1/gateways/policy', '查询 Gateway 自动授权状态', tags, request => this.policy(request));
+    router.post('/api/v1/gateways/bind-target', '配置目标的 Gateway 连接', tags, request => this.bindTarget(request));
     router.get('/api/v1/gateways', '查询 Gateway 列表', tags, async (request) => this.list(request));
     router.get('/api/v1/gateways/detail', '查询 Gateway 详情', tags, async (request) => this.detail(request));
     router.get('/api/v1/gateways/target-history', '查询 Gateway 代理目标历史', tags, async (request) => this.targetHistory(request));
@@ -37,6 +39,19 @@ export class GatewaysController {
 
   getApplicationService(): GatewaysApplicationService {
     return this.service;
+  }
+
+  private async policy(request: HttpRequest) {
+    const gatewayId = readQuery(request, 'gatewayId');
+    await this.security?.objectPermissions.assertCan(this.subjectFromRequest(request), 'read', { objectType: 'gateway', objectId: gatewayId, tenantId: tenantId(request) });
+    return this.service.policy(tenantId(request), gatewayId);
+  }
+
+  private async bindTarget(request: HttpRequest) {
+    const body = validateObject(request.body, { gatewayId: { type: 'string', required: true }, targetId: { type: 'string', required: true }, enabled: { type: 'boolean', required: true } });
+    await this.security?.objectPermissions.assertCan(this.subjectFromRequest(request), 'edit', { objectType: 'gateway', objectId: body.gatewayId as string, tenantId: tenantId(request) });
+    await this.security?.objectPermissions.assertCan(this.subjectFromRequest(request), 'edit', { objectType: 'service_asset', objectId: body.targetId as string, tenantId: tenantId(request) });
+    return this.service.bindTarget(tenantId(request), body.gatewayId as string, body.targetId as string, body.enabled as boolean);
   }
 
   private async list(request: HttpRequest) {
@@ -125,6 +140,10 @@ export class GatewaysController {
 
 export function getGatewayRouteContracts(): RouteContract[] {
   return [
+    { method: 'GET', path: '/api/v1/gateways/policy', operationId: 'getGatewayPolicy', summary: '查询 Gateway 自动授权状态', tags, responseSchema: { type: 'object', additionalProperties: true } },
+    { method: 'POST', path: '/api/v1/gateways/bind-target', operationId: 'bindGatewayTarget', summary: '配置资产的 Gateway 连接', tags,
+      requestSchema: { type: 'object', additionalProperties: false, required: ['gatewayId', 'targetId', 'enabled'], properties: { gatewayId: { type: 'string' }, targetId: { type: 'string' }, enabled: { type: 'boolean' } } },
+      responseSchema: { type: 'object', additionalProperties: true } },
     { method: 'GET', path: '/api/v1/gateways', operationId: 'listGateways', summary: '查询 Gateway 列表', tags, responseSchema: gatewayPageSchema },
     { method: 'GET', path: '/api/v1/gateways/detail', operationId: 'getGatewayDetail', summary: '查询 Gateway 详情', tags, responseSchema: gatewayDetailSchema },
     { method: 'GET', path: '/api/v1/gateways/target-history', operationId: 'listGatewayTargetHistory', summary: '查询 Gateway 代理目标历史', tags, responseSchema: gatewayTargetHistorySchema },

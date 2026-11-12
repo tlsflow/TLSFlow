@@ -1,3 +1,4 @@
+import { apiClient } from '@/api/client'
 import { listRecords, postAction, type ApiBody, type BusinessListQuery } from './common'
 
 const GATEWAYS_PATH = '/api/v1/gateways'
@@ -44,4 +45,24 @@ export function probeGateway(payload: GatewayProbePayload) {
 
 export function updateGatewayStatus(payload: GatewayStatusPayload) {
   return postAction(`${GATEWAYS_PATH}/status`, payload, 'gateway_status')
+}
+
+export function getGatewayPolicy(gatewayId: string) {
+  return apiClient.get<Record<string, unknown>>(`/v1/gateways/policy?gatewayId=${encodeURIComponent(gatewayId)}`)
+}
+
+export function bindGatewayTarget(gatewayId: string, targetId: string, enabled: boolean) {
+  return postAction(`${GATEWAYS_PATH}/bind-target`, { gatewayId, targetId, enabled }, 'gateway_binding')
+}
+
+export function listGatewayTargets(keyword = '') {
+  return listRecords('/api/v1/service-assets', { pageSize: 100, keyword })
+}
+
+export function createGatewayInstallSession(platform: 'linux_go' | 'windows_go', zone: string, agentKey?: string) {
+  return postAction('/api/v1/agents/install-sessions', { platform, zone, role: 'gateway', ...(agentKey ? { agentKey } : {}) }, 'gateway_install')
+}
+
+export function deleteGateway(agentId: string) {
+  return postAction('/api/v1/agents/delete', { agentId }, 'gateway_delete')
 }

@@ -22,6 +22,8 @@ export interface RegisterAgentInput {
   arch?: string;
   ipAddress?: string;
   managementEndpoint?: string;
+  gatewayId?: string;
+  gatewayProxyUrl?: string;
   linuxDistribution?: string;
   osVersion?: string;
   labels?: string[];
@@ -40,10 +42,14 @@ export interface RegisterAgentInput {
 }
 
 export interface AgentHeartbeatInput {
+  gatewayPolicyNonce?: string;
+  gatewayPolicyVersion?: string;
   agentId: string;
   status?: AgentStatus;
   version: string;
+  ipAddress?: string;
   managementEndpoint?: string;
+  gatewayProxyUrl?: string;
   taskSummary?: AgentHeartbeat['taskSummary'];
   runtimeHealth?: AgentRuntimeHealth;
   adapters?: string[];
@@ -205,6 +211,7 @@ export interface DeleteAgentInput {
 }
 
 export interface CreateAgentInstallSessionInput {
+  gatewayId?: string;
   platform: 'windows_go' | 'windows_compatibility' | 'windows_adcs' | 'linux_go';
   /** Linux 系列差异化标识，仅写入配置和注册标签，不改变执行流程。 */
   platformFamily?: LinuxAgentPlatformFamily;
@@ -257,6 +264,7 @@ export interface AgentInstallSessionBootstrapProjection {
   logDir: string;
   agentKey: string;
   zone: string;
+  gatewayId?: string;
   enrollmentTokenPreview: string;
   role: AgentInstallSessionRole;
   platformFamily?: LinuxAgentPlatformFamily;

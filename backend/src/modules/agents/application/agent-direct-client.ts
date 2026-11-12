@@ -1,3 +1,5 @@
+import http from 'node:http';
+import https from 'node:https';
 import { AppError } from '../../../common/errors/app-error.js';
 import type { AgentRegistration } from '../schema/agents.schema.js';
 
@@ -33,24 +35,21 @@ export class AgentDirectClient {
       abort.abort();
     }, this.timeoutMs);
     try {
-      const response = await this.fetcher(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(request.payload),
-        signal: abort.signal,
-      });
-      const body = await parseResponse(response);
-      if (response.ok && body.success === true) return body;
+      const bodyResponse = agent.descriptor.gatewayProxyUrl
+        ? await requestViaHttpProxy(agent.descriptor.gatewayProxyUrl, url, request.payload, this.timeoutMs)
+        : await requestWithFetcher(this.fetcher, url, request.payload, abort.signal);
+      const body = parseBody(bodyResponse.bodyText, bodyResponse.statusCode);
+      if (bodyResponse.statusCode >= 200 && bodyResponse.statusCode < 300 && body.success === true) return body;
       throw new AppError('EXECUTION_TARGET_UNAVAILABLE', body.errorMessage || 'Agent 直接重新发现失败', {
         agentId: agent.id,
         requestId: request.requestId,
-        statusCode: response.status,
+        statusCode: bodyResponse.statusCode,
         errorCode: body.errorCode ?? 'AGENT_DIRECT_DISCOVERY_FAILED',
         detail: body.detail,
       });
     } catch (error) {
       if (error instanceof AppError) throw error;
-      if (timedOut || (error instanceof Error && error.name === 'AbortError')) {
+      if (timedOut || (error instanceof Error && (error.name === 'AbortError' || error.message === 'timeout'))) {
         throw new AppError('EXECUTION_TARGET_UNAVAILABLE', `Agent 直接重新发现超过 ${Math.ceil(this.timeoutMs / 1000)} 秒，已取消本次请求`, {
           agentId: agent.id,
           requestId: request.requestId,
@@ -77,9 +76,54 @@ export interface AgentDirectDiscoveryResponse {
   detail?: Record<string, unknown>;
 }
 
-async function parseResponse(response: Response): Promise<AgentDirectDiscoveryResponse> {
-  const text = await response.text();
-  if (!text.trim()) return { success: false, errorMessage: `Agent 返回 HTTP ${response.status}` };
+async function requestWithFetcher(fetcher: typeof fetch, url: URL, payload: Record<string, unknown>, signal: AbortSignal): Promise<{ statusCode: number; bodyText: string }> {
+  const response = await fetcher(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  return { statusCode: response.status, bodyText: await response.text() };
+}
+
+function requestViaHttpProxy(proxyUrl: string, target: URL, payload: Record<string, unknown>, timeoutMs: number): Promise<{ statusCode: number; bodyText: string }> {
+  return new Promise((resolve, reject) => {
+    let proxy: URL;
+    try {
+      proxy = new URL(proxyUrl);
+    } catch {
+      reject(new Error('Gateway 代理地址无效'));
+      return;
+    }
+    if (proxy.protocol !== 'http:' && proxy.protocol !== 'https:') {
+      reject(new Error('Gateway 代理仅支持 HTTP(S)'));
+      return;
+    }
+    const transport = proxy.protocol === 'https:' ? https : http;
+    const request = transport.request({
+      hostname: proxy.hostname,
+      port: proxy.port || (proxy.protocol === 'https:' ? 443 : 80),
+      method: 'POST',
+      path: target.toString(),
+      headers: {
+        host: target.host,
+        'content-type': 'application/json',
+        'proxy-authorization': `Basic ${Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString('base64')}`,
+      },
+      timeout: timeoutMs,
+    }, response => {
+      const chunks: Buffer[] = [];
+      response.on('data', chunk => chunks.push(Buffer.from(chunk)));
+      response.on('end', () => resolve({ statusCode: response.statusCode ?? 0, bodyText: Buffer.concat(chunks).toString('utf8') }));
+    });
+    request.on('timeout', () => request.destroy(new Error('timeout')));
+    request.on('error', reject);
+    request.end(JSON.stringify(payload));
+  });
+}
+
+function parseBody(text: string, statusCode: number): AgentDirectDiscoveryResponse {
+  if (!text.trim()) return { success: false, errorMessage: `Agent 返回 HTTP ${statusCode}` };
   try {
     const value = JSON.parse(text) as AgentDirectDiscoveryResponse;
     return value && typeof value === 'object' ? value : { success: false, errorMessage: 'Agent 返回无效 JSON' };

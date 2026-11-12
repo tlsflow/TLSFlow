@@ -64,6 +64,7 @@ export class PluginResourceOnboardingApplicationService implements PluginResourc
         credentialRef: `credential://${credentialId}`,
         ...(endpoints.length > 0 ? { serviceEndpoints: endpoints } : {}),
         onboardingState: 'PENDING',
+        ...(typeof values.gatewayId === 'string' && values.gatewayId.trim() ? { gatewayId: values.gatewayId.trim() } : {}),
         createdBy: actorId,
       },
     });

@@ -12,6 +12,11 @@ export interface GatewayZoneDto {
 }
 
 export interface GatewayDto {
+  agentKey?: string;
+  /** 从同租户的 Agent 登记和区域信息读取，不重复保存主机资料。 */
+  hostname?: string;
+  ipAddress?: string;
+  zoneNames?: string[];
   id: string;
   tenantId: string;
   agentId: string;

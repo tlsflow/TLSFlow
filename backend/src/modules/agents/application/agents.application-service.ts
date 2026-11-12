@@ -1,6 +1,8 @@
+import { issueGatewayPolicy } from '../../gateway-agents/gateway-policy.service.js';
 import { createHash, createPrivateKey, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { isIP } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -122,6 +124,8 @@ export interface AgentInstallTaskProjection {
 }
 
 interface AgentInstallSessionManifest {
+  gatewayId?: string;
+  gatewayProxyUrl?: string;
   sessionId: string;
   platform: AgentInstallSession['platform'];
   serviceName: string;
@@ -282,8 +286,41 @@ export class AgentsApplicationService {
 
   async register(tenantId: string, input: RegisterAgentInput, requestId: string) {
     let descriptor = this.domain.normalizeDescriptor(input);
+    const reportedAgentKey = descriptor.agentKey;
+    // enrollmentToken 是安装会话唯一能被 Agent 原样带回的关联信息。
+    // 优先按它恢复安装意图，避免重装时新会话键与主机磁盘中的稳定键不一致。
+    let installSession = input.enrollmentToken && this.repository.findInstallSessionByEnrollmentToken
+      ? await this.repository.findInstallSessionByEnrollmentToken(tenantId, input.enrollmentToken)
+      : undefined;
+    // 兼容没有 enrollmentToken 的旧 Agent；只在请求本身没有 Gateway 选择时按 Agent Key 查询。
+    if (!installSession && !input.enrollmentToken && !descriptor.gatewayId && this.repository.findInstallSessionByAgentKey) {
+      installSession = await this.repository.findInstallSessionByAgentKey(tenantId, descriptor.agentKey);
+    }
+    if (installSession) {
+      descriptor = {
+        ...descriptor,
+        gatewayId: installSession.gatewayId,
+        gatewayProxyUrl: installSession.gatewayProxyUrl,
+      };
+    }
     const isolateAdcsRegistration = input.role === 'adcs_agent' || descriptor.osType.toLowerCase() === 'windows_adcs';
-    const existing = await this.resolveExistingRegistration(tenantId, descriptor.agentKey, descriptor.machineId, isolateAdcsRegistration);
+    const existing = await this.resolveExistingRegistration(tenantId, reportedAgentKey, descriptor.machineId, isolateAdcsRegistration, input.role === 'gateway');
+    // 没有新的安装会话时保留历史代理关系，兼容旧 Agent 的再次注册；
+    // 带 enrollmentToken 的直连安装则由上面的会话结果明确清空旧关系。
+    if (existing && !installSession && !input.enrollmentToken && !descriptor.gatewayId && existing.descriptor.gatewayId) {
+      descriptor = {
+        ...descriptor,
+        gatewayId: existing.descriptor.gatewayId,
+        gatewayProxyUrl: existing.descriptor.gatewayProxyUrl,
+      };
+    }
+    const stableAgentKey = existing?.agentKey ?? descriptor.agentKey;
+    if (installSession && this.repository.reconcileAgentGatewayRoute && installSession.agentKey !== stableAgentKey) {
+      await this.repository.reconcileAgentGatewayRoute(tenantId, installSession.agentKey, stableAgentKey, installSession.gatewayId);
+    }
+    if (descriptor.agentKey !== stableAgentKey) {
+      descriptor = { ...descriptor, agentKey: stableAgentKey };
+    }
     // Windows AD CS Agent 在启动阶段不能为了补全 CA 身份而阻塞心跳。
     // 安装器未提供 caConfig 时，保留同一 Agent 已经验证过的 CA 身份，空上报
     // 不得把有效绑定清空；显式提供的新值仍可正常更新。
@@ -384,16 +421,24 @@ export class AgentsApplicationService {
     }
   }
 
-  async heartbeat(tenantId: string, input: AgentHeartbeatInput, requestId: string) {
+  async heartbeat(tenantId: string, input: AgentHeartbeatInput, requestId: string, machineActorId?: string) {
     const agent = await this.requireAgent(tenantId, input.agentId);
+    if (input.gatewayPolicyNonce && (agent.role !== 'gateway' || !agent.enrollmentTokenId || machineActorId !== `agent-token:${agent.enrollmentTokenId}`)) {
+      throw new AppError('AUTH_FORBIDDEN', 'Gateway 策略同步身份不匹配');
+    }
     const nextStatus = input.status ?? 'ONLINE';
     this.domain.assertStatusTransition(agent.status, nextStatus);
     const now = new Date().toISOString();
+    const nextIpAddress = input.ipAddress === undefined ? agent.descriptor.ipAddress : input.ipAddress.trim() || undefined;
+    if (agent.role === 'gateway' && nextIpAddress && isIP(nextIpAddress) === 0) {
+      throw new AppError('VALIDATION_FAILED', 'Gateway 的 ipAddress 必须是数值 IP 地址');
+    }
     const nextManagementEndpoint = input.managementEndpoint === undefined
       ? agent.descriptor.managementEndpoint
       : this.domain.normalizeManagementEndpoint(input.managementEndpoint);
     const compatibilityInputsChanged = agent.status !== nextStatus
       || agent.descriptor.version !== input.version
+      || agent.descriptor.ipAddress !== nextIpAddress
       || agent.descriptor.managementEndpoint !== nextManagementEndpoint;
     const gateway = this.domain.normalizeGatewayOnHeartbeat(agent, input, now);
     const updated = await this.repository.updateRegistration(agent.id, {
@@ -401,6 +446,7 @@ export class AgentsApplicationService {
       descriptor: {
         ...agent.descriptor,
         version: input.version,
+        ipAddress: nextIpAddress,
         managementEndpoint: input.managementEndpoint === undefined ? agent.descriptor.managementEndpoint : this.domain.normalizeManagementEndpoint(input.managementEndpoint),
       },
       gateway,
@@ -421,7 +467,10 @@ export class AgentsApplicationService {
     });
     await this.liveness?.recordHeartbeat(tenantId, agent.id, now);
     if (compatibilityInputsChanged) await this.refreshApplicationExecutionCompatibility(tenantId, agent.id);
-    return { agent: updated, heartbeat };
+    const relayPolicy = input.gatewayPolicyNonce && agent.role === 'gateway' && this.gateways
+      ? await issueGatewayPolicy(this.gateways, tenantId, agent.id, input.gatewayPolicyNonce, input.gatewayPolicyVersion)
+      : undefined;
+    return { agent: updated, heartbeat, ...(relayPolicy ? { relayPolicy } : {}) };
   }
 
   async createSession(tenantId: string, agentId: string, requestId: string) {
@@ -1631,7 +1680,18 @@ export class AgentsApplicationService {
   }
 
   async deleteAgent(tenantId: string, input: DeleteAgentInput) {
-    const agent = await this.requireAgent(tenantId, input.agentId);
+    let agent: AgentRegistration;
+    try {
+      agent = await this.requireAgent(tenantId, input.agentId);
+    } catch (error) {
+      structuredLogger.warn('gateway_delete_agent_missing', { tenantId, requestedId: input.agentId, error: error instanceof Error ? error.message : String(error) });
+      // 兼容历史孤立网关记录：仓储会按 Gateway ID 清理目录记录。
+      await this.repository.deleteRegistration(input.agentId);
+      return { deleted: true, agentId: input.agentId, orphanGateway: true };
+    }
+    if (agent.role === 'gateway' && agent.status !== 'OFFLINE') {
+      throw new AppError('VALIDATION_FAILED', '仅允许删除离线 Gateway，请先停止服务并等待离线');
+    }
     await this.repository.deleteRegistration(agent.id);
     await this.refreshApplicationExecutionCompatibility(tenantId, agent.id);
     return { deleted: true, agentId: agent.id };
@@ -1650,17 +1710,33 @@ export class AgentsApplicationService {
   }
 
   async createAgentInstallSession(tenantId: string, input: CreateAgentInstallSessionInput, requestId: string, baseUrl: string): Promise<AgentInstallSessionBootstrapProjection> {
-    if (input.platform === 'windows_go') await ensureWindowsGoBundleAvailable();
+    if (input.platform === 'windows_go') {
+      if (input.role === 'gateway') await loadGatewayWindowsAgentArtifacts();
+      else await ensureWindowsGoBundleAvailable();
+    }
     if (input.platform === 'windows_compatibility') await ensureWindowsCompatibilityBundleAvailable();
     if (input.platform === 'windows_adcs') await ensureWindowsAdcsBundleAvailable();
-    if (input.platform === 'linux_go') buildLinuxAgentBundleTarGz();
+    if (input.platform === 'linux_go') {
+      if (input.role === 'gateway') buildGatewayAgentBundleTarGz();
+      else buildLinuxAgentBundleTarGz();
+    }
     const session = this.domain.createAgentInstallSession(tenantId, input, requestId, baseUrl);
+    if (input.gatewayId) {
+      if (input.role === 'gateway' || !this.gateways?.createAgentProxy) throw new AppError('VALIDATION_FAILED', '当前安装角色不能配置 Gateway 代理');
+      session.gatewayId = input.gatewayId;
+      // Agent 始终使用公开入口；Gateway 路由同时登记同一个入口，避免安装清单绕过前端代理。
+      const proxyUpstreams = [session.controlPlaneUrl];
+      session.gatewayProxyUrl = await this.gateways.createAgentProxy(tenantId, input.gatewayId, session.agentKey, session.expiresAt, proxyUpstreams);
+    }
     const { bootstrapToken, enrollmentTokenRecord, ...stored } = session;
     await this.repository.createEnrollmentToken(enrollmentTokenRecord);
     await this.repository.createInstallSession(stored);
     const encodedToken = encodeURIComponent(bootstrapToken);
     const route = installRouteForPlatform(stored.platform);
     const bootstrapUrl = `${stored.controlPlaneUrl}${route}?token=${encodedToken}`;
+    // 安装命令始终只携带一次性 bootstrap token；是否启用 Gateway 及具体 Gateway
+    // 由服务端安装会话根据 token 决定，并在返回的安装脚本 manifest 中注入，
+    // 不能把代理地址和短期代理密码暴露在用户复制的命令里。
     const installCommand = installCommandForPlatform(stored.platform, bootstrapUrl, stored.platformFamily);
     const agentVersion = stored.platform === 'windows_adcs_service' ? await readWindowsAdcsAgentVersion() : undefined;
     return {
@@ -1680,6 +1756,7 @@ export class AgentsApplicationService {
       ...(agentVersion ? { agentVersion } : {}),
       agentKey: stored.agentKey,
       zone: stored.zone,
+      ...(stored.gatewayId ? { gatewayId: stored.gatewayId } : {}),
       enrollmentTokenPreview: enrollmentTokenRecord.tokenPreview,
       role: stored.role,
       platformFamily: stored.platformFamily,
@@ -1713,7 +1790,7 @@ export class AgentsApplicationService {
   async buildWindowsInstallManifest(session: AgentInstallSession, baseUrl = session.controlPlaneUrl, bootstrapToken?: string): Promise<AgentInstallSessionManifest> {
     requireInstallPlatform(session.platform, WINDOWS_INSTALL_PLATFORMS, '安装会话不是 Windows 平台');
     await this.trustMaterialIssuer?.refreshTrustedKeySet?.();
-    const agentVersion = session.platform === 'windows_adcs_service' ? await readWindowsAdcsAgentVersion() : undefined;
+    const agentVersion = session.role === 'gateway' ? getGatewayAgentInstallMaterials('windows_go', 'amd64').version : session.platform === 'windows_adcs_service' ? await readWindowsAdcsAgentVersion() : undefined;
     return {
       ...this.baseInstallManifest(session, baseUrl),
       ...(agentVersion ? { agentVersion } : {}),
@@ -1784,7 +1861,11 @@ export class AgentsApplicationService {
   }
 
   async createAgentInstallMaterials(tenantId: string, input: AgentInstallMaterialRequest, requestId: string): Promise<AgentInstallMaterialProjection> {
-    const descriptor = this.createInstallDescriptor(tenantId, input, requestId);
+    // 所有安装入口统一复用租户已有 Gateway 身份；只有明确指定 agentKey 时才使用指定值。
+    const reusableGateway = input.role === 'gateway' && !input.agentKey
+      ? (await this.repository.listAllRegistrations()).filter(agent => agent.tenantId === tenantId && agent.role === 'gateway' && agent.zone === (input.zone ?? 'default')).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0]
+      : undefined;
+    const descriptor = this.createInstallDescriptor(tenantId, reusableGateway ? { ...input, agentKey: reusableGateway.agentKey } : input, requestId);
     const { token: enrollmentToken, ...enrollmentTokenRecord } = descriptor.enrollmentTokenRecord;
     await this.repository.createEnrollmentToken(enrollmentTokenRecord);
 
@@ -1809,6 +1890,7 @@ export class AgentsApplicationService {
         ...(relayManifest
           ? {
               relayEnabled: true,
+              relayPolicyMode: 'managed',
               relayListenAddress: '0.0.0.0',
               relayPort: relayManifest.relayPort,
               relayClientPublicKeys: relayManifest.relayClientPublicKeys,
@@ -1844,6 +1926,8 @@ export class AgentsApplicationService {
 
   private baseInstallManifest(session: AgentInstallSession, baseUrl: string): AgentInstallSessionManifest {
     return {
+      ...(session.gatewayId ? { gatewayId: session.gatewayId } : {}),
+      gatewayProxyUrl: session.gatewayProxyUrl,
       sessionId: session.id,
       platform: session.platform,
       serviceName: session.serviceName,
@@ -1856,8 +1940,8 @@ export class AgentsApplicationService {
       role: session.role,
       platformFamily: session.platformFamily,
       startAfterInstall: session.startAfterInstall,
-      // 安装入口可能经由前端开发端口（5172）暴露；Agent 的注册、心跳和
-      // 任务接口必须直连控制面端口，不能把前端代理地址写入配置。
+      // 安装入口和 Agent 后续 API 统一经过同一个公开入口（开发环境为 Vite 5172），
+      // 由前端代理转发到后端，避免把内部控制面端口暴露给目标主机。
       controlPlaneUrl: resolveAgentControlPlaneUrl(baseUrl),
       agentKey: session.agentKey,
       tenantId: session.tenantId,
@@ -2210,6 +2294,7 @@ export class AgentsApplicationService {
 
   private async requireAgent(tenantId: string, agentId: string) {
     const agent = await this.repository.getRegistration(tenantId, agentId);
+    structuredLogger.info('agent_lookup_for_gateway_delete', { tenantId, requestedId: agentId, resolvedAgentId: agent?.id, role: agent?.role, status: agent?.status });
     if (!agent) throw new AppError('RESOURCE_NOT_FOUND', 'Agent 不存在', { agentId });
     return agent;
   }
@@ -2317,17 +2402,17 @@ export class AgentsApplicationService {
     return task;
   }
 
-  private async resolveExistingRegistration(tenantId: string, agentKey: string, machineId?: string, isolateAdcsRegistration = false) {
+  private async resolveExistingRegistration(tenantId: string, agentKey: string, machineId?: string, isolateAdcsRegistration = false, isolateGatewayRegistration = false) {
     const byAgentKey = await this.repository.findByAgentKey(tenantId, agentKey);
     if (byAgentKey) {
       // AD CS Agent 只能重注册已有的 AD CS 身份；不能用相同 Agent Key 接管 Full Agent。
-      if (isolateAdcsRegistration === isAdcsAgentRegistration(byAgentKey)) return byAgentKey;
-      return undefined;
+      if (isolateAdcsRegistration === isAdcsAgentRegistration(byAgentKey) && isolateGatewayRegistration === (byAgentKey.role === 'gateway')) return byAgentKey;
+      throw new AppError('AUTH_FORBIDDEN', '不同产品线不能复用 Agent Key');
     }
-    if (isolateAdcsRegistration || !machineId) return undefined;
+    if (isolateAdcsRegistration || isolateGatewayRegistration || !machineId) return undefined;
     const byMachineId = await this.repository.findByMachineId(tenantId, machineId);
     // 普通 Agent 也不能反向接管已经登记的 AD CS Agent。
-    return byMachineId && !isAdcsAgentRegistration(byMachineId) ? byMachineId : undefined;
+    return byMachineId && byMachineId.role !== 'gateway' && !isAdcsAgentRegistration(byMachineId) ? byMachineId : undefined;
   }
 
   private deduplicateRegistrations(items: AgentRegistration[]): AgentRegistration[] {
@@ -2335,7 +2420,7 @@ export class AgentsApplicationService {
     for (const item of items) {
       // Full Agent 与 Windows AD CS Agent 是同一主机上的两个独立身份，
       // 不能因为 machineId 相同而在 Agent 列表中互相覆盖。
-      const identityKind = isAdcsAgentRegistration(item) ? 'adcs' : 'standard';
+      const identityKind = isAdcsAgentRegistration(item) ? 'adcs' : item.role === 'gateway' ? 'gateway' : 'standard';
       const dedupeKey = `${identityKind}:${item.descriptor.machineId?.trim() || item.agentKey}`;
       const current = winners.get(dedupeKey);
       if (!current || item.updatedAt.localeCompare(current.updatedAt) > 0) {
@@ -2359,7 +2444,7 @@ export class AgentsApplicationService {
         currentLoad: agent.gateway.currentLoad,
         maxConcurrentTasks: agent.gateway.maxConcurrentTasks,
         successRate: agent.gateway.successRate,
-        status: agent.gateway.status,
+        status: ['disabled', 'revoked'].includes(gateway.status) ? gateway.status : agent.gateway.status,
         lastHeartbeatAt: agent.gateway.lastHeartbeatAt,
       };
       if (agent.gateway.capabilitySetId) {
@@ -2507,11 +2592,6 @@ function resolveAgentControlPlaneUrl(value: string): string {
     return candidate;
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return candidate;
-  // 本地开发环境的 5172 是 Vite 入口，后端控制面默认监听 PORT（通常为
-  // 3003）。生产环境或显式控制面地址保持原值，避免改变真实部署拓扑。
-  if (!configured && process.env.NODE_ENV !== 'production' && parsed.port === '5172') {
-    parsed.port = process.env.PORT?.trim() || '3003';
-  }
   return parsed.origin.replace(/\/+$/u, '');
 }
 
@@ -3044,9 +3124,9 @@ function installCommandForPlatform(
   platformFamily?: LinuxAgentPlatformFamily,
 ): string {
   const commands: Record<AgentInstallSession['platform'], string> = {
-    windows_go_service: `irm '${bootstrapUrl}' | iex`,
-    windows_compatibility_service: `irm '${bootstrapUrl}' | iex`,
-    windows_adcs_service: `irm '${bootstrapUrl}' | iex`,
+    windows_go_service: windowsInstallCommand(bootstrapUrl),
+    windows_compatibility_service: windowsInstallCommand(bootstrapUrl),
+    windows_adcs_service: windowsInstallCommand(bootstrapUrl),
     linux_go_systemd: `curl -fsSL '${bootstrapUrl}' | sudo bash`,
   };
   const command = commands[platform];
@@ -3054,6 +3134,11 @@ function installCommandForPlatform(
   return platform === 'linux_go_systemd' && platformFamily
     ? `${command} # os=${platformFamily}`
     : command;
+}
+
+function windowsInstallCommand(bootstrapUrl: string): string {
+  const escapedUrl = bootstrapUrl.replace(/'/gu, "''");
+  return `& { $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; $u = '${escapedUrl}'; $log = Join-Path ([System.IO.Path]::GetTempPath()) ('gcac-agent-install-' + [guid]::NewGuid().ToString('N') + '.log'); function Write-GcacLog { param([string]$Message) $line = "[$([DateTime]::Now.ToString('s'))] $Message"; Add-Content -LiteralPath $log -Value $line; Write-Host "[GCAC] $Message" }; function Get-GcacText { param([string]$Uri); $last = $null; for ($attempt = 1; $attempt -le 3; $attempt++) { try { $request = [System.Net.HttpWebRequest]::Create($Uri); $request.Method = 'GET'; $request.Proxy = $null; $request.KeepAlive = $true; $request.Timeout = 30000; $response = $request.GetResponse(); try { Write-GcacLog ("HTTP {0} {1}" -f [int]$response.StatusCode, $response.StatusDescription); $stream = $response.GetResponseStream(); try { $memory = New-Object System.IO.MemoryStream; try { $stream.CopyTo($memory); return [System.Text.Encoding]::UTF8.GetString($memory.ToArray()) } finally { $memory.Dispose() } } finally { $stream.Dispose() } } finally { $response.Dispose() } } catch { $last = $_.Exception; Write-GcacLog ("Download attempt {0}/3 failed: {1}" -f $attempt, $last.Message); if ($attempt -lt 3) { Start-Sleep -Seconds $attempt } } }; throw $last }; try { Write-GcacLog 'Downloading install bootstrap through frontend proxy...'; $content = Get-GcacText $u; if ([string]::IsNullOrWhiteSpace($content)) { throw 'Install bootstrap response is empty.' }; Write-GcacLog ('Bootstrap received: {0} bytes.' -f $content.Length); Write-GcacLog ('Debug log: ' + $log); Invoke-Expression $content } catch { Write-GcacLog ('Install failed: ' + $_.Exception.Message); if ($_.Exception.InnerException) { Write-GcacLog ('Inner error: ' + $_.Exception.InnerException.Message) }; Write-Host ('[GCAC] Debug log: ' + $log) -ForegroundColor Yellow; throw } }`;
 }
 
 function managementPortForInstallPlatform(platform: AgentInstallSession['platform']): number {
@@ -3264,18 +3349,14 @@ function localGoFullReleaseDownloadUrl(releaseId: string): string {
   const configuredReleaseBase = process.env.GCAC_AGENT_RELEASE_BASE_URL?.trim();
   const configuredBase = configuredReleaseBase
     || process.env.GCAC_PUBLIC_BASE_URL?.trim()
-    || `http://${resolveReachableHost()}:${process.env.PORT?.trim() || '3003'}`;
+    || `http://${resolveReachableHost()}:${process.env.NODE_ENV === 'production' ? (process.env.PORT?.trim() || '3003') : '5172'}`;
   let base: URL;
   try {
     base = new URL(configuredBase.endsWith('/') ? configuredBase : `${configuredBase}/`);
   } catch {
     throw new AppError('CONFIGURATION_ERROR', 'GCAC_AGENT_RELEASE_BASE_URL 或 GCAC_PUBLIC_BASE_URL 无效');
   }
-  // 开发环境的既有公开基址通常指向 Vite 5172；Agent 下载应直接命中控制面 3003，
-  // 避免依赖已经启动的前端代理。生产/显式 GCAC_AGENT_RELEASE_BASE_URL 不改写端口。
-  if (!configuredReleaseBase && process.env.NODE_ENV !== 'production' && base.port === '5172') {
-    base.port = process.env.PORT?.trim() || '3003';
-  }
+  // Release 下载也必须沿用公开入口；开发环境由 Vite 5172 代理到后端，禁止自动改写到 3003。
   return new URL(`/agent-releases/${encodeURIComponent(releaseId)}`, base).toString();
 }
 

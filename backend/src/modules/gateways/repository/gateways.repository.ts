@@ -1,3 +1,5 @@
+import { createAgentGatewayProxy, listAgentProxyClients, type AgentProxyClient } from '../../gateway-agents/agent-gateway-proxy.js';
+import { listAssetGatewayRoutes } from '../../gateway-agents/asset-gateway-routes.js';
 import { AppError } from '../../../common/errors/app-error.js';
 import { applyAuthorizationFilter, type PageQuery } from '../../../common/pagination/pagination.js';
 import type { DatabasePort } from '../../../database/database-port.js';
@@ -7,6 +9,8 @@ import type { GatewayAgentProfile, GatewayAdapterType, GatewayStatus, Reachabili
 import { PgGatewayTargetHistoryRepository, type GatewayTargetHistoryRecord, type GatewayTargetHistoryRepositoryPort } from '../../gateway-agents/gateway-target-history.service.js';
 import type { GatewayDto, GatewayReachabilityDto, GatewayZoneDto, RegisterGatewayInput } from '../dto/gateways.dto.js';
 
+import type { GatewayPolicyState } from '../../gateway-agents/gateway-policy.service.js';
+
 export interface PageResult<T> {
   items: T[];
   page: number;
@@ -15,6 +19,8 @@ export interface PageResult<T> {
 }
 
 export interface GatewaysRepository {
+  createAgentProxy?(tenantId: string, gatewayId: string, agentKey: string, expiresAt: string, upstreams: string[]): Promise<string>;
+  listProxyClients?(tenantId: string, gatewayId: string): Promise<AgentProxyClient[]>;
   readonly moduleName: 'gateways';
   ensureSchema(): Promise<void>;
   ensureDefaultZones(tenantId: string): Promise<GatewayZoneDto[]>;
@@ -29,6 +35,11 @@ export interface GatewaysRepository {
   listReachability(tenantId: string, gatewayId?: string, targetId?: string): Promise<GatewayReachabilityDto[]>;
   findReachability(tenantId: string, gatewayId: string, targetId: string, protocol: GatewayAdapterType, now?: Date): Promise<ReachabilityRecord | undefined>;
   findTargetEndpoint(tenantId: string, targetId: string): Promise<TargetEndpoint | undefined>;
+  findTargetBinding?(tenantId: string, targetId: string): Promise<string | undefined>;
+  listTargetBindings?(tenantId: string, gatewayId: string): Promise<Array<{ targetId: string }>>;
+  setTargetBinding?(tenantId: string, gatewayId: string, targetId: string, enabled: boolean): Promise<void>;
+  getPolicyState?(tenantId: string, gatewayId: string): Promise<GatewayPolicyState | undefined>;
+  savePolicyState?(tenantId: string, gatewayId: string, state: GatewayPolicyState): Promise<void>;
   toZoneRouterInputs(tenantId: string): Promise<{ zones: Zone[]; gateways: GatewayAgentProfile[] }>;
 }
 
@@ -137,7 +148,17 @@ export class PgGatewaysRepository implements GatewaysRepository {
   }
 
   async listGateways(tenantId: string, query: PageQuery): Promise<PageResult<GatewayDto>> {
-    const rows = (await this.db.query<GatewayRow>(`select * from pg_gateways where tenant_id = $1 order by updated_at asc`, [tenantId])).rows.map(toGateway);
+    const rows = (await this.db.query<GatewayRow>(`select gateway.*,
+         agent.payload #>> '{descriptor,hostname}' as hostname,
+         agent.payload #>> '{descriptor,ipAddress}' as ip_address,
+         coalesce(agent.payload->>'agentKey', agent.payload #>> '{descriptor,agentKey}') as agent_key,
+         (select jsonb_agg(zone.name order by binding.ordinality)
+            from jsonb_array_elements_text(gateway.zone_ids) with ordinality as binding(id, ordinality)
+            join pg_gateway_zones zone on zone.id = binding.id and zone.tenant_id = gateway.tenant_id) as zone_names
+       from pg_gateways gateway
+       left join pg_documents agent on agent.namespace = 'agents:registrations'
+         and agent.document_id = gateway.agent_id and agent.payload->>'tenantId' = gateway.tenant_id
+       where gateway.tenant_id = $1 order by gateway.updated_at asc`, [tenantId])).rows.map(toGateway);
     const filtered = applyAuthorizationFilter(rows, query).filter((gateway) => {
       if (query.filter.zoneId && !gateway.zoneIds.includes(query.filter.zoneId)) return false;
       if (query.filter.status && gateway.status !== query.filter.status) return false;
@@ -188,6 +209,8 @@ export class PgGatewaysRepository implements GatewaysRepository {
   }
 
   async findTargetEndpoint(tenantId: string, targetId: string): Promise<TargetEndpoint | undefined> {
+    const assetRoute = (await listAssetGatewayRoutes(this.db, tenantId)).find(route => route.targetId === targetId);
+    if (assetRoute) return { tenantId, targetId, host: assetRoute.host, port: assetRoute.port };
     const result = await this.db.query<{
       target_id: string;
       tenant_id: string;
@@ -205,6 +228,7 @@ export class PgGatewaysRepository implements GatewaysRepository {
            on service.tenant_id = target.tenant_id
           and service.id = target.service_asset_id
           and service.deleted_at is null
+          and service.status not in ('DELETED', 'DISABLED')
          left join pg_device_assets device
            on device.tenant_id = service.tenant_id
           and device.service_asset_id = service.id
@@ -246,6 +270,42 @@ export class PgGatewaysRepository implements GatewaysRepository {
       host: row.host,
       port: Number(row.port),
     };
+  }
+
+  createAgentProxy(tenantId: string, gatewayId: string, agentKey: string, expiresAt: string, upstreams: string[]) {
+    return createAgentGatewayProxy(this.db, tenantId, gatewayId, agentKey, expiresAt, upstreams);
+  }
+  listProxyClients(tenantId: string, gatewayId: string) { return listAgentProxyClients(this.db, tenantId, gatewayId); }
+
+  async findTargetBinding(tenantId: string, targetId: string): Promise<string | undefined> {
+    return (await listAssetGatewayRoutes(this.db, tenantId)).find(route => route.targetId === targetId)?.gatewayId;
+  }
+
+  async listTargetBindings(tenantId: string, gatewayId: string) {
+    const routes = (await listAssetGatewayRoutes(this.db, tenantId)).filter(route => route.gatewayId === gatewayId);
+    if (routes.length) return routes;
+    const result = await this.db.query<{ target_id: string }>('select target_id from pg_gateway_target_bindings where tenant_id=$1 and gateway_id=$2 order by target_id',[tenantId,gatewayId]);
+    return result.rows.map(row => ({ targetId: row.target_id }));
+  }
+
+  async setTargetBinding(tenantId: string, gatewayId: string, targetId: string, enabled: boolean): Promise<void> {
+    if (!enabled) {
+      await this.db.query('delete from pg_gateway_target_bindings where tenant_id = $1 and gateway_id = $2 and target_id = $3', [tenantId, gatewayId, targetId]);
+      return;
+    }
+    await this.db.query(`insert into pg_gateway_target_bindings (tenant_id, gateway_id, target_id) values ($1,$2,$3)
+      on conflict (tenant_id, target_id) do update set gateway_id = excluded.gateway_id`, [tenantId, gatewayId, targetId]);
+  }
+
+  async getPolicyState(tenantId: string, gatewayId: string): Promise<GatewayPolicyState | undefined> {
+    const result = await this.db.query<{ state: GatewayPolicyState }>(
+      'select state from pg_gateway_policy_state where tenant_id = $1 and gateway_id = $2', [tenantId, gatewayId]);
+    return result.rows[0]?.state;
+  }
+
+  async savePolicyState(tenantId: string, gatewayId: string, state: GatewayPolicyState): Promise<void> {
+    await this.db.query(`insert into pg_gateway_policy_state (tenant_id,gateway_id,state) values ($1,$2,$3::jsonb)
+      on conflict (tenant_id,gateway_id) do update set state = excluded.state`, [tenantId, gatewayId, JSON.stringify(state)]);
   }
 
   async toZoneRouterInputs(tenantId: string): Promise<{ zones: Zone[]; gateways: GatewayAgentProfile[] }> {
@@ -402,6 +462,10 @@ type GatewayZoneRow = {
 };
 
 type GatewayRow = {
+  agent_key?: string;
+  hostname?: string;
+  ip_address?: string;
+  zone_names?: unknown;
   id: string;
   tenant_id: string;
   agent_id: string;
@@ -446,6 +510,10 @@ function toGateway(row: GatewayRow): GatewayDto {
     id: row.id,
     tenantId: row.tenant_id,
     agentId: row.agent_id,
+    agentKey: row.agent_key || undefined,
+    hostname: row.hostname || undefined,
+    ipAddress: row.ip_address || undefined,
+    zoneNames: asStringArray(row.zone_names),
     zoneIds: asStringArray(row.zone_ids),
     version: row.version,
     status: row.status,

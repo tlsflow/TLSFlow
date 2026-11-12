@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { AgentsApplicationService } from './agents.application-service.js';
 import type { AgentInstallSession } from '../schema/agents.schema.js';
@@ -16,7 +18,13 @@ test('Gateway Agent 固定版本 Artifact 引用与实际二进制摘要一致',
   assert.equal(linuxAmd64.version, GATEWAY_AGENT_RELEASE_VERSION);
   assert.equal(linuxAmd64.platform, 'linux_go');
   assert.equal(linuxAmd64.arch, 'amd64');
-  assert.match(linuxAmd64.digest, /^[0-9a-f]{64}$/u);
+  assert.equal(linuxAmd64.digest, createHash('sha256').update(readFileSync('../agents/go-gateway-agent/dist/gcac-gateway-agent.linux-amd64')).digest('hex'));
+  for (const [platform, os] of [['linux_go', 'linux'], ['windows_go', 'windows']] as const) {
+    for (const arch of ['amd64', 'arm64'] as const) {
+      const binary = readFileSync(`../agents/go-gateway-agent/dist/gcac-gateway-agent.${os}-${arch}${os === 'windows' ? '.exe' : ''}`);
+      assert.equal(getGatewayAgentInstallMaterials(platform, arch).digest, createHash('sha256').update(binary).digest('hex'));
+    }
+  }
   const windowsAmd64 = getGatewayAgentInstallMaterials('windows_go', 'amd64');
   assert.equal(windowsAmd64.platform, 'windows_go');
   assert.equal(windowsAmd64.arch, 'amd64');
@@ -48,12 +56,13 @@ test('gateway 角色安装材料使用独立 Gateway Agent 并注入中继配置
     platform: 'linux_go',
     role: 'gateway',
     zone: 'zone_dmz',
-    relayAllowedTargets: ['target.example.test'],
-    relayAllowedPorts: [443],
   }, 'req-gateway-materials');
   assert.equal(result.materials[0]?.version, GATEWAY_AGENT_RELEASE_VERSION);
   const taskInput = result.task.input as Record<string, unknown>;
   assert.equal(taskInput.relayEnabled, true);
+  assert.equal(taskInput.relayPolicyMode, 'managed');
+  assert.equal(taskInput.relayAllowedTargets, undefined);
+  assert.equal(taskInput.relayAllowedPorts, undefined);
   assert.equal(taskInput.relayPort, 18934);
   assert.equal(taskInput.relayListenAddress, '0.0.0.0');
   const keys = taskInput.relayClientPublicKeys as string[];
