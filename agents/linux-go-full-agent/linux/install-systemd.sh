@@ -66,6 +66,23 @@ fi
 
 verify_signature
 
+# 重装时先停止已有服务，避免旧进程继续持有旧配置；失败时尽量恢复原运行状态。
+SERVICE_WAS_ACTIVE="false"
+SERVICE_RESTARTED="false"
+restore_service_on_failure() {
+  status=$?
+  if [ "${status}" -ne 0 ] && [ "${SERVICE_WAS_ACTIVE}" = "true" ] && [ "${SERVICE_RESTARTED}" != "true" ]; then
+    systemctl start "${SERVICE_NAME}.service" >/dev/null 2>&1 || true
+  fi
+  return "${status}"
+}
+trap restore_service_on_failure EXIT
+if systemctl is-active --quiet "${SERVICE_NAME}.service"; then
+  SERVICE_WAS_ACTIVE="true"
+  systemctl stop "${SERVICE_NAME}.service"
+  echo "已停止现有服务，准备刷新 Agent 配置。"
+fi
+
 if ! getent group "${SERVICE_GROUP}" >/dev/null 2>&1; then
   groupadd --system "${SERVICE_GROUP}"
 fi
@@ -130,16 +147,19 @@ rm -f "${UNIT_RENDER_PATH}"
 systemctl daemon-reload
 systemctl enable "${SERVICE_NAME}.service"
 
-if [ "${START_AFTER_INSTALL}" = "true" ]; then
+if [ "${SERVICE_WAS_ACTIVE}" = "true" ] || [ "${START_AFTER_INSTALL}" = "true" ]; then
   systemctl restart "${SERVICE_NAME}.service"
+  SERVICE_RESTARTED="true"
 fi
+
+trap - EXIT
 
 echo "安装完成。"
 echo "已安装版本：${binary_version}"
 echo "自检命令：${BINARY_TARGET_PATH} self-check --config ${CONFIG_PATH}"
 echo "健康检查：${BINARY_TARGET_PATH} health --config ${CONFIG_PATH}"
 echo "服务信息：${BINARY_TARGET_PATH} service-info --config ${CONFIG_PATH} --metadata ${METADATA_PATH}"
-if [ "${START_AFTER_INSTALL}" = "true" ]; then
+if [ "${SERVICE_WAS_ACTIVE}" = "true" ] || [ "${START_AFTER_INSTALL}" = "true" ]; then
   echo "服务已启动：systemctl status ${SERVICE_NAME}.service --no-pager"
 else
   echo "启动命令：sudo systemctl start ${SERVICE_NAME}.service"

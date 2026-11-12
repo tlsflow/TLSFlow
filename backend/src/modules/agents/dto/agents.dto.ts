@@ -28,6 +28,8 @@ export interface RegisterAgentInput {
   osVersion?: string;
   labels?: string[];
   enrollmentToken?: string;
+  /** 已存在 Agent 的连接候选预检；不能用于绕过正常安装注册。 */
+  connectionSwitch?: boolean;
   role?: string;
   zone?: string;
   zoneIds?: string[];

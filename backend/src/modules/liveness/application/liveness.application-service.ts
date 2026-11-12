@@ -1,6 +1,8 @@
 import { createConnection } from 'node:net';
 import { randomUUID } from 'node:crypto';
+import type { NetworkRouteResolver } from '../../../common/http/network-route.js';
 import type { DatabasePort } from '../../../database/database-port.js';
+import { openGatewayRelayTunnel } from '../../gateway-agents/gateway-relay.js';
 import { LivenessDomainService } from '../domain/liveness.domain-service.js';
 import { LivenessRepository } from '../repository/liveness.repository.js';
 import type { LivenessProjection, LivenessResourceType, LivenessSignalType } from '../schema/liveness.schema.js';
@@ -28,7 +30,10 @@ export class LivenessApplicationService {
   private readonly domain = new LivenessDomainService();
   private readonly schedulerOwnerId = `liveness-${process.pid}-${randomUUID()}`;
 
-  constructor(private readonly db: DatabasePort) {
+  constructor(
+    private readonly db: DatabasePort,
+    private readonly networkRouteResolver?: NetworkRouteResolver,
+  ) {
     this.repository = new LivenessRepository(db);
   }
 
@@ -80,7 +85,9 @@ export class LivenessApplicationService {
     const now = input.now ?? new Date();
     const target = (await this.listProbeTargets()).find((item) =>
       item.tenantId === input.tenantId && item.resourceType === 'AGENT' && item.resourceId === input.agentId);
-    if (!target || !target.host || !target.port) {
+    // Gateway 模式的目标端点由 Relay Resolver 按资产 ID 重新解析，控制面不需要
+    // 先拿到可直连的 host/port；只有直连模式才要求本地投影包含完整端点。
+    if (!target || (!target.gatewayId && (!target.host || !target.port))) {
       const reasonCode = 'MANAGEMENT_ENDPOINT_MISSING';
       if (target) await this.recordProbe(target, false, now, reasonCode, 'Agent 未提供可连接的 TCP 管理端点');
       return {
@@ -92,7 +99,7 @@ export class LivenessApplicationService {
         projection: await this.project(input.tenantId, 'AGENT', input.agentId, ['HEARTBEAT', 'MANAGEMENT_TCP']),
       };
     }
-    const result = await probeTcp(target.host, target.port, positiveInteger(input.timeoutMs, 3_000));
+    const result = await this.probeTarget(target, positiveInteger(input.timeoutMs, 3_000));
     await this.recordProbe(target, result.success, now, result.reasonCode, result.reasonDetail);
     return {
       ...result,
@@ -118,18 +125,15 @@ export class LivenessApplicationService {
       while (cursor < targets.length) {
         const target = targets[cursor++];
         if (!target) continue;
-        // Gateway 只提供 TCP Relay，不能再由控制面创建 GatewayTask 做业务探测。
-        // 这里保留“未验证”边界，避免把控制面无法到达误写成目标离线。
-        if (target.gatewayId) {
-          skippedGateway += 1;
-          continue;
-        }
-        if (!target.host || !target.port) {
+        // Gateway 目标可以没有控制面直连端点，Relay Resolver 会从当前资产路由解析。
+        if (!target.gatewayId && (!target.host || !target.port)) {
           await this.recordProbe(target, false, now, 'MANAGEMENT_ENDPOINT_MISSING');
           failed += 1;
           continue;
         }
-        const result = await probeTcp(target.host, target.port, timeoutMs);
+        // Gateway 只提供受控的 TCP Relay；通过 Relay 验证目标端口，不能让控制面
+        // 直接连接 Agent 的私网地址，也不能退回已经废弃的 GatewayTask 探测。
+        const result = await this.probeTarget(target, timeoutMs);
         await this.recordProbe(target, result.success, now, result.reasonCode, result.reasonDetail);
         if (result.success) succeeded += 1;
         else failed += 1;
@@ -183,8 +187,35 @@ export class LivenessApplicationService {
                   end
                 ) endpoint_host,
                 null::integer endpoint_port,
-                null::text gateway_id
+                coalesce(
+                  nullif(payload->'descriptor'->>'gatewayId', ''),
+                  gateway_route.gateway_id,
+                  nullif(install_session_route.gateway_id, '')
+                ) gateway_id
            from pg_documents
+           left join lateral (
+             select route.gateway_id
+               from pg_agent_gateway_routes route
+              where route.tenant_id = payload->>'tenantId'
+                and route.agent_key in (
+                  nullif(payload->>'agentKey', ''),
+                  nullif(payload #>> '{descriptor,agentKey}', '')
+                )
+              order by route.created_at desc
+              limit 1
+           ) gateway_route on true
+           left join lateral (
+             select nullif(session.payload->>'gatewayId', '') as gateway_id
+               from pg_documents session
+              where session.namespace = 'agents:installSessions'
+                and session.payload->>'tenantId' = payload->>'tenantId'
+                and session.payload->>'agentKey' in (
+                  nullif(payload->>'agentKey', ''),
+                  nullif(payload #>> '{descriptor,agentKey}', '')
+                )
+              order by session.payload->>'createdAt' desc
+              limit 1
+           ) install_session_route on true
           where namespace='agents:registrations'
             and payload->>'status' not in ('DISABLED', 'REVOKED')
        ), device_targets as (
@@ -214,6 +245,7 @@ export class LivenessApplicationService {
           resourceId: row.resource_id,
           host: endpoint.host,
           port: endpoint.port,
+          gatewayId: row.gateway_id ?? undefined,
         };
       }
       return {
@@ -244,6 +276,53 @@ export class LivenessApplicationService {
       requiredConsecutiveFailures: 2,
     });
   }
+
+  /**
+   * 根据资产当前连接方式选择探测路径。
+   * Gateway 模式只能走受控 Relay，禁止隐式回退到控制面直连，否则会把
+   * 控制面无法访问目标私网端口错误地记录成 Agent 离线。
+   */
+  private async probeTarget(target: ProbeTarget, timeoutMs: number): Promise<ProbeResult> {
+    if (!target.gatewayId) {
+      if (!target.host || !target.port) return { success: false, reasonCode: 'MANAGEMENT_ENDPOINT_MISSING' };
+      return probeTcp(target.host, target.port, timeoutMs);
+    }
+    if (!this.networkRouteResolver) {
+      return {
+        success: false,
+        reasonCode: 'GATEWAY_RELAY_UNAVAILABLE',
+        reasonDetail: '控制面未配置 Gateway Relay 路由解析器',
+      };
+    }
+    try {
+      const route = await this.networkRouteResolver.resolve(target.tenantId, {
+        mode: 'GATEWAY',
+        gatewayId: target.gatewayId,
+        targetId: target.resourceId,
+      });
+      const tunnel = await openGatewayRelayTunnel({
+        ...route,
+        connectTimeoutMs: timeoutMs,
+        handshakeTimeoutMs: timeoutMs,
+      });
+      // 握手成功代表 Gateway 已经从其所在网络建立了目标 TCP 连接；
+      // liveness 只需验证连接建立，不应向 Agent 管理端口写入业务数据。
+      tunnel.socket.destroy();
+      return { success: true };
+    } catch (error) {
+      return {
+        success: false,
+        reasonCode: 'GATEWAY_RELAY_FAILED',
+        reasonDetail: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+}
+
+interface ProbeResult {
+  success: boolean;
+  reasonCode?: string;
+  reasonDetail?: string;
 }
 
 function parseAgentEndpoint(value: string | null): { host?: string; port?: number } {

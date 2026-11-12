@@ -325,7 +325,7 @@ describe('Agent 一键安装会话', () => {
     const body = response.body as InstallSessionResponse;
     assert.equal(body.platform, 'linux_go_systemd');
     assert.match(body.bootstrapUrl, /^http:\/\/10\.255\.0\.85:5172\/agent-install\?token=/);
-    assert.match(body.installCommand, /^curl -fsSL 'http:\/\/10\.255\.0\.85:5172\/agent-install\?token=.*' \| sudo bash$/);
+    assert.match(body.installCommand, /^curl --noproxy '\*' -fsSL 'http:\/\/10\.255\.0\.85:5172\/agent-install\?token=.*' \| sudo bash$/);
     assert.equal(body.bundleUrl, 'http://10.255.0.85:5172/api/v1/agents/install/linux/bundle.tar.gz');
     assert.doesNotMatch(JSON.stringify(body), /enroll_[^.]+\.secret_/);
 
@@ -350,6 +350,7 @@ describe('Agent 一键安装会话', () => {
     assert.match(script, /agent\.config\.json/);
     assert.match(script, /bundle\.tar\.gz/);
     assert.match(script, /enrollmentToken/);
+    assert.doesNotMatch(script, /EXISTING_AGENT_KEY/);
     assert.match(script, /cat <<'JSON' > "\$WORKDIR\/manifest\.json"/);
     assert.doesNotMatch(script, /\bnode\b/);
     assert.doesNotMatch(script, /manifest\?token=/);
@@ -374,7 +375,7 @@ describe('Agent 一键安装会话', () => {
     assert.equal(response.statusCode, 201, JSON.stringify(response.body));
     const body = response.body as InstallSessionResponse;
     assert.equal(body.platformFamily, 'kylin');
-    assert.match(body.installCommand, /^curl -fsSL 'http:\/\/127\.0\.0\.1:3003\/agent-install\?token=.*' \| sudo bash # os=kylin$/);
+    assert.match(body.installCommand, /^curl --noproxy '\*' -fsSL 'http:\/\/127\.0\.0\.1:3003\/agent-install\?token=.*' \| sudo bash # os=kylin$/);
     const token = new URL(body.bootstrapUrl).searchParams.get('token');
     assert.ok(token);
     const bootstrap = await app.inject({

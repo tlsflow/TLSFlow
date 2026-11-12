@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -47,7 +48,9 @@ type registerRequest struct {
 	OSVersion          string   `json:"osVersion,omitempty"`
 	Labels             []string `json:"labels,omitempty"`
 	EnrollmentToken    string   `json:"enrollmentToken,omitempty"`
-	Zone               string   `json:"zone,omitempty"`
+	// ConnectionSwitch 表示已存在 Agent 的连接候选预检，不能重新套用安装会话意图。
+	ConnectionSwitch bool   `json:"connectionSwitch,omitempty"`
+	Zone             string `json:"zone,omitempty"`
 }
 
 type registerResponse struct {
@@ -165,6 +168,15 @@ type directDiscoveryResponse struct {
 	Detail       map[string]any `json:"detail,omitempty"`
 }
 
+type connectionSwitchResponse struct {
+	Success           bool   `json:"success"`
+	ErrorCode         string `json:"errorCode,omitempty"`
+	ErrorMessage      string `json:"errorMessage,omitempty"`
+	GatewayID         string `json:"gatewayId,omitempty"`
+	PreviousGatewayID string `json:"previousGatewayId,omitempty"`
+	Status            string `json:"status,omitempty"`
+}
+
 const fullWebDiscoveryScope = "FULL_WEB_DISCOVERY"
 
 type ackTaskRequest struct {
@@ -263,8 +275,18 @@ func startManagementServer(
 	config *AgentConfig,
 	identity runtimeIdentity,
 	executeDiscovery func(context.Context, map[string]any) directDiscoveryResponse,
-	upgradeHandlers ...func(context.Context, map[string]any) directUpgradeResponse,
+	optionalHandlers ...any,
 ) (*http.Server, string, error) {
+	var switchConnection func(context.Context, map[string]any) connectionSwitchResponse
+	var upgradeHandlers []func(context.Context, map[string]any) directUpgradeResponse
+	for _, candidate := range optionalHandlers {
+		switch value := candidate.(type) {
+		case func(context.Context, map[string]any) connectionSwitchResponse:
+			switchConnection = value
+		case func(context.Context, map[string]any) directUpgradeResponse:
+			upgradeHandlers = append(upgradeHandlers, value)
+		}
+	}
 	listenAddress := net.JoinHostPort(effectiveManagementListenAddress(config), fmt.Sprintf("%d", effectiveManagementPort(config)))
 	listener, err := net.Listen("tcp", listenAddress)
 	if err != nil {
@@ -313,6 +335,26 @@ func startManagementServer(
 				writeUpgradeResponse(writer, directUpgradeHTTPStatus(result), result)
 				return
 			}
+			if request.Method == http.MethodPost && request.URL.Path == "/api/v1/control/connection" {
+				if switchConnection == nil {
+					writeConnectionSwitchResponse(writer, http.StatusServiceUnavailable, connectionSwitchResponse{ErrorCode: "AGENT_CONNECTION_SWITCH_UNAVAILABLE", ErrorMessage: "Agent 运行时尚未完成注册"})
+					return
+				}
+				defer request.Body.Close()
+				var payload map[string]any
+				decoder := json.NewDecoder(http.MaxBytesReader(writer, request.Body, 1<<20))
+				if err := decoder.Decode(&payload); err != nil || payload == nil {
+					writeConnectionSwitchResponse(writer, http.StatusBadRequest, connectionSwitchResponse{ErrorCode: "AGENT_CONNECTION_SWITCH_INVALID", ErrorMessage: "连接切换请求不是有效 JSON"})
+					return
+				}
+				result := switchConnection(request.Context(), payload)
+				status := http.StatusOK
+				if !result.Success {
+					status = http.StatusBadRequest
+				}
+				writeConnectionSwitchResponse(writer, status, result)
+				return
+			}
 			if request.Method != http.MethodPost || request.URL.Path != "/api/v1/control/discovery" {
 				writer.Header().Set("Allow", "GET, POST")
 				http.Error(writer, "management endpoint only supports health checks, local upgrades and direct web discovery", http.StatusNotFound)
@@ -347,6 +389,12 @@ func startManagementServer(
 		}
 	}()
 	return server, managementEndpointForIdentity(identity, config), nil
+}
+
+func writeConnectionSwitchResponse(writer http.ResponseWriter, status int, response connectionSwitchResponse) {
+	writer.Header().Set("Content-Type", "application/json")
+	writer.WriteHeader(status)
+	_ = json.NewEncoder(writer).Encode(response)
 }
 
 func writeDirectDiscoveryResponse(writer http.ResponseWriter, status int, response directDiscoveryResponse) {
@@ -399,7 +447,11 @@ func handleRun(args []string) error {
 		return err
 	}
 	if err := loadPersistedAgentTrustMaterial(config); err != nil {
-		return err
+		// 重装会保留 dataDir；旧安装的授权材料可能已经过期，或与本次
+		// bootstrap 固定的信任根不同。注册接口会在成功后下发新材料，
+		// 因此不能让失效缓存阻断首次注册，否则 Agent 永远无法恢复上线。
+		setAgentTrustMaterial(nil)
+		fmt.Fprintf(os.Stderr, "[startup] 忽略旧 Agent 授权材料，将在注册后刷新: %v\n", err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -411,7 +463,10 @@ func handleRun(args []string) error {
 	rescanSeconds := effectiveCapabilityRescanSeconds(config)
 	rescanEnabled := effectiveCapabilityRescanEnabled(config)
 
-	client := &http.Client{Timeout: 15 * time.Second}
+	client, err := newControlPlaneHTTPClient(config)
+	if err != nil {
+		return err
+	}
 	state, err := registerAgent(ctx, client, config, identity)
 	if err != nil {
 		return err
@@ -419,10 +474,15 @@ func handleRun(args []string) error {
 	counters := &runtimeCounters{}
 	rescan := &rescanState{}
 	var directDiscoveryMu sync.Mutex
+	var connectionSwitchMu sync.Mutex
 	managementServer, _, err := startManagementServer(config, identity, func(requestCtx context.Context, payload map[string]any) directDiscoveryResponse {
 		directDiscoveryMu.Lock()
 		defer directDiscoveryMu.Unlock()
 		return executeDirectWebDiscovery(requestCtx, client, config, state, counters, rescan, payload)
+	}, func(requestCtx context.Context, payload map[string]any) connectionSwitchResponse {
+		connectionSwitchMu.Lock()
+		defer connectionSwitchMu.Unlock()
+		return executeConnectionSwitch(requestCtx, client, config, state, identity, payload)
 	}, func(requestCtx context.Context, payload map[string]any) directUpgradeResponse {
 		return executeLocalUpgrade(requestCtx, config, state, payload)
 	})
@@ -576,6 +636,85 @@ func handleRun(args []string) error {
 			}
 		},
 	})
+}
+
+// executeConnectionSwitch 先用候选代理重新注册控制面，成功后才持久化配置并替换运行时客户端。
+// 注册失败时旧配置和旧客户端保持不变，避免切换把 Agent 留在不可达状态。
+func executeConnectionSwitch(ctx context.Context, client *http.Client, config *AgentConfig, state *runtimeState, identity runtimeIdentity, payload map[string]any) connectionSwitchResponse {
+	if client == nil || config == nil || state == nil {
+		return connectionSwitchResponse{ErrorCode: "AGENT_CONNECTION_SWITCH_UNAVAILABLE", ErrorMessage: "Agent 运行时尚未完成注册"}
+	}
+	gatewayID := strings.TrimSpace(stringFromMap(payload, "gatewayId"))
+	proxyURL := strings.TrimSpace(stringFromMap(payload, "gatewayProxyUrl"))
+	if requestedAgentID := strings.TrimSpace(stringFromMap(payload, "agentId")); requestedAgentID == "" || requestedAgentID != state.AgentID {
+		return connectionSwitchResponse{ErrorCode: "AGENT_CONNECTION_SWITCH_IDENTITY_MISMATCH", ErrorMessage: "连接切换请求与当前 Agent 身份不匹配", GatewayID: config.GatewayID}
+	}
+	if (gatewayID == "") != (proxyURL == "") {
+		return connectionSwitchResponse{ErrorCode: "AGENT_CONNECTION_SWITCH_INVALID", ErrorMessage: "Gateway ID 与代理地址必须同时提供或同时为空"}
+	}
+	oldGatewayID := config.GatewayID
+	candidate := *config
+	candidate.GatewayID, candidate.GatewayProxyURL = gatewayID, proxyURL
+	candidateClient, err := newControlPlaneHTTPClient(&candidate)
+	if err != nil {
+		return connectionSwitchResponse{ErrorCode: "AGENT_CONNECTION_SWITCH_INVALID", ErrorMessage: err.Error()}
+	}
+	candidateState, err := registerAgent(ctx, candidateClient, &candidate, identity, true)
+	if err != nil {
+		return connectionSwitchResponse{ErrorCode: "AGENT_CONNECTION_SWITCH_PREFLIGHT_FAILED", ErrorMessage: err.Error(), GatewayID: oldGatewayID}
+	}
+	if candidateState.AgentID != state.AgentID {
+		return connectionSwitchResponse{ErrorCode: "AGENT_CONNECTION_SWITCH_IDENTITY_MISMATCH", ErrorMessage: "候选连接注册返回了不同的 Agent 身份", GatewayID: oldGatewayID}
+	}
+	if err := persistAgentConfig(&candidate); err != nil {
+		return connectionSwitchResponse{ErrorCode: "AGENT_CONNECTION_SWITCH_PERSIST_FAILED", ErrorMessage: err.Error(), GatewayID: oldGatewayID}
+	}
+	config.GatewayID, config.GatewayProxyURL = gatewayID, proxyURL
+	client.Transport = candidateClient.Transport
+	return connectionSwitchResponse{Success: true, GatewayID: gatewayID, PreviousGatewayID: oldGatewayID, Status: "applied"}
+}
+
+func persistAgentConfig(config *AgentConfig) error {
+	path := strings.TrimSpace(config.Paths.Linux.ConfigPath)
+	if path == "" {
+		return errors.New("Linux Agent 配置路径为空")
+	}
+	data, err := json.MarshalIndent(config, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".switch.tmp"
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// newControlPlaneHTTPClient 显式绑定配置中的 Gateway 代理，不能只依赖进程环境变量。
+// systemd drop-in 在不同发行版、重载时机下可能未进入已经启动的进程环境，
+// 但 Gateway 配置本身是 Agent 注册和心跳的强制路由选择。
+func newControlPlaneHTTPClient(config *AgentConfig) (*http.Client, error) {
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, errors.New("默认 HTTP Transport 类型不受支持")
+	}
+	transport = transport.Clone()
+	proxy := strings.TrimSpace(config.GatewayProxyURL)
+	if proxy != "" {
+		proxyURL, err := url.Parse(proxy)
+		if err != nil || proxyURL.Scheme == "" || proxyURL.Host == "" {
+			return nil, fmt.Errorf("gatewayProxyUrl 无效: %s", config.GatewayProxyURL)
+		}
+		transport.Proxy = http.ProxyURL(proxyURL)
+	} else {
+		// 直连是显式配置，不得被目标机残留 HTTP_PROXY/HTTPS_PROXY 劫持。
+		transport.Proxy = nil
+	}
+	return &http.Client{Transport: transport, Timeout: 15 * time.Second}, nil
 }
 
 func resolveAgentRuntimeStatusPath(config *AgentConfig) string {
@@ -1136,7 +1275,7 @@ func managementListenAddressAvailable(config *AgentConfig) bool {
 	return true
 }
 
-func registerAgent(ctx context.Context, client *http.Client, config *AgentConfig, identity runtimeIdentity) (*runtimeState, error) {
+func registerAgent(ctx context.Context, client *http.Client, config *AgentConfig, identity runtimeIdentity, connectionSwitch ...bool) (*runtimeState, error) {
 	hostname, err := os.Hostname()
 	if err != nil {
 		return nil, fmt.Errorf("读取主机名失败: %w", err)
@@ -1161,6 +1300,7 @@ func registerAgent(ctx context.Context, client *http.Client, config *AgentConfig
 		OSVersion:          identity.OSVersion,
 		Labels:             labels,
 		EnrollmentToken:    strings.TrimSpace(config.EnrollmentToken),
+		ConnectionSwitch:   len(connectionSwitch) > 0 && connectionSwitch[0],
 		Zone:               strings.TrimSpace(config.Zone),
 	}
 

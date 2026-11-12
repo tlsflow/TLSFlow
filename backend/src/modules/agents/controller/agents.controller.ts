@@ -374,6 +374,7 @@ export class AgentsController {
       osVersion: { type: 'string' },
       labels: { type: 'array' },
       enrollmentToken: { type: 'string' },
+      connectionSwitch: { type: 'boolean' },
       role: { type: 'string' },
       zone: { type: 'string' },
       zoneIds: { type: 'array' },
@@ -1924,11 +1925,9 @@ function renderLinuxBootstrapScript(manifest: unknown): string {
     `START_AFTER_INSTALL=${toBashSingleQuoted(installManifest.startAfterInstall === true ? 'true' : 'false')}`,
     `BINARY_NAME=${toBashSingleQuoted(isGateway ? 'gcac-gateway-agent' : 'gcac-linux-agent')}`,
     '',
-    // 重装时保留目标主机现有身份；首次安装才使用本次会话签发的身份。
-    'if [[ -f "$CONFIG_DIR/agent.config.json" ]]; then',
-    '  EXISTING_AGENT_KEY="$(sed -nE \'s/^[[:space:]]*"agentKey"[[:space:]]*:[[:space:]]*"([^"]+)".*/\\1/p\' "$CONFIG_DIR/agent.config.json" | head -n 1)"',
-    '  if [[ -n "$EXISTING_AGENT_KEY" ]]; then sed -i -E "s/^(\\s*\\\"agentKey\\\"\\s*:\\s*\\\")[^\\\"]*(\\\".*)$/\\1${EXISTING_AGENT_KEY}\\2/" "$WORKDIR/manifest.json"; fi',
-    'fi',
+    // 重装不得盲目复用本地 agentKey：旧配置可能来自失败或过期的安装会话，
+    // 会使本次 enrollmentToken 无法按机器身份复用已注册 Agent，也无法迁移 Gateway 路由。
+    // 后端会依据 enrollmentToken、machineId 和稳定注册记录完成身份复用。
     '',
     ...(proxyUrl ? [`export http_proxy=${toBashSingleQuoted(proxyUrl)} https_proxy=${toBashSingleQuoted(proxyUrl)} HTTP_PROXY=${toBashSingleQuoted(proxyUrl)} HTTPS_PROXY=${toBashSingleQuoted(proxyUrl)}`] : []),
     ...(proxyUrl ? ['export no_proxy= NO_PROXY='] : []),
@@ -1937,7 +1936,8 @@ function renderLinuxBootstrapScript(manifest: unknown): string {
     'install -d "$WORKDIR/config"',
     'install -m 0644 "$WORKDIR/manifest.json" "$WORKDIR/config/agent.config.template.json"',
     'chmod +x "$WORKDIR/linux/install-systemd.sh"',
-    'GCAC_SKIP_RELEASE_SIGNATURE_VERIFY=bootstrap-fixed-bundle SERVICE_NAME="$SERVICE_NAME" DISPLAY_NAME="$DISPLAY_NAME" INSTALL_ROOT="$INSTALL_ROOT" CONFIG_DIR="$CONFIG_DIR" DATA_DIR="$DATA_DIR" LOG_DIR="$LOG_DIR" START_AFTER_INSTALL="false" bash "$WORKDIR/linux/install-systemd.sh"',
+    // 安装器会在重装时恢复原服务运行状态，因此必须先写入本次 Gateway drop-in，
+    // 确保恢复的进程从启动瞬间就使用新的代理凭据。
     ...(proxyUrl ? [
       'install -d -m 0755 "/etc/systemd/system/$SERVICE_NAME.service.d"',
       `cat > "/etc/systemd/system/$SERVICE_NAME.service.d/gateway-proxy.conf" <<'PROXY'`,
@@ -1947,6 +1947,7 @@ function renderLinuxBootstrapScript(manifest: unknown): string {
       'chmod 0600 "/etc/systemd/system/$SERVICE_NAME.service.d/gateway-proxy.conf"',
     ] : ['rm -f "/etc/systemd/system/$SERVICE_NAME.service.d/gateway-proxy.conf"']),
     'systemctl daemon-reload',
+    'GCAC_SKIP_RELEASE_SIGNATURE_VERIFY=bootstrap-fixed-bundle SERVICE_NAME="$SERVICE_NAME" DISPLAY_NAME="$DISPLAY_NAME" INSTALL_ROOT="$INSTALL_ROOT" CONFIG_DIR="$CONFIG_DIR" DATA_DIR="$DATA_DIR" LOG_DIR="$LOG_DIR" START_AFTER_INSTALL="false" bash "$WORKDIR/linux/install-systemd.sh"',
     'if [[ "$START_AFTER_INSTALL" == "true" ]]; then systemctl restart "$SERVICE_NAME.service"; fi',
     '"$INSTALL_ROOT/$BINARY_NAME" self-check --config "$CONFIG_DIR/agent.config.json"',
     'echo "GCAC Agent bootstrap completed: $BINARY_NAME"',

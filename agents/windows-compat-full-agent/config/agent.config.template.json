@@ -4,6 +4,8 @@
   "agentKey": "",
   "zone": "default",
   "controlPlaneUrl": "https://gcac.example.invalid",
+  "gatewayId": "",
+  "gatewayProxyUrl": "",
   "heartbeatIntervalSeconds": 10,
   "taskPollIntervalSeconds": 5,
   "healthCheckIntervalSeconds": 30,

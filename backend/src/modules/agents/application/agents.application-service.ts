@@ -287,27 +287,58 @@ export class AgentsApplicationService {
   async register(tenantId: string, input: RegisterAgentInput, requestId: string) {
     let descriptor = this.domain.normalizeDescriptor(input);
     const reportedAgentKey = descriptor.agentKey;
-    // enrollmentToken 是安装会话唯一能被 Agent 原样带回的关联信息。
-    // 优先按它恢复安装意图，避免重装时新会话键与主机磁盘中的稳定键不一致。
-    let installSession = input.enrollmentToken && this.repository.findInstallSessionByEnrollmentToken
-      ? await this.repository.findInstallSessionByEnrollmentToken(tenantId, input.enrollmentToken)
-      : undefined;
-    // 兼容没有 enrollmentToken 的旧 Agent；只在请求本身没有 Gateway 选择时按 Agent Key 查询。
-    if (!installSession && !input.enrollmentToken && !descriptor.gatewayId && this.repository.findInstallSessionByAgentKey) {
-      installSession = await this.repository.findInstallSessionByAgentKey(tenantId, descriptor.agentKey);
+    const connectionSwitch = input.connectionSwitch === true;
+    let installSession: AgentInstallSession | undefined;
+    if (!connectionSwitch) {
+      // enrollmentToken 是安装会话唯一能被 Agent 原样带回的关联信息。
+      // 优先按它恢复安装意图，避免重装时新会话键与主机磁盘中的稳定键不一致。
+      installSession = input.enrollmentToken && this.repository.findInstallSessionByEnrollmentToken
+        ? await this.repository.findInstallSessionByEnrollmentToken(tenantId, input.enrollmentToken)
+        : undefined;
+      // 兼容没有 enrollmentToken 的旧 Agent；只在请求本身没有 Gateway 选择时按 Agent Key 查询。
+      if (!installSession && !input.enrollmentToken && !descriptor.gatewayId && this.repository.findInstallSessionByAgentKey) {
+        installSession = await this.repository.findInstallSessionByAgentKey(tenantId, descriptor.agentKey);
+      }
     }
-    if (installSession) {
+    const isolateAdcsRegistration = input.role === 'adcs_agent' || descriptor.osType.toLowerCase() === 'windows_adcs';
+    const existing = await this.resolveExistingRegistration(tenantId, reportedAgentKey, descriptor.machineId, isolateAdcsRegistration, input.role === 'gateway');
+    if (connectionSwitch && !existing) {
+      throw new AppError('AUTH_FORBIDDEN', '连接预检只能用于已存在的 Agent', {
+        agentKey: reportedAgentKey,
+        machineId: descriptor.machineId,
+      });
+    }
+    if (connectionSwitch) {
+      // 连接切换的注册请求只是候选链路预检，不能把候选 Gateway 写入正式
+      // Agent 描述或路由。正式状态由 switchAgentConnection 在 Agent 端确认
+      // 配置持久化成功后提交；这样预检失败不会污染上一个正常连接。
+      if (!existing) throw new AppError('AUTH_FORBIDDEN', '连接预检只能用于已存在的 Agent');
+      return this.withTrustMaterial(existing);
+    }
+    let enrollmentToken: EnrollmentToken | undefined;
+    if (input.enrollmentToken) {
+      enrollmentToken = await this.repository.findEnrollmentTokenByHash(tenantId, this.domain.hashEnrollmentToken(input.enrollmentToken));
+      if (!enrollmentToken) throw new AppError('AUTH_FORBIDDEN', '注册令牌无效');
+    }
+    const sameEnrollment = Boolean(existing?.enrollmentTokenId && enrollmentToken?.id === existing.enrollmentTokenId);
+    // enrollmentToken 才是安装会话的身份边界，不能用 createdAt 和注册时间比较：
+    // 历史会话可能因为重试、迁移或测试固定时间而早于当前注册，但仍然代表一次新的安装。
+    // 同一 enrollmentToken 的重复启动则直接使用 Agent 上报的当前配置，避免旧安装意图
+    // 覆盖用户已经手动切换的连接方式；没有 token 的旧 Agent 才保留时间保护。
+    const installSessionApplied = Boolean(installSession && (
+      !existing
+      || (input.enrollmentToken ? !sameEnrollment : isInstallSessionNewer(installSession, existing))
+    ));
+    if (installSessionApplied && installSession) {
       descriptor = {
         ...descriptor,
         gatewayId: installSession.gatewayId,
         gatewayProxyUrl: installSession.gatewayProxyUrl,
       };
     }
-    const isolateAdcsRegistration = input.role === 'adcs_agent' || descriptor.osType.toLowerCase() === 'windows_adcs';
-    const existing = await this.resolveExistingRegistration(tenantId, reportedAgentKey, descriptor.machineId, isolateAdcsRegistration, input.role === 'gateway');
     // 没有新的安装会话时保留历史代理关系，兼容旧 Agent 的再次注册；
     // 带 enrollmentToken 的直连安装则由上面的会话结果明确清空旧关系。
-    if (existing && !installSession && !input.enrollmentToken && !descriptor.gatewayId && existing.descriptor.gatewayId) {
+    if (!connectionSwitch && existing && !installSessionApplied && !descriptor.gatewayId && existing.descriptor.gatewayId && (!input.enrollmentToken || sameEnrollment)) {
       descriptor = {
         ...descriptor,
         gatewayId: existing.descriptor.gatewayId,
@@ -315,7 +346,7 @@ export class AgentsApplicationService {
       };
     }
     const stableAgentKey = existing?.agentKey ?? descriptor.agentKey;
-    if (installSession && this.repository.reconcileAgentGatewayRoute && installSession.agentKey !== stableAgentKey) {
+    if (installSessionApplied && installSession && this.repository.reconcileAgentGatewayRoute && installSession.agentKey !== stableAgentKey) {
       await this.repository.reconcileAgentGatewayRoute(tenantId, installSession.agentKey, stableAgentKey, installSession.gatewayId);
     }
     if (descriptor.agentKey !== stableAgentKey) {
@@ -341,25 +372,23 @@ export class AgentsApplicationService {
     }
     const gateway = this.domain.normalizeGatewayOnRegister({ ...input, role }, existing?.gateway);
     let enrollmentTokenId: string | undefined;
-    if (input.enrollmentToken) {
-      const token = await this.repository.findEnrollmentTokenByHash(tenantId, this.domain.hashEnrollmentToken(input.enrollmentToken));
-      if (!token) throw new AppError('AUTH_FORBIDDEN', '注册令牌无效');
-      const reusingOriginalEnrollment = existing?.enrollmentTokenId === token.id;
+    if (input.enrollmentToken && enrollmentToken) {
+      const reusingOriginalEnrollment = existing?.enrollmentTokenId === enrollmentToken.id;
       if (reusingOriginalEnrollment) {
-        if (token.status === 'revoked')
+        if (enrollmentToken.status === 'revoked')
           throw new AppError('AUTH_FORBIDDEN', '注册令牌已撤销', {
-            tokenId: token.id,
+            tokenId: enrollmentToken.id,
           });
       } else {
-        this.domain.assertEnrollmentAllowed(token, input);
-        const usedCount = token.usedCount + 1;
-        await this.repository.updateEnrollmentToken(token.id, {
+        this.domain.assertEnrollmentAllowed(enrollmentToken, input);
+        const usedCount = enrollmentToken.usedCount + 1;
+        await this.repository.updateEnrollmentToken(enrollmentToken.id, {
           usedCount,
           lastUsedAt: new Date().toISOString(),
-          status: usedCount >= token.maxUses ? 'exhausted' : 'active',
+          status: usedCount >= enrollmentToken.maxUses ? 'exhausted' : 'active',
         });
       }
-      enrollmentTokenId = token.id;
+      enrollmentTokenId = enrollmentToken.id;
     }
     const now = new Date().toISOString();
     if (existing) {
@@ -810,6 +839,115 @@ export class AgentsApplicationService {
       capabilitySnapshotId: snapshot?.id,
       detail: response.detail,
     };
+  }
+
+  /** 切换 Agent 的控制面连接方式；Agent 端负责候选链路预检和失败回切。 */
+  async switchAgentConnection(tenantId: string, agentId: string, gatewayId: string | undefined, controlPlaneUrl: string): Promise<Record<string, unknown>> {
+    const agent = await this.requireAgent(tenantId, agentId);
+    if (agent.role === 'gateway' || agent.gateway) throw new AppError('VALIDATION_FAILED', 'Gateway Agent 不能切换连接方式');
+    const normalizedGatewayId = gatewayId?.trim() || undefined;
+    const previousGatewayId = agent.descriptor.gatewayId;
+    const previousProxyUrl = agent.descriptor.gatewayProxyUrl;
+    if (previousGatewayId === normalizedGatewayId) {
+      return { success: true, agentId: agent.id, gatewayId: normalizedGatewayId, previousGatewayId, status: 'unchanged' };
+    }
+    if (!agent.descriptor.managementEndpoint) {
+      throw new AppError('EXECUTION_TARGET_UNAVAILABLE', 'Agent 未提供管理端点，不能切换连接方式', { agentId: agent.id });
+    }
+
+    // 候选路由必须与正式路由分离，否则预检失败会先覆盖旧路由，导致 Agent 失去最后一条可用链路。
+    const candidateAgentKey = normalizedGatewayId
+      ? `${agent.agentKey}:switch:${randomBytes(12).toString('hex')}`
+      : undefined;
+    let candidateProxyUrl: string | undefined;
+    let agentSwitched = false;
+    let candidatePromoted = false;
+    const expiresAt = new Date(Date.now() + 3650 * 24 * 60 * 60 * 1000).toISOString();
+    const previousDescriptor = { ...agent.descriptor };
+
+    const restorePreviousConnection = async (preferredProxyUrl?: string): Promise<void> => {
+      await this.agentManagementClient.switchConnection(agent, {
+        agentId: agent.id,
+        ...(previousGatewayId ? { gatewayId: previousGatewayId, gatewayProxyUrl: previousProxyUrl } : {}),
+      }, preferredProxyUrl || previousProxyUrl);
+    };
+    const restorePreviousDescriptor = async (): Promise<void> => {
+      await this.repository.updateRegistration(agent.id, { descriptor: previousDescriptor });
+    };
+
+    try {
+      if (normalizedGatewayId) {
+        if (!candidateAgentKey || !this.gateways?.createAgentProxy || !this.gateways.updateAgentProxyTarget || !this.gateways.promoteAgentProxy || !this.gateways.deleteAgentProxy) {
+          throw new AppError('SYSTEM_INTERNAL_ERROR', 'Gateway 代理切换服务未配置');
+        }
+        candidateProxyUrl = await this.gateways.createAgentProxy(tenantId, normalizedGatewayId, candidateAgentKey, expiresAt, [controlPlaneUrl]);
+        await this.gateways.updateAgentProxyTarget(tenantId, candidateAgentKey, agent.descriptor.managementEndpoint);
+        const response = await this.agentManagementClient.switchConnection(agent, {
+          agentId: agent.id,
+          gatewayId: normalizedGatewayId,
+          gatewayProxyUrl: candidateProxyUrl,
+          ...(previousGatewayId ? { previousGatewayId } : {}),
+        }, candidateProxyUrl);
+        agentSwitched = true;
+        const descriptor = { ...agent.descriptor, gatewayId: normalizedGatewayId, gatewayProxyUrl: candidateProxyUrl };
+        // 先持久化控制面描述，再提升正式路由；这样提升失败时旧正式路由仍可用于回滚。
+        const updated = await this.repository.updateRegistration(agent.id, { descriptor });
+        await this.gateways.promoteAgentProxy(tenantId, candidateAgentKey, agent.agentKey);
+        candidatePromoted = true;
+        return { success: true, agentId: updated.id, gatewayId: updated.descriptor.gatewayId, previousGatewayId, status: response.status ?? 'applied' };
+      }
+
+      const response = await this.agentManagementClient.switchConnection(agent, {
+        agentId: agent.id,
+        ...(previousGatewayId ? { previousGatewayId } : {}),
+      }, previousProxyUrl);
+      agentSwitched = true;
+      const descriptor = { ...agent.descriptor, gatewayId: undefined, gatewayProxyUrl: undefined };
+      // 先记录直连状态；后续路由清理失败时可以用旧代理把 Agent 和描述一起恢复。
+      const updated = await this.repository.updateRegistration(agent.id, { descriptor });
+      if (previousGatewayId) {
+        if (!this.gateways?.deleteAgentProxy) throw new AppError('SYSTEM_INTERNAL_ERROR', 'Gateway 代理清理服务未配置');
+        await this.gateways.deleteAgentProxy(tenantId, agent.agentKey);
+        await this.repository.clearInstallSessionGateway?.(tenantId, agent.agentKey);
+      }
+      return { success: true, agentId: updated.id, gatewayId: undefined, previousGatewayId, status: response.status ?? 'applied' };
+    } catch (cause) {
+      if (candidateAgentKey && this.gateways?.deleteAgentProxy && !candidatePromoted) {
+        if (!agentSwitched) {
+          await this.gateways.deleteAgentProxy(tenantId, candidateAgentKey).catch(() => undefined);
+        } else {
+          // 正式提升或描述落库失败时，先用候选代理恢复 Agent，再恢复控制面描述，最后删除候选路由。
+          // 恢复失败则保留候选路由供运维继续处理，避免把唯一可用链路一并删除。
+          try {
+            await restorePreviousConnection(candidateProxyUrl);
+            await restorePreviousDescriptor();
+            await this.gateways.deleteAgentProxy(tenantId, candidateAgentKey);
+          } catch (restoreError) {
+            throw new AppError('EXECUTION_TARGET_UNAVAILABLE', 'Agent 连接切换已执行但正式路由提升失败，旧连接恢复失败', {
+              agentId: agent.id,
+              previousGatewayId,
+              requestedGatewayId: normalizedGatewayId,
+              candidateAgentKey,
+              cause: cause instanceof Error ? cause.message : String(cause),
+              restoreError: restoreError instanceof Error ? restoreError.message : String(restoreError),
+            });
+          }
+        }
+      } else if (!normalizedGatewayId && agentSwitched && previousGatewayId) {
+        // 切直连后旧路由清理失败，恢复 Agent 的 Gateway 配置，避免控制面投影和实际链路分叉。
+        try {
+          await restorePreviousConnection();
+          await restorePreviousDescriptor();
+        } catch (restoreError) {
+          throw new AppError('EXECUTION_TARGET_UNAVAILABLE', 'Agent 直连切换后旧路由清理失败，且旧连接恢复失败', {
+            agentId: agent.id,
+            previousGatewayId,
+            restoreError: restoreError instanceof Error ? restoreError.message : String(restoreError),
+          });
+        }
+      }
+      throw cause;
+    }
   }
 
   /**
@@ -3157,7 +3295,10 @@ function installCommandForPlatform(
     windows_go_service: windowsInstallCommand(bootstrapUrl),
     windows_compatibility_service: windowsInstallCommand(bootstrapUrl),
     windows_adcs_service: windowsInstallCommand(bootstrapUrl),
-    linux_go_systemd: `curl -fsSL '${bootstrapUrl}' | sudo bash`,
+    // bootstrap 必须直连控制面。目标机可能残留 HTTP_PROXY（尤其是曾经安装过
+    // Gateway Agent 的主机），若继承该代理，请求会被 relay 当成代理请求并返回 407。
+    // bootstrap 只负责取得一次性安装脚本；Gateway 代理由脚本消费会话后再注入 Agent。
+    linux_go_systemd: `curl --noproxy '*' -fsSL '${bootstrapUrl}' | sudo bash`,
   };
   const command = commands[platform];
   // 仅追加机器可读标识，管道和参数保持完全一致。
@@ -3417,6 +3558,15 @@ function resolveReachableHost(): string {
 
 function stripUtf8Bom(value: string): string {
   return value.replace(/^\uFEFF/u, '');
+}
+
+function isInstallSessionNewer(session: AgentInstallSession, existing?: AgentRegistration): boolean {
+  if (!existing) return true;
+  const sessionTime = Date.parse(session.createdAt);
+  const registrationTime = Date.parse(existing.updatedAt);
+  // 历史数据可能没有可解析时间；宁可保留原有安装兼容行为，也不静默丢弃安装意图。
+  if (!Number.isFinite(sessionTime) || !Number.isFinite(registrationTime)) return true;
+  return sessionTime >= registrationTime;
 }
 
 interface InstallMaterialProfile {

@@ -114,6 +114,48 @@ export async function createAgentGatewayProxy(db: DatabasePort, tenantId: string
  return proxy.toString();
 }
 
+/** 删除 Agent 的 Gateway 代理路由；不存在时保持幂等。 */
+export async function deleteAgentGatewayProxy(db: DatabasePort, tenantId: string, agentKey: string): Promise<void> {
+ await db.query(
+  `delete from pg_agent_gateway_routes where tenant_id=$1 and agent_key=$2`,
+  [tenantId, agentKey],
+ );
+}
+
+/**
+ * 将已经完成预检的临时路由提升为正式 Agent Key。
+ * 事务内先删除旧正式路由，再改写临时键，避免唯一索引冲突和半条路由。
+ */
+export async function promoteAgentGatewayProxy(db: DatabasePort, tenantId: string, candidateAgentKey: string, agentKey: string): Promise<void> {
+ const candidate = candidateAgentKey.trim();
+ const target = agentKey.trim();
+ if (!candidate || !target) throw new AppError('VALIDATION_FAILED', 'Gateway 代理路由标识不能为空');
+ if (candidate === target) return;
+ await db.transaction(async (tx) => {
+  const result = await tx.query<{ agent_key: string }>(
+   `select agent_key
+      from pg_agent_gateway_routes
+     where tenant_id=$1 and agent_key=$2
+     for update`,
+   [tenantId, candidate],
+  );
+  if (!result.rows[0]) {
+   throw new AppError('EXECUTION_TARGET_UNAVAILABLE', '候选 Gateway 代理路由不存在', {
+    tenantId,
+    candidateAgentKey: candidate,
+   });
+  }
+  await tx.query(
+   `delete from pg_agent_gateway_routes where tenant_id=$1 and agent_key=$2`,
+   [tenantId, target],
+  );
+  await tx.query(
+   `update pg_agent_gateway_routes set agent_key=$3 where tenant_id=$1 and agent_key=$2`,
+   [tenantId, candidate, target],
+  );
+ });
+}
+
 /**
  * 注册或心跳上报新的管理端点时，只替换该 Agent 的旧管理目标。
  * 控制面目标保持不变，避免重新安装；历史数组中没有 kind 的记录按控制面目标兼容保留。

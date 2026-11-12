@@ -80,6 +80,7 @@ function domainRepository(overrides: Partial<{
   const reachability = overrides.reachability ?? [reachableRecord({ gatewayId: selectedGateway.id })];
   return {
     findTargetEndpoint: async () => endpoint,
+    findTargetBinding: async () => selectedGateway.id,
     listReachability: async () => reachability,
     toZoneRouterInputs: async () => ({ zones: [zone()], gateways: [selectedGateway] }),
     getGateway: async () => selectedGateway,

@@ -49,6 +49,12 @@ export interface AgentObservationRefreshResponse extends AgentManagementResponse
   pendingBatches?: number;
 }
 
+export interface AgentConnectionSwitchResponse extends AgentManagementResponse {
+  gatewayId?: string;
+  gatewayProxyUrl?: string;
+  previousGatewayId?: string;
+}
+
 export interface AgentUpgradeStatusResponse {
   schemaVersion?: string;
   planId?: string;
@@ -133,7 +139,29 @@ export class AgentManagementClient {
     return body as AgentObservationRefreshResponse;
   }
 
-  private async request(agent: AgentRegistration, path: string, method: 'GET' | 'POST', payload?: unknown): Promise<AgentManagementResponse> {
+  async switchConnection(
+    agent: AgentRegistration,
+    payload: { agentId: string; gatewayId?: string; gatewayProxyUrl?: string; previousGatewayId?: string },
+    transportProxyUrl?: string,
+  ): Promise<AgentConnectionSwitchResponse> {
+    const body = await this.request(agent, '/api/v1/control/connection', 'POST', payload, transportProxyUrl);
+    if (body.status === 'failed' || body.success === false) {
+      throw new AppError('EXECUTION_TARGET_UNAVAILABLE', body.errorMessage || 'Agent 连接方式切换失败', {
+        agentId: agent.id,
+        errorCode: body.errorCode ?? 'AGENT_CONNECTION_SWITCH_FAILED',
+        detail: body,
+      });
+    }
+    return body as AgentConnectionSwitchResponse;
+  }
+
+  private async request(
+    agent: AgentRegistration,
+    path: string,
+    method: 'GET' | 'POST',
+    payload?: unknown,
+    transportProxyUrl?: string,
+  ): Promise<AgentManagementResponse> {
     const endpoint = agent.descriptor.managementEndpoint;
     if (!endpoint) {
       throw new AppError('EXECUTION_TARGET_UNAVAILABLE', 'Agent 未提供管理端点，不能执行本地升级', {
@@ -147,8 +175,9 @@ export class AgentManagementClient {
     } catch {
       throw new AppError('EXECUTION_TARGET_UNAVAILABLE', 'Agent 管理端点地址无效', { agentId: agent.id, reason: 'MANAGEMENT_ENDPOINT_INVALID' });
     }
-    const raw = agent.descriptor.gatewayProxyUrl
-      ? await requestViaHttpProxy(agent.descriptor.gatewayProxyUrl, url, method, payload, this.timeoutMs)
+    const proxyUrl = transportProxyUrl?.trim() || agent.descriptor.gatewayProxyUrl;
+    const raw = proxyUrl
+      ? await requestViaHttpProxy(proxyUrl, url, method, payload, this.timeoutMs)
       : await requestWithFetcher(this.fetcher, url, method, payload, this.timeoutMs);
     const body = parseBody(raw.bodyText);
     if (!body || typeof body !== 'object' || Array.isArray(body)) {

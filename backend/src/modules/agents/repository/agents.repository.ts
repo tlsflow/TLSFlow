@@ -88,6 +88,8 @@ export interface AgentsRepository {
   findInstallSessionByEnrollmentToken?(tenantId: string, enrollmentToken: string): Promise<AgentInstallSession | undefined>;
   /** 将安装会话临时键迁移到主机已有的稳定键，并清理直连安装遗留路由。 */
   reconcileAgentGatewayRoute?(tenantId: string, sourceAgentKey: string, targetAgentKey: string, gatewayId?: string): Promise<void>;
+  /** 连接方式切回直连后，清除安装意图中的旧 Gateway，避免详情投影回退到历史路由。 */
+  clearInstallSessionGateway?(tenantId: string, agentKey: string): Promise<void>;
   findInstallSessionByTokenHashAnyTenant(tokenHash: string): Promise<AgentInstallSession | undefined>;
   consumeInstallSessionByTokenHash(tokenHash: string, usedAt: string, usedByIp?: string): Promise<AgentInstallSession | undefined>;
 }
@@ -943,6 +945,17 @@ export class PgAgentsRepository implements AgentsRepository {
         [tenantId, source, target],
       );
     });
+  }
+
+  async clearInstallSessionGateway(tenantId: string, agentKey: string): Promise<void> {
+    await this.db.query(
+      `update pg_documents
+          set payload = payload - 'gatewayId' - 'gatewayProxyUrl'
+        where namespace = 'agents:installSessions'
+          and payload->>'tenantId' = $1
+          and payload->>'agentKey' = $2`,
+      [tenantId, agentKey],
+    );
   }
 
   async findInstallSessionByTokenHashAnyTenant(tokenHash: string): Promise<AgentInstallSession | undefined> {

@@ -1,4 +1,4 @@
-import { createAgentGatewayProxy, listAgentProxyClients, updateAgentGatewayProxyTarget, type AgentProxyClient } from '../../gateway-agents/agent-gateway-proxy.js';
+import { createAgentGatewayProxy, deleteAgentGatewayProxy, listAgentProxyClients, promoteAgentGatewayProxy, updateAgentGatewayProxyTarget, type AgentProxyClient } from '../../gateway-agents/agent-gateway-proxy.js';
 import { listAssetGatewayRoutes } from '../../gateway-agents/asset-gateway-routes.js';
 import { AppError } from '../../../common/errors/app-error.js';
 import { applyAuthorizationFilter, type PageQuery } from '../../../common/pagination/pagination.js';
@@ -21,6 +21,8 @@ export interface PageResult<T> {
 export interface GatewaysRepository {
   createAgentProxy?(tenantId: string, gatewayId: string, agentKey: string, expiresAt: string, upstreams: string[]): Promise<string>;
   updateAgentProxyTarget?(tenantId: string, agentKey: string, managementEndpoint: string): Promise<void>;
+  deleteAgentProxy?(tenantId: string, agentKey: string): Promise<void>;
+  promoteAgentProxy?(tenantId: string, candidateAgentKey: string, agentKey: string): Promise<void>;
   listProxyClients?(tenantId: string, gatewayId: string): Promise<AgentProxyClient[]>;
   readonly moduleName: 'gateways';
   ensureSchema(): Promise<void>;
@@ -278,6 +280,12 @@ export class PgGatewaysRepository implements GatewaysRepository {
   }
   updateAgentProxyTarget(tenantId: string, agentKey: string, managementEndpoint: string) {
     return updateAgentGatewayProxyTarget(this.db, tenantId, agentKey, managementEndpoint);
+  }
+  deleteAgentProxy(tenantId: string, agentKey: string) {
+    return deleteAgentGatewayProxy(this.db, tenantId, agentKey);
+  }
+  promoteAgentProxy(tenantId: string, candidateAgentKey: string, agentKey: string) {
+    return promoteAgentGatewayProxy(this.db, tenantId, candidateAgentKey, agentKey);
   }
   listProxyClients(tenantId: string, gatewayId: string) { return listAgentProxyClients(this.db, tenantId, gatewayId); }
 

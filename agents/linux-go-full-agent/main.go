@@ -185,6 +185,7 @@ func handleSelfCheck(args []string) error {
 		checkItem("linux.logDir", config.Paths.Linux.LogDir != "", map[string]any{"value": config.Paths.Linux.LogDir}),
 		checkItem("controlPlane.url", strings.TrimSpace(config.ControlPlane) != "", map[string]any{"value": config.ControlPlane}),
 		checkItem("agent.key", strings.TrimSpace(config.AgentKey) != "", map[string]any{"value": config.AgentKey}),
+		checkItem("gateway.config", gatewayConfigComplete(config), map[string]any{"configured": gatewayConfigured(config), "gatewayId": config.GatewayID}),
 		checkItem("task.poll.interval", effectiveTaskPollSeconds(config) > 0, map[string]any{"seconds": effectiveTaskPollSeconds(config)}),
 		checkItem("health.check.interval", effectiveHealthCheckSeconds(config) > 0, map[string]any{"seconds": effectiveHealthCheckSeconds(config)}),
 		checkItem("offline.timeout", effectiveOfflineTimeoutSeconds(config) > 0, map[string]any{"seconds": effectiveOfflineTimeoutSeconds(config)}),
@@ -349,6 +350,7 @@ func buildLinuxHealthChecks(config *AgentConfig, configPath string) []map[string
 		checkItem("service.name", config.Service.Name != "", map[string]any{"serviceName": config.Service.Name}),
 		checkItem("controlPlane.url", isValidControlPlaneURL(config.ControlPlane), map[string]any{"value": config.ControlPlane}),
 		checkItem("agent.key", strings.TrimSpace(config.AgentKey) != "", map[string]any{"value": config.AgentKey}),
+		checkItem("gateway.config", gatewayConfigComplete(config), map[string]any{"configured": gatewayConfigured(config), "gatewayId": config.GatewayID}),
 		checkItem("task.poll.interval", effectiveTaskPollSeconds(config) > 0, map[string]any{"seconds": effectiveTaskPollSeconds(config)}),
 		checkItem("health.check.interval", effectiveHealthCheckSeconds(config) > 0, map[string]any{"seconds": effectiveHealthCheckSeconds(config)}),
 		checkItem("offline.timeout", effectiveOfflineTimeoutSeconds(config) > 0, map[string]any{"seconds": effectiveOfflineTimeoutSeconds(config)}),
@@ -366,6 +368,14 @@ func buildLinuxHealthChecks(config *AgentConfig, configPath string) []map[string
 		checks = append(checks, checkItem("path.writable:"+target, dirWritable(target), map[string]any{"path": target}))
 	}
 	return checks
+}
+
+func gatewayConfigured(config *AgentConfig) bool {
+	return strings.TrimSpace(config.GatewayID) != "" || strings.TrimSpace(config.GatewayProxyURL) != ""
+}
+
+func gatewayConfigComplete(config *AgentConfig) bool {
+	return (strings.TrimSpace(config.GatewayID) == "") == (strings.TrimSpace(config.GatewayProxyURL) == "")
 }
 
 func executeLinuxTaskPayload(taskID string, payload map[string]any) (bool, string, string, map[string]any) {
