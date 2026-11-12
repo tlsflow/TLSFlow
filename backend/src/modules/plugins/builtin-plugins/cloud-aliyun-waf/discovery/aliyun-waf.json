@@ -1,0 +1,8 @@
+{
+  "provider": "cloud.aliyun.waf",
+  "productFamily": "cloud.aliyun.waf",
+  "readOnly": false,
+  "standardObject": "CloudResource",
+  "identityFields": ["resourceId", "resourceType", "region"],
+  "responseFields": { "resources": "resources", "resourceId": "id", "resourceType": "waf.domain", "region": "region" }
+}

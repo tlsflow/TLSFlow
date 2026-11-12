@@ -1,0 +1,14 @@
+{
+  "plugin.cloud.aliyun.waf.name": "Alibaba Cloud WAF",
+  "plugin.cloud.aliyun.waf.description": "Alibaba Cloud WAF control-plane plugin",
+  "plugin.cloud.aliyun.waf.cloudService": "WAF service object",
+  "plugin.cloud.aliyun.waf.credential": "Alibaba Cloud account credential",
+  "plugin.cloud.aliyun.waf.region": "WAF region",
+  "plugin.cloud.aliyun.waf.accessKeyId": "AccessKey ID",
+  "plugin.cloud.aliyun.waf.accessKeySecret": "AccessKey Secret",
+  "plugin.cloud.aliyun.waf.accountSection": "Cloud account",
+  "plugin.cloud.aliyun.waf.onboarding.compatibility": "Alibaba Cloud WAF domain services",
+  "plugin.cloud.aliyun.waf.onboarding.requiredCredential": "A saved Alibaba Cloud account credential",
+  "plugin.cloud.aliyun.waf.resourceSection": "Resource connection",
+  "plugin.cloud.aliyun.waf.displayName": "Asset name"
+}

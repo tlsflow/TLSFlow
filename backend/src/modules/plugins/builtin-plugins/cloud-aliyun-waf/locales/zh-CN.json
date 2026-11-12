@@ -1,0 +1,14 @@
+{
+  "plugin.cloud.aliyun.waf.name": "阿里云 WAF",
+  "plugin.cloud.aliyun.waf.description": "阿里云 WAF 控制面插件",
+  "plugin.cloud.aliyun.waf.cloudService": "WAF 云服务对象",
+  "plugin.cloud.aliyun.waf.credential": "阿里云账号凭据",
+  "plugin.cloud.aliyun.waf.region": "WAF 地域",
+  "plugin.cloud.aliyun.waf.accessKeyId": "AccessKey ID",
+  "plugin.cloud.aliyun.waf.accessKeySecret": "AccessKey Secret",
+  "plugin.cloud.aliyun.waf.onboarding.compatibility": "阿里云 WAF 域名服务",
+  "plugin.cloud.aliyun.waf.onboarding.requiredCredential": "已保存的阿里云账号凭据",
+  "plugin.cloud.aliyun.waf.accountSection": "云账号配置",
+  "plugin.cloud.aliyun.waf.resourceSection": "资源接入",
+  "plugin.cloud.aliyun.waf.displayName": "资产名称"
+}

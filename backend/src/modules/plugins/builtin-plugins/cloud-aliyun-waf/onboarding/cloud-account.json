@@ -1,0 +1,37 @@
+{
+  "protocol": "gcac.cloud-account-onboarding/v2",
+  "assetKind": "CLOUD_ACCOUNT",
+  "providerKey": "cloud.aliyun.waf",
+  "display": {
+    "nameKey": "plugin.cloud.aliyun.waf.name",
+    "descriptionKey": "plugin.cloud.aliyun.waf.description",
+    "logoResource": "logos/logo-square.svg"
+  },
+  "platformMetadata": {
+    "capabilityVersion": "v1",
+    "compatibilityKeys": ["plugin.cloud.aliyun.waf.onboarding.compatibility"],
+    "requiredInformationKeys": ["plugin.cloud.aliyun.waf.onboarding.requiredCredential"]
+  },
+  "credentialContractResource": "credential-contracts/cloud-account.json",
+  "capabilities": {
+    "connectionTest": "cloud.service.connection-test",
+    "discover": "cloud.service.discover"
+  },
+  "submit": {
+    "target": "CLOUD_ACCOUNT_ASSET",
+    "scopeSchema": "cloud.aliyun.waf"
+  },
+  "projection": {
+    "apiVersion": "gcac.cloud-service/v1",
+    "resourceMapping": "aliyun.waf"
+  },
+  "defaults": {
+    "request": {
+      "uri": "/",
+      "method": "POST",
+      "action": "DescribeInstance",
+      "apiVersion": "2021-10-01",
+      "endpoint": "https://wafopenapi.cn-hangzhou.aliyuncs.com"
+    }
+  }
+}
