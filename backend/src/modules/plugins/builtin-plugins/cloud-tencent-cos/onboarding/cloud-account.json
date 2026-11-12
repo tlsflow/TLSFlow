@@ -1,0 +1,12 @@
+{
+  "protocol": "gcac.cloud-account-onboarding/v2",
+  "assetKind": "CLOUD_ACCOUNT",
+  "providerKey": "cloud.tencent.cos",
+  "display": { "nameKey": "plugin.cloud.tencent.cos.name", "descriptionKey": "plugin.cloud.tencent.cos.description", "logoResource": "logos/logo-square.svg" },
+  "platformMetadata": { "capabilityVersion": "v1", "compatibilityKeys": ["plugin.cloud.tencent.cos.onboarding.compatibility"], "requiredInformationKeys": ["plugin.cloud.tencent.cos.onboarding.requiredCredential"] },
+  "credentialContractResource": "credential-contracts/cloud-account.json",
+  "capabilities": { "connectionTest": "cloud.service.connection-test", "discover": "cloud.service.discover" },
+  "submit": { "target": "CLOUD_ACCOUNT_ASSET", "scopeSchema": "cloud.tencent.cos" },
+  "projection": { "apiVersion": "gcac.cloud-service/v1", "resourceMapping": "tencent.cos" },
+  "defaults": { "request": { "service": "ssl", "action": "DescribeHostCosInstanceList", "apiVersion": "2019-12-05", "body": { "IsCache": 1, "Offset": 0, "Limit": 100 } } }
+}

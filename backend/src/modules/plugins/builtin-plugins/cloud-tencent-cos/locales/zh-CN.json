@@ -1,0 +1,13 @@
+{
+  "plugin.cloud.tencent.cos.name": "腾讯云 COS",
+  "plugin.cloud.tencent.cos.description": "腾讯云 COS 证书管理插件",
+  "plugin.cloud.tencent.cos.cloudService": "云服务对象",
+  "plugin.cloud.tencent.cos.credential": "云账号凭据",
+  "plugin.cloud.tencent.cos.region": "地域",
+  "plugin.cloud.tencent.cos.secretId": "SecretId",
+  "plugin.cloud.tencent.cos.secretKey": "SecretKey",
+  "plugin.cloud.tencent.cos.onboarding.compatibility": "腾讯云 COS 域名服务",
+  "plugin.cloud.tencent.cos.onboarding.requiredCredential": "已保存的腾讯云账号凭据",
+  "plugin.cloud.tencent.cos.resourceSection": "资源接入",
+  "plugin.cloud.tencent.cos.displayName": "资产名称"
+}

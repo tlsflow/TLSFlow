@@ -1,0 +1,1 @@
+{ "statusCode": 200, "body": { "Response": { "InstanceList": [{ "Domain": "example.com", "CertId": "cert-fixture-tencent", "Status": "ENABLED", "Bucket": "ssl-server-1251810746", "Region": "ap-guangzhou" }], "TotalCount": 1, "RequestId": "fixture-cos-discover" } } }

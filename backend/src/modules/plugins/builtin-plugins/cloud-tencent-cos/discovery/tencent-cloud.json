@@ -1,0 +1,8 @@
+{
+  "provider": "cloud.tencent.cos",
+  "productFamily": "cloud.tencent.cos",
+  "readOnly": true,
+  "standardObject": "CloudResource",
+  "identityFields": ["resourceId", "resourceType", "region"],
+  "responseFields": { "resources": "Response.InstanceList", "resourceId": "Region|Bucket|Domain", "resourceType": "cos.certificate", "region": "Region" }
+}

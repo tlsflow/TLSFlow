@@ -1,0 +1,13 @@
+{
+  "plugin.cloud.tencent.cos.name": "Tencent Cloud COS",
+  "plugin.cloud.tencent.cos.description": "Tencent Cloud COS certificate management plugin",
+  "plugin.cloud.tencent.cos.cloudService": "Cloud service object",
+  "plugin.cloud.tencent.cos.credential": "Cloud account credential",
+  "plugin.cloud.tencent.cos.region": "Region",
+  "plugin.cloud.tencent.cos.secretId": "SecretId",
+  "plugin.cloud.tencent.cos.secretKey": "SecretKey",
+  "plugin.cloud.tencent.cos.onboarding.compatibility": "Tencent Cloud COS domain service",
+  "plugin.cloud.tencent.cos.onboarding.requiredCredential": "Saved Tencent Cloud credential",
+  "plugin.cloud.tencent.cos.resourceSection": "Resource onboarding",
+  "plugin.cloud.tencent.cos.displayName": "Asset name"
+}
