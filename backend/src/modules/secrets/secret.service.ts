@@ -140,6 +140,16 @@ export class SecretService {
     return this.toMetadataFrom(updated, repositories.versions);
   }
 
+  async updateMetadataInTransaction(secretId: string, metadataPatch: Record<string, unknown>, db: DatabasePort): Promise<void> {
+    const repositories = this.repositoriesFor(db);
+    const secret = await repositories.secrets.get(secretId);
+    if (!secret || secret.status === 'deleted') throw securityErrors.secretNotFound({ secretId });
+    await repositories.secrets.update(secretId, {
+      metadata: { ...(secret.metadata ?? {}), ...cloneMetadata(metadataPatch) },
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
   async deleteInTransaction(secretId: string, actorId: string, db: DatabasePort, context: RequestContext = {}): Promise<void> {
     const repositories = this.repositoriesFor(db);
     const secret = await repositories.secrets.get(secretId);

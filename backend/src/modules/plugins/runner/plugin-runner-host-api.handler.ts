@@ -11,9 +11,10 @@ import { assertHostApiGrant, getHostApiMethod, validateHostApiRequest, validateH
 import { PluginRunnerHostApiRequestGate, type HostApiRequestAdmission, type HostApiRequestBinding, type HostApiRequestOutcome } from './host-api.request-gate.js';
 import type { PluginRunnerHostApiHandler, PluginRunnerHostCallContext } from './plugin-runner-client.js';
 import type { CookieSessionStore } from '../../executors/curl/cookie-session.js';
+import { parseSecretRef } from '../../secrets/secret-ref.js';
 
 export interface PluginRunnerHostApiDependencies {
-  security: Pick<SecurityServices, 'audit' | 'grants' | 'secrets'>;
+  security: Pick<SecurityServices, 'audit' | 'grants' | 'secrets'> & { secrets: Pick<SecurityServices['secrets'], 'resolveForExecution' | 'getMetadata'> };
   artifacts: Pick<CertificateArtifactStore, 'get'>;
   executions: Pick<ExecutionsRepository, 'getRunOrThrow' | 'getStepOrThrow'>;
   /** 生产必须注入数据库支持的原子消费账本；缺失时所有 Host API 请求失败关闭。 */
@@ -263,6 +264,8 @@ async function dispatchHostApiCall(
       return await signCrypto(dependencies, context, input, grants);
     case 'crypto.hmac':
       return await hmacCrypto(dependencies, context, input, grants);
+    case 'crypto.public-identifier':
+      return await publicIdentifierCrypto(dependencies, context, input, grants);
     case 'cloudService.get':
       return await readCloudService(dependencies, context, input);
     case 'http.request':
@@ -656,6 +659,7 @@ async function hmacCrypto(
   input: Record<string, unknown>,
   grants: Array<{ id: string; allowedActions: string[] }>,
 ): Promise<Record<string, unknown>> {
+  if (input.contractVersion === 'gcac.crypto-hmac/v1') return executeCryptoSequence(dependencies, context, input, grants);
   const grantId = stringValue(input.grantId, 'grantId');
   const secretRef = stringValue(input.secretRef, 'secretRef');
   const publicValueRef = stringValue(input.publicValueRef, 'publicValueRef');
@@ -667,6 +671,7 @@ async function hmacCrypto(
     throw new AppError('PLUGIN_HOST_CALL_DENIED', 'HMAC 请求必须分离密钥引用和公开标识引用，并包含占位符');
   }
   assertSelectedGrant(context, grants, grantId, 'crypto.hmac');
+  await assertPublicIdentifierSecret(dependencies, context, publicValueRef);
   const common = {
     grantId,
     runId: context.executionId,
@@ -689,6 +694,174 @@ async function hmacCrypto(
   const resolvedData = data.split(publicValuePlaceholder).join(publicValue.plainText);
   const signatureBase64 = createHmac(algorithm, `${key.plainText}${keySuffix}`).update(resolvedData, 'utf8').digest('base64');
   return { ok: true, data: { signatureBase64, publicValue: publicValue.plainText } };
+}
+
+type CryptoEncoding = 'utf8' | 'hex' | 'base64' | 'base64url';
+type CryptoAlgorithm = 'SHA-1' | 'SHA-256' | 'SHA-384' | 'SHA-512';
+
+async function executeCryptoSequence(
+  dependencies: PluginRunnerHostApiDependencies,
+  context: PluginRunnerHostCallContext,
+  input: Record<string, unknown>,
+  grants: Array<{ id: string; allowedActions: string[] }>,
+): Promise<Record<string, unknown>> {
+  const grantId = stringValue(input.grantId, 'grantId');
+  assertSelectedGrant(context, grants, grantId, 'crypto.hmac');
+  const operations = input.operations;
+  if (!Array.isArray(operations) || operations.length === 0 || operations.length > 32) throw new AppError('PLUGIN_HOST_CALL_DENIED', '密码学运算节点数量超出限制');
+  const resultNodeId = stringValue(input.resultNodeId, 'resultNodeId');
+  const resultEncoding = cryptoEncodingValue(input.resultEncoding, 'resultEncoding');
+  if (resultEncoding === 'utf8') throw new AppError('PLUGIN_HOST_CALL_DENIED', '密码学结果不得输出为 UTF-8 文本');
+  const nodes = new Map<string, Buffer>();
+  let producedBytes = 0;
+  const common = {
+    grantId,
+    runId: context.executionId,
+    stepId: context.executionStepId,
+    executorType: 'plugin.action',
+    workflowVersionId: context.workflowVersionId,
+    pluginVersionId: context.pluginVersionId,
+    pluginId: context.pluginId,
+    capability: context.capability,
+    planDigest: context.planDigest,
+    actorId: context.pluginId,
+    context: { tenantId: context.tenantId },
+    markUsed: false,
+  } as const;
+  try {
+    for (const [index, raw] of operations.entries()) {
+      const operation = recordValue(raw, `operations.${index}`);
+      const nodeId = stringValue(operation.id, `operations.${index}.id`);
+      if (nodes.has(nodeId)) throw new AppError('PLUGIN_HOST_CALL_DENIED', '密码学运算节点 ID 重复', { nodeId });
+      const op = stringValue(operation.op, `operations.${index}.op`);
+      let value: Buffer;
+      if (op === 'literal') {
+        value = decodeCryptoBytes(stringValue(operation.value, `operations.${index}.value`), cryptoEncodingValue(operation.encoding, `operations.${index}.encoding`), 1024 * 1024 - producedBytes);
+      } else if (op === 'secret') {
+        const secretRef = stringValue(operation.secretRef, `operations.${index}.secretRef`);
+        assertFixedSecretRef(secretRef);
+        const resolved = await dependencies.security.secrets.resolveForExecution({ ...common, secretRef, purpose: 'crypto.hmac.sequence', grantAction: 'crypto.hmac' });
+        value = decodeCryptoBytes(resolved.plainText, cryptoEncodingValue(operation.encoding, `operations.${index}.encoding`), 1024 * 1024 - producedBytes);
+      } else if (op === 'concat') {
+        const refs = operation.refs;
+        if (!Array.isArray(refs) || refs.length === 0 || refs.length > 32) throw new AppError('PLUGIN_HOST_CALL_DENIED', '密码学 concat 引用数量无效');
+        const values = refs.map((ref, refIndex) => resolveCryptoNode(nodes, ref, `operations.${index}.refs.${refIndex}`));
+        const concatLength = values.reduce((total, item) => total + item.length, 0);
+        assertMaterialBudget(producedBytes, concatLength);
+        value = Buffer.concat(values);
+      } else if (op === 'hmac') {
+        const key = resolveCryptoNode(nodes, operation.keyRef, `operations.${index}.keyRef`);
+        const data = resolveCryptoNode(nodes, operation.dataRef, `operations.${index}.dataRef`);
+        value = createHmac(hmacAlgorithm(stringValue(operation.algorithm, `operations.${index}.algorithm`)), key).update(data).digest();
+      } else {
+        throw new AppError('PLUGIN_HOST_CALL_DENIED', '密码学运算包含未知操作', { op });
+      }
+      producedBytes += value.length;
+      if (producedBytes > 1024 * 1024) throw new AppError('PLUGIN_HOST_CALL_DENIED', '密码学运算材料超过 1 MiB 限制');
+      nodes.set(nodeId, value);
+    }
+    const final = nodes.get(resultNodeId);
+    if (!final) throw new AppError('PLUGIN_HOST_CALL_DENIED', '密码学结果节点不存在');
+    const finalOperation = recordValue(operations[operations.length - 1], 'operations.final');
+    if (finalOperation.id !== resultNodeId || finalOperation.op !== 'hmac') throw new AppError('PLUGIN_HOST_CALL_DENIED', '密码学结果必须是最后一个 HMAC 节点');
+    return { ok: true, data: { signature: encodeCryptoBytes(final, resultEncoding), resultEncoding } };
+  } finally {
+    for (const value of nodes.values()) value.fill(0);
+  }
+}
+
+async function publicIdentifierCrypto(
+  dependencies: PluginRunnerHostApiDependencies,
+  context: PluginRunnerHostCallContext,
+  input: Record<string, unknown>,
+  grants: Array<{ id: string; allowedActions: string[] }>,
+): Promise<Record<string, unknown>> {
+  const grantId = stringValue(input.grantId, 'grantId');
+  const secretRef = stringValue(input.secretRef, 'secretRef');
+  if (input.fieldClass !== 'PUBLIC_IDENTIFIER') throw new AppError('PLUGIN_HOST_CALL_DENIED', '公开标识字段分类无效');
+  assertFixedSecretRef(secretRef);
+  assertSelectedGrant(context, grants, grantId, 'crypto.public-identifier');
+  const parsed = parseSecretRef(secretRef);
+  await assertPublicIdentifierSecret(dependencies, context, secretRef, parsed);
+  const resolved = await dependencies.security.secrets.resolveForExecution({
+    grantId,
+    secretRef,
+    purpose: 'crypto.public-identifier',
+    grantAction: 'crypto.public-identifier',
+    runId: context.executionId,
+    stepId: context.executionStepId,
+    executorType: 'plugin.action',
+    workflowVersionId: context.workflowVersionId,
+    pluginVersionId: context.pluginVersionId,
+    pluginId: context.pluginId,
+    capability: context.capability,
+    planDigest: context.planDigest,
+    actorId: context.pluginId,
+    context: { tenantId: context.tenantId },
+    markUsed: false,
+  });
+  return { ok: true, data: { publicValue: resolved.plainText, fieldClass: 'PUBLIC_IDENTIFIER' } };
+}
+
+async function assertPublicIdentifierSecret(
+  dependencies: PluginRunnerHostApiDependencies,
+  context: PluginRunnerHostCallContext,
+  secretRef: string,
+  parsed = parseSecretRef(secretRef),
+): Promise<void> {
+  const metadata = await dependencies.security.secrets.getMetadata(parsed.secretId, context.tenantId);
+  if (metadata.metadata?.exposure !== 'PUBLIC_IDENTIFIER') throw new AppError('PLUGIN_HOST_CALL_DENIED', 'Secret 未声明为公开标识字段');
+  if (['private_key', 'certificate_private_key', 'ssh_key', 'certificate_trust_bundle'].includes(metadata.type)) {
+    throw new AppError('PLUGIN_HOST_CALL_DENIED', '受保护密钥类型不能作为公开标识字段');
+  }
+}
+
+function resolveCryptoNode(nodes: Map<string, Buffer>, value: unknown, name: string): Buffer {
+  const id = stringValue(value, name);
+  const node = nodes.get(id);
+  if (!node) throw new AppError('PLUGIN_HOST_CALL_DENIED', '密码学节点引用必须指向前序节点', { nodeId: id });
+  return node;
+}
+
+function cryptoEncodingValue(value: unknown, name: string): CryptoEncoding {
+  if (value !== 'utf8' && value !== 'hex' && value !== 'base64' && value !== 'base64url') throw new AppError('PLUGIN_HOST_CALL_DENIED', `Host API ${name} 编码无效`);
+  return value;
+}
+
+function decodeCryptoBytes(value: string, encoding: CryptoEncoding, maxBytes: number): Buffer {
+  if (maxBytes < 0) throw new AppError('PLUGIN_HOST_CALL_DENIED', '密码学运算材料超过 1 MiB 限制');
+  if (encoding === 'utf8') {
+    if (Buffer.byteLength(value, 'utf8') > maxBytes) throw new AppError('PLUGIN_HOST_CALL_DENIED', '密码学运算材料超过 1 MiB 限制');
+    return Buffer.from(value, 'utf8');
+  }
+  if (encoding === 'hex') {
+    if (value.length % 2 !== 0 || !/^[0-9a-f]*$/i.test(value)) throw new AppError('PLUGIN_HOST_CALL_DENIED', '十六进制密码学材料无效');
+    if (value.length / 2 > maxBytes) throw new AppError('PLUGIN_HOST_CALL_DENIED', '密码学运算材料超过 1 MiB 限制');
+    return Buffer.from(value, 'hex');
+  }
+  const alphabet = encoding === 'base64' ? '[A-Za-z0-9+/]' : '[A-Za-z0-9_-]';
+  if (!new RegExp(`^${alphabet}*={0,2}$`).test(value) || value.includes('=') && !/=+$/.test(value)) throw new AppError('PLUGIN_HOST_CALL_DENIED', 'Base64 密码学材料无效');
+  const normalized = encoding === 'base64url' ? value.replaceAll('-', '+').replaceAll('_', '/') : value;
+  if (normalized.length % 4 === 1) throw new AppError('PLUGIN_HOST_CALL_DENIED', 'Base64 密码学材料无效');
+  const decoded = Buffer.from(normalized, 'base64');
+  const canonical = decoded.toString('base64').replace(/=+$/, '');
+  if (canonical !== normalized.replace(/=+$/, '')) throw new AppError('PLUGIN_HOST_CALL_DENIED', 'Base64 密码学材料无效');
+  if (decoded.length > maxBytes) throw new AppError('PLUGIN_HOST_CALL_DENIED', '密码学运算材料超过 1 MiB 限制');
+  return decoded;
+}
+
+function assertMaterialBudget(producedBytes: number, nextBytes: number): void {
+  if (!Number.isSafeInteger(nextBytes) || nextBytes < 0 || producedBytes + nextBytes > 1024 * 1024) {
+    throw new AppError('PLUGIN_HOST_CALL_DENIED', '密码学运算材料超过 1 MiB 限制');
+  }
+}
+
+function encodeCryptoBytes(value: Buffer, encoding: CryptoEncoding): string {
+  return value.toString(encoding === 'base64url' ? 'base64url' : encoding);
+}
+
+function assertFixedSecretRef(secretRef: string): void {
+  if (parseSecretRef(secretRef).version === 'current') throw new AppError('PLUGIN_HOST_CALL_DENIED', '新密码学合同必须固定 Secret 版本');
 }
 
 function hmacAlgorithm(value: string): 'sha1' | 'sha256' | 'sha384' | 'sha512' {

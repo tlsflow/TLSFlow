@@ -11,7 +11,7 @@ import type { PluginRunnerError } from './protocol/protocol.types.js';
 import { CookieSessionStore } from '../../executors/curl/cookie-session.js';
 
 const planDigest = 'b'.repeat(64);
-const allActions = ['cloud.service.get', 'artifact.read', 'secret.resolve', 'crypto.sign', 'crypto.hmac', 'network.http', 'execution.cancel', 'audit.append'];
+const allActions = ['cloud.service.get', 'artifact.read', 'secret.resolve', 'crypto.sign', 'crypto.hmac', 'crypto.public-identifier', 'network.http', 'execution.cancel', 'audit.append'];
 
 test('允许的 Host API 只通过 Action Grant、持久化端口和审计调用', async () => {
   const fixture = createFixture();
@@ -51,6 +51,97 @@ test('允许的 Host API 只通过 Action Grant、持久化端口和审计调用
   assert.equal(fixture.validations.every((input) => input.tenantId === 'tenant-1' && input.runId === 'run-1' && input.stepId === 'step-1'), true);
   assert.equal(fixture.validations.every((input) => input.workflowVersionId === 'workflow-1' && input.pluginVersionId === 'plugin-version-1' && input.pluginId === 'test.echo' && input.capability === 'test.echo' && input.actionId === 'test.echo.v1' && input.actionContractVersion === 'v1' && input.planDigest === planDigest), true);
   assert.equal(fixture.audits.some((event) => event.eventType === 'plugin.host_api.call'), true);
+});
+
+test('crypto.hmac 执行有界序列合同并只导出最终 HMAC', async () => {
+  const fixture = createFixture();
+  const handler = createPluginRunnerHostApiHandler(fixture.dependencies);
+  const result = await handler({
+    ...context('crypto.hmac', ['crypto.hmac']),
+    input: {
+      grantId: 'grant-1',
+      contractVersion: 'gcac.crypto-hmac/v1',
+      operations: [
+        { id: 'key', op: 'secret', secretRef: 'secret://api_token/secret-key#v1', encoding: 'utf8' },
+        { id: 'prefix', op: 'literal', encoding: 'utf8', value: 'prefix:' },
+        { id: 'data', op: 'literal', encoding: 'utf8', value: 'payload' },
+        { id: 'message', op: 'concat', refs: ['prefix', 'data'] },
+        { id: 'signature', op: 'hmac', algorithm: 'SHA-256', keyRef: 'key', dataRef: 'message' },
+      ],
+      resultNodeId: 'signature',
+      resultEncoding: 'hex',
+    },
+  });
+  assert.deepEqual(result.data, {
+    signature: createHmac('sha256', 'plain-text-must-not-leak').update('prefix:payload').digest('hex'),
+    resultEncoding: 'hex',
+  });
+  assert.equal(JSON.stringify(result).includes('plain-text-must-not-leak'), false);
+});
+
+test('crypto.hmac 拒绝前向引用和 current SecretRef', async () => {
+  const forwardFixture = createFixture();
+  const forwardHandler = createPluginRunnerHostApiHandler(forwardFixture.dependencies);
+  await assert.rejects(
+    forwardHandler({
+      ...context('crypto.hmac', ['crypto.hmac']),
+      input: {
+        grantId: 'grant-1', contractVersion: 'gcac.crypto-hmac/v1',
+        operations: [
+          { id: 'signature', op: 'hmac', algorithm: 'SHA-256', keyRef: 'key', dataRef: 'data' },
+          { id: 'key', op: 'literal', encoding: 'utf8', value: 'key' },
+          { id: 'data', op: 'literal', encoding: 'utf8', value: 'data' },
+        ],
+        resultNodeId: 'signature', resultEncoding: 'base64',
+      },
+    }),
+    /前序节点/,
+  );
+
+  const currentFixture = createFixture();
+  const currentHandler = createPluginRunnerHostApiHandler(currentFixture.dependencies);
+  await assert.rejects(
+    currentHandler({
+      ...context('crypto.hmac', ['crypto.hmac']),
+      input: {
+        grantId: 'grant-1', contractVersion: 'gcac.crypto-hmac/v1',
+        operations: [{ id: 'key', op: 'secret', secretRef: 'secret://api_token/secret-key#current', encoding: 'utf8' }, { id: 'data', op: 'literal', encoding: 'utf8', value: 'data' }, { id: 'signature', op: 'hmac', algorithm: 'SHA-256', keyRef: 'key', dataRef: 'data' }],
+        resultNodeId: 'signature', resultEncoding: 'base64',
+      },
+    }),
+    /固定 Secret 版本/,
+  );
+});
+
+test('crypto.public-identifier 只允许明确公开字段和独立 Grant', async () => {
+  const fixture = createFixture();
+  const handler = createPluginRunnerHostApiHandler(fixture.dependencies);
+  const result = await handler({
+    ...context('crypto.public-identifier', ['crypto.public-identifier']),
+    input: { grantId: 'grant-1', secretRef: 'secret://api_token/public-id#v1', fieldClass: 'PUBLIC_IDENTIFIER' },
+  });
+  assert.deepEqual(result.data, { publicValue: 'public-access-id', fieldClass: 'PUBLIC_IDENTIFIER' });
+
+  const protectedFixture = createFixture();
+  const protectedHandler = createPluginRunnerHostApiHandler(protectedFixture.dependencies);
+  await assert.rejects(
+    protectedHandler({
+      ...context('crypto.public-identifier', ['crypto.public-identifier']),
+      input: { grantId: 'grant-1', secretRef: 'secret://api_token/secret-key#v1', fieldClass: 'PUBLIC_IDENTIFIER' },
+    }),
+    /公开标识字段/,
+  );
+
+  await assert.rejects(
+    protectedHandler({
+      ...context('crypto.hmac', ['crypto.hmac']),
+      input: {
+        grantId: 'grant-1', secretRef: 'secret://api_token/secret-key#v1', publicValueRef: 'secret://api_token/secret-key#v1',
+        publicValuePlaceholder: '__PUBLIC__', data: 'key=__PUBLIC__', hashAlgorithm: 'SHA-1',
+      },
+    }),
+    /分离密钥引用/,
+  );
 });
 
 test('Host API 对错步骤、未绑定 Grant、权限不足和编排方法失败关闭', async () => {
@@ -396,6 +487,7 @@ function createFixture() {
       },
       secrets: {
         resolveForExecution: async (input: { secretRef: string }) => ({ secretRef: input.secretRef, versionId: 'secret-version-1', plainText: input.secretRef.includes('public-id') ? 'public-access-id' : 'plain-text-must-not-leak', fingerprint: 'a'.repeat(64) }),
+        getMetadata: async (secretId: string) => ({ id: secretId, tenantId: 'tenant-1', name: secretId, type: 'api_token', scopeType: 'global', metadata: { exposure: secretId.includes('public-id') ? 'PUBLIC_IDENTIFIER' : 'PROTECTED' }, status: 'active', currentVersionId: 'secret-version-1', secretRef: `secret://api_token/${secretId}#v1`, createdBy: 'fixture', createdAt: '2026-08-10T00:00:00.000Z', updatedAt: '2026-08-10T00:00:00.000Z' }),
       },
       audit: {
         write: async (input: WriteAuditInput) => {

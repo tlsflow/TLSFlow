@@ -15,7 +15,7 @@ interface LegacyCloudPluginFormResourceV1 {
   fields: Array<{ key: string; type: 'objectRef' | 'secretRef' | 'string' | 'artifactRef'; required: boolean; labelKey?: string; descriptionKey?: string; placeholderKey?: string }>;
   credentialContract?: {
     kind: 'CLOUD_PROVIDER';
-    slots: Array<{ name: string; secretType: 'password' | 'api_token' | 'private_key'; required: boolean; labelKey: string }>;
+    slots: Array<{ name: string; secretType: 'password' | 'api_token' | 'private_key'; required: boolean; labelKey: string; exposure?: 'PUBLIC_IDENTIFIER' | 'PROTECTED' }>;
   };
 }
 
@@ -144,12 +144,15 @@ function validateCredentialContract(input: unknown): LegacyCloudPluginFormResour
   if (value.kind !== 'CLOUD_PROVIDER') fail('form.credentialContract.kind', '只支持 CLOUD_PROVIDER');
   const slots = array(value.slots, 'form.credentialContract.slots').map((item, index) => {
     const slot = record(item, `form.credentialContract.slots.${index}`);
-    assertKnownFields(slot, new Set(['name', 'secretType', 'required', 'labelKey']), `form.credentialContract.slots.${index}`);
+    assertKnownFields(slot, new Set(['name', 'secretType', 'required', 'labelKey', 'exposure']), `form.credentialContract.slots.${index}`);
     return {
       name: identifier(slot.name, `form.credentialContract.slots.${index}.name`),
       secretType: enumValue(slot.secretType, ['password', 'api_token', 'private_key'] as const, `form.credentialContract.slots.${index}.secretType`),
       required: booleanValue(slot.required, `form.credentialContract.slots.${index}.required`),
       labelKey: localeKey(slot.labelKey, `form.credentialContract.slots.${index}.labelKey`),
+      exposure: slot.exposure === undefined
+        ? 'PROTECTED'
+        : enumValue(slot.exposure, ['PUBLIC_IDENTIFIER', 'PROTECTED'] as const, `form.credentialContract.slots.${index}.exposure`),
     };
   });
   if (slots.length === 0) fail('form.credentialContract.slots', '至少声明一个凭据槽位');

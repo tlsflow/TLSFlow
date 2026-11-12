@@ -14,7 +14,7 @@ import {
 } from './host-api.registry.js';
 
 const expectedMethods = [
-  'cloudService.get', 'artifact.grant.read', 'secret.grant.resolve', 'crypto.sign', 'crypto.hmac', 'http.request',
+  'cloudService.get', 'artifact.grant.read', 'secret.grant.resolve', 'crypto.sign', 'crypto.hmac', 'crypto.public-identifier', 'http.request',
   'execution.isCancelled', 'audit.append',
 ].sort();
 
@@ -45,11 +45,14 @@ test('Host API request/result Schema 拒绝未知字段、错误类型和非法�
   validateHostApiRequest('artifact.grant.read', { grantId: 'grant-1', artifactRef: 'artifact://artifact-1' });
   validateHostApiRequest('crypto.sign', { grantId: 'grant-1', secretRef: 'secret://private_key/key-1#current', data: 'header.payload', hashAlgorithm: 'SHA-256', signatureAlgorithm: 'ES256' });
   validateHostApiRequest('crypto.hmac', { grantId: 'grant-1', secretRef: 'secret://api_token/key-1#current', publicValueRef: 'secret://api_token/id-1#current', publicValuePlaceholder: '__PUBLIC__', data: 'key=__PUBLIC__', hashAlgorithm: 'SHA-1' });
+  validateHostApiRequest('crypto.hmac', { grantId: 'grant-1', contractVersion: 'gcac.crypto-hmac/v1', operations: [{ id: 'key', op: 'literal', encoding: 'utf8', value: 'key' }, { id: 'data', op: 'literal', encoding: 'utf8', value: 'data' }, { id: 'signature', op: 'hmac', algorithm: 'SHA-256', keyRef: 'key', dataRef: 'data' }], resultNodeId: 'signature', resultEncoding: 'hex' });
+  validateHostApiRequest('crypto.public-identifier', { grantId: 'grant-1', secretRef: 'secret://api_token/id-1#v1', fieldClass: 'PUBLIC_IDENTIFIER' });
   validateHostApiResult('artifact.grant.read', { ok: true, data: { id: 'artifact-1' } });
   assert.throws(() => validateHostApiRequest('artifact.grant.read', { grantId: 'grant-1', artifactRef: 'artifact://artifact-1', secret: 'must-not-pass' }));
   assert.throws(() => validateHostApiRequest('secret.grant.resolve', { grantId: 'grant-1', secretRef: 'secret-1' }));
   assert.throws(() => validateHostApiResult('artifact.grant.read', { ok: 'true' }));
   assert.throws(() => validateHostApiResult('artifact.grant.read', { ok: false }));
+  assert.throws(() => validateHostApiResult('crypto.public-identifier', { ok: true }));
   assert.throws(() => validateHostApiResult('artifact.grant.read', { ok: true, error: { code: 'E', message: 'bad', retryable: false, mayBeUnknown: false, secretRedacted: true } }));
   assert.throws(() => validateHostApiResult('artifact.grant.read', { ok: false, data: {}, error: { code: 'E', message: 'bad', retryable: false, mayBeUnknown: false, secretRedacted: true } }));
   assert.throws(() => validateHostApiRequest('database.query', {}));

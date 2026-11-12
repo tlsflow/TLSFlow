@@ -14,6 +14,8 @@ import type { PluginWorkflowBindingsRepositoryPort } from '../../plugins/reposit
 import type { CloudAccountAsset } from '../dto/providers.dto.js';
 import type { ServiceAssetDto } from '../../assets/dto/assets.dto.js';
 import type { AssetsApplicationService } from '../../assets/application/assets.application-service.js';
+import type { SecretService } from '../../secrets/secret.service.js';
+import { buildSecretRef, parseSecretRef } from '../../secrets/secret-ref.js';
 import { CloudAccountAssetsApplicationService } from './cloud-account-assets.application-service.js';
 import { CloudResourceProjectionService, type CloudResourceProjectionBatch, type PersistedCloudResourceProjectionBatch } from '../discovery/cloud-resource-projection.js';
 
@@ -50,6 +52,7 @@ export interface CloudAccountDiscoveryDependencies {
   projection: CloudResourceProjectionService;
   pluginActionExecutor: Pick<PluginRunnerExecutorAdapter, 'executeAction'>;
   executionGrants: Pick<ExecutionGrantService, 'create' | 'revoke'>;
+  secrets?: Pick<SecretService, 'getMetadata' | 'listSecretVersions'>;
 }
 
 interface DiscoveryAsset {
@@ -228,9 +231,31 @@ export class CloudAccountDiscoveryApplicationService {
       throw new AppError('VALIDATION_FAILED', '云账号凭据不存在、未启用或类型不匹配', { credentialId });
     }
     const slots = profile.secret_slots ?? {};
-    const resolved = Object.fromEntries(Object.entries(slots).map(([name, value]) => [name, requiredSecretRef(value, name)]));
+    const resolved = Object.fromEntries(await Promise.all(Object.entries(slots).map(async ([name, value]) => [
+      name,
+      await this.pinSecretRef(tenantId, requiredSecretRef(value, name)),
+    ])));
     if (Object.keys(resolved).length === 0) throw new AppError('VALIDATION_FAILED', '云账号凭据没有可用 SecretRef', { credentialId });
     return resolved;
+  }
+
+  private async pinSecretRef(tenantId: string, secretRef: string): Promise<string> {
+    const parsed = parseSecretRef(secretRef);
+    if (parsed.version !== 'current') return secretRef;
+    if (!this.dependencies.secrets) throw new AppError('CAPABILITY_MISSING', '云账号动作缺少 Secret 版本固定服务');
+    let metadata;
+    let versions;
+    try {
+      metadata = await this.dependencies.secrets.getMetadata(parsed.secretId, tenantId);
+      versions = await this.dependencies.secrets.listSecretVersions(parsed.secretId, tenantId);
+    } catch (error) {
+      if (!isSecretNotFound(error)) throw error;
+      metadata = await this.dependencies.secrets.getMetadata(parsed.secretId);
+      versions = await this.dependencies.secrets.listSecretVersions(parsed.secretId);
+    }
+    const version = versions.find((item) => item.id === metadata.currentVersionId && item.status === 'active');
+    if (!version) throw new AppError('RESOURCE_NOT_FOUND', '云账号 Secret 当前版本不存在或已停用', { secretId: parsed.secretId });
+    return buildSecretRef(parsed.type, parsed.secretId, version.versionNo);
   }
 
   private async dispatchPluginAction(input: {
@@ -376,6 +401,11 @@ function collectSecretRefs(value: unknown): string[] {
 function requiredSecretRef(value: unknown, name: string): string {
   if (typeof value !== 'string' || !/^secret:\/\/[A-Za-z0-9._:/#-]{1,512}$/.test(value)) throw new AppError('VALIDATION_FAILED', `云账号凭据缺少 ${name} SecretRef`);
   return value;
+}
+
+function isSecretNotFound(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object' && 'errorCode' in error
+    && (error as { errorCode?: unknown }).errorCode === 'SEC_SECRET_NOT_FOUND');
 }
 
 function stringValue(value: unknown): string {

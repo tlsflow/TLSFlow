@@ -20,6 +20,7 @@ export interface CloudCredentialContractSlot {
   secretType: 'password' | 'api_token' | 'private_key';
   required: boolean;
   labelKey?: string;
+  exposure: 'PUBLIC_IDENTIFIER' | 'PROTECTED';
 }
 
 export interface CloudCredentialContract {
@@ -252,11 +253,13 @@ function readCloudCredentialContract(value: unknown, providerKey: string): Cloud
     if (!name || !['password', 'api_token', 'private_key'].includes(String(secretType))) {
       throw validation('CLOUD_PROVIDER 凭据槽位合同无效', { providerKey, index, slot: name, secretType });
     }
+    const exposure: CloudCredentialContractSlot['exposure'] = slot.exposure === 'PUBLIC_IDENTIFIER' ? 'PUBLIC_IDENTIFIER' : 'PROTECTED';
     return {
       name,
       secretType: secretType as CloudCredentialContractSlot['secretType'],
       required: slot.required !== false,
       ...(typeof slot.labelKey === 'string' ? { labelKey: slot.labelKey } : {}),
+      exposure,
     };
   });
   const names = new Set<string>();

@@ -91,6 +91,7 @@ export class CredentialsApplicationService {
       if (!current) throw new AppError('RESOURCE_NOT_FOUND', 'CredentialProfile 不存在', { credentialId });
       if (current.version !== input.expectedVersion) throw new AppError('RESOURCE_VERSION_CONFLICT', 'CredentialProfile 版本冲突', { credentialId, expectedVersion: input.expectedVersion, actualVersion: current.version });
       const metadata = await this.resolveMetadata(tenantId, current.kind, current.metadata);
+      await this.syncSecretSlotExposure(secrets, current, metadata, tx);
       const secretSlots = await this.updateSecretSlots(tx, secrets, current, actorId, input.secretValues, context, metadata);
       const updated = await repository.save(this.domain.normalizeUpdate(current, { secretSlots, metadata, expectedVersion: input.expectedVersion }, new Date().toISOString()));
       await credentialAudit(tx, this.audit).write({
@@ -112,6 +113,7 @@ export class CredentialsApplicationService {
         const secretValues = input.secretValues ?? {};
         const secretChanged = Object.keys(secretValues).length > 0;
         const metadata = await this.resolveMetadata(tenantId, current.kind, input.metadata ?? current.metadata);
+        await this.syncSecretSlotExposure(this.requireSecrets(), current, metadata, tx);
         const secretSlots = secretChanged
           ? await this.updateSecretSlots(
             tx,
@@ -208,14 +210,26 @@ export class CredentialsApplicationService {
         await secrets.rotateInTransaction(parsed.secretId, requirePlainText(secretValue, slot), actorId, tx, context);
         continue;
       }
+      const exposure = credentialSlotExposure(metadata, slot);
       const created = await secrets.createInTransaction({
         tenantId: current.tenantId,
         name: `${current.name}:${slot}`, type: selectedType, scopeType: current.scopeType, scopeId: current.scopeId,
-        metadata: { credentialId: current.id, credentialKind: current.kind, credentialSlot: slot }, plainText: requirePlainText(secretValue, slot), createdBy: actorId,
+        metadata: { credentialId: current.id, credentialKind: current.kind, credentialSlot: slot, exposure }, plainText: requirePlainText(secretValue, slot), createdBy: actorId,
       }, tx, context);
       secretSlots[slot] = created.secretRef;
     }
     return secretSlots;
+  }
+
+  private async syncSecretSlotExposure(
+    secrets: SecretService,
+    current: CredentialProfileEntity,
+    metadata: Record<string, unknown> | undefined,
+    tx: DatabasePort,
+  ): Promise<void> {
+    await Promise.all(Object.entries(current.secretSlots).map(([slot, secretRef]) => (
+      secrets.updateMetadataInTransaction(parseSecretRef(secretRef).secretId, { exposure: credentialSlotExposure(metadata, slot) }, tx)
+    )));
   }
 
   private async createSecretSlots(
@@ -236,10 +250,11 @@ export class CredentialsApplicationService {
         continue;
       }
       const type = selectSecretType(secretValue, rule.allowedTypes, slot);
+      const exposure = credentialSlotExposure(input.metadata, slot);
       const created = await secrets.createInTransaction({
         tenantId,
         name: `${input.name}:${slot}`, type, scopeType: input.scopeType, scopeId: input.scopeId,
-        metadata: { tenantId, credentialKind: input.kind, credentialSlot: slot }, plainText: requirePlainText(secretValue, slot), createdBy,
+        metadata: { tenantId, credentialKind: input.kind, credentialSlot: slot, exposure }, plainText: requirePlainText(secretValue, slot), createdBy,
       }, tx, context);
       secretSlots[slot] = created.secretRef;
     }
@@ -283,6 +298,17 @@ export class CredentialsApplicationService {
       credentialContract: resolved.contract,
     };
   }
+}
+
+function credentialSlotExposure(metadata: Record<string, unknown> | undefined, slotName: string): 'PUBLIC_IDENTIFIER' | 'PROTECTED' {
+  const contract = metadata?.credentialContract;
+  if (!contract || typeof contract !== 'object' || Array.isArray(contract)) return 'PROTECTED';
+  const slots = (contract as Record<string, unknown>).slots;
+  if (!Array.isArray(slots)) return 'PROTECTED';
+  const slot = slots.find((item) => item && typeof item === 'object' && !Array.isArray(item) && (item as Record<string, unknown>).name === slotName);
+  return slot && typeof slot === 'object' && !Array.isArray(slot) && (slot as Record<string, unknown>).exposure === 'PUBLIC_IDENTIFIER'
+    ? 'PUBLIC_IDENTIFIER'
+    : 'PROTECTED';
 }
 
 function selectSecretType(input: CredentialSecretValueInput, allowedTypes: readonly SecretType[], slot: string): SecretType {

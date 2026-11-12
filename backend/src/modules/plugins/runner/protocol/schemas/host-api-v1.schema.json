@@ -5,7 +5,7 @@
   "type": "object",
   "required": ["method", "request", "result", "error"],
   "properties": {
-    "method": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]*(?:\\.[A-Za-z0-9_-]+)+$" },
+    "method": { "type": "string", "enum": ["cloudService.get", "artifact.grant.read", "secret.grant.resolve", "crypto.sign", "crypto.hmac", "crypto.public-identifier", "http.request", "execution.isCancelled", "audit.append"] },
     "request": { "$ref": "#/$defs/requestEnvelope" },
     "result": { "$ref": "#/$defs/resultEnvelope" },
     "error": { "$ref": "#/$defs/error" }
@@ -23,6 +23,7 @@
       "secret.grant.resolve": { "$ref": "#/$defs/record" },
       "crypto.sign": { "$ref": "#/$defs/record" },
       "crypto.hmac": { "$ref": "#/$defs/record" },
+      "crypto.public-identifier": { "$ref": "#/$defs/record" },
       "http.request": { "$ref": "#/$defs/record" },
       "execution.isCancelled": { "$ref": "#/$defs/record" },
       "audit.append": { "$ref": "#/$defs/record" }

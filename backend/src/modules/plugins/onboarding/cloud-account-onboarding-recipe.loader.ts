@@ -38,7 +38,7 @@ function sha256(value: string): string { return `sha256:${createHash('sha256').u
 function unavailable(source: CloudAccountOnboardingRecipeSource, message: string): AppError { return new AppError('VALIDATION_FAILED', `云账号接入配方不可用：${message}`, { code: 'CLOUD_ACCOUNT_ONBOARDING_RECIPE_UNAVAILABLE', pluginId: source.pluginId, pluginVersionId: source.id }); }
 function invalid(message: string, details: Record<string, unknown>): AppError { return new AppError('VALIDATION_FAILED', `云账号接入配方无效：${message}`, { code: 'CLOUD_ACCOUNT_ONBOARDING_RECIPE_INVALID', ...details }); }
 
-function parseCredentialContract(content: string | undefined): { providerKey: string; slots: Array<{ name: string; secretType: string; required: boolean }> } {
+function parseCredentialContract(content: string | undefined): { providerKey: string; slots: Array<{ name: string; secretType: string; required: boolean; exposure: 'PUBLIC_IDENTIFIER' | 'PROTECTED' }> } {
   if (!content) throw invalid('凭据合同资源不存在', {});
   let value: unknown;
   try { value = JSON.parse(content); } catch { throw invalid('凭据合同资源不是合法 JSON', {}); }
@@ -52,7 +52,8 @@ function parseCredentialContract(content: string | undefined): { providerKey: st
     const slot = item as Record<string, unknown>;
     if (typeof slot.name !== 'string' || !slot.name.trim() || typeof slot.secretType !== 'string' || typeof slot.required !== 'boolean') throw invalid('凭据槽位字段无效', { index });
     if (!['password', 'api_token', 'private_key', 'certificate_private_key', 'ssh_key'].includes(slot.secretType)) throw invalid('凭据槽位 secretType 不支持', { index });
-    return { name: slot.name.trim(), secretType: slot.secretType, required: slot.required };
+     const exposure: 'PUBLIC_IDENTIFIER' | 'PROTECTED' = slot.exposure === 'PUBLIC_IDENTIFIER' ? 'PUBLIC_IDENTIFIER' : 'PROTECTED';
+     return { name: slot.name.trim(), secretType: slot.secretType, required: slot.required, exposure };
   });
   if (new Set(slots.map((slot) => slot.name)).size !== slots.length) throw invalid('凭据槽位名称重复', {});
   return { providerKey: record.providerKey.trim(), slots };

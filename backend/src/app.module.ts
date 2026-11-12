@@ -415,7 +415,13 @@ export function createApp(dependencies: AppDependencies = {}): App {
       }
       const ui = await unifiedPluginsService.getUiResources(version.id, 'zh-CN');
       const form = (ui.forms as Record<string, unknown>).cloud;
-      const contract = readCloudCredentialContract(form, version.pluginId, version.id);
+      const contractResource = version.manifest.resources.credentialContracts?.cloudAccount;
+      const contractSource = contractResource
+        ? parsePluginJsonResource(version.resources[contractResource], contractResource, version.pluginId, version.id)
+        : version.manifest.resources.forms?.cloud
+          ? parsePluginJsonResource(version.resources[version.manifest.resources.forms.cloud], version.manifest.resources.forms.cloud, version.pluginId, version.id)
+          : form;
+      const contract = readCloudCredentialContract(contractSource, version.pluginId, version.id);
       return { providerKey: version.pluginId, pluginVersionId: version.id, contract };
     },
   });
@@ -610,6 +616,7 @@ export function createApp(dependencies: AppDependencies = {}): App {
     projection: cloudResourceProjectionService,
     pluginActionExecutor: cloudPluginActionExecutor,
     executionGrants: security.grants,
+    secrets: security.secrets,
   });
   assetsService.setCloudServiceDiscoveryService(cloudAccountDiscoveryService);
   new ProvidersController(cloudAccountAssetsService, cloudAccountDiscoveryService, security, unifiedPluginsService).register(app.router);
@@ -1875,15 +1882,22 @@ async function resolveCloudPluginVersion(
 }
 
 function readCloudCredentialContract(
-  form: unknown,
+  source: unknown,
   pluginId: string,
   pluginVersionId: string,
-): { kind: 'CLOUD_PROVIDER'; slots: Array<{ name: string; secretType: 'password' | 'api_token' | 'private_key'; required: boolean; labelKey?: string }> } {
-  if (!isRecordValue(form) || !isRecordValue(form.credentialContract)) {
+): { kind: 'CLOUD_PROVIDER'; slots: Array<{ name: string; secretType: 'password' | 'api_token' | 'private_key'; required: boolean; labelKey?: string; exposure: 'PUBLIC_IDENTIFIER' | 'PROTECTED' }> } {
+  if (!isRecordValue(source)) {
     throw new AppError('VALIDATION_FAILED', '插件 Form 未声明 Cloud credentialContract', { pluginId, pluginVersionId });
   }
-  const contract = form.credentialContract;
-  if (contract.kind !== 'CLOUD_PROVIDER' || !Array.isArray(contract.slots) || contract.slots.length === 0) {
+  const contract = isRecordValue(source.credentialContract) ? source.credentialContract : source;
+  const embedded = source.credentialContract !== undefined;
+  if (embedded ? contract.kind !== 'CLOUD_PROVIDER' : (contract.kind !== 'CloudAccountCredentialContract' || contract.credentialKind !== 'CLOUD_PROVIDER')) {
+    throw new AppError('VALIDATION_FAILED', '插件 Form 的 Cloud credentialContract 无效', { pluginId, pluginVersionId });
+  }
+  if (!embedded && contract.providerKey !== pluginId) {
+    throw new AppError('VALIDATION_FAILED', '插件凭据合同 providerKey 与插件不一致', { pluginId, pluginVersionId, providerKey: contract.providerKey });
+  }
+  if (!Array.isArray(contract.slots) || contract.slots.length === 0) {
     throw new AppError('VALIDATION_FAILED', '插件 Form 的 Cloud credentialContract 无效', { pluginId, pluginVersionId });
   }
   const slots = contract.slots.map((item, index) => {
@@ -1892,14 +1906,25 @@ function readCloudCredentialContract(
       || !['password', 'api_token', 'private_key'].includes(String(item.secretType))) {
       throw new AppError('VALIDATION_FAILED', '插件 Form 的 Cloud credentialContract 槽位无效', { pluginId, pluginVersionId, index });
     }
+    const exposure: 'PUBLIC_IDENTIFIER' | 'PROTECTED' = item.exposure === 'PUBLIC_IDENTIFIER' ? 'PUBLIC_IDENTIFIER' : 'PROTECTED';
     return {
       name: item.name,
       secretType: item.secretType as 'password' | 'api_token' | 'private_key',
       required: item.required !== false,
       ...(typeof item.labelKey === 'string' ? { labelKey: item.labelKey } : {}),
+      exposure,
     };
   });
   return { kind: 'CLOUD_PROVIDER', slots };
+}
+
+function parsePluginJsonResource(content: string | undefined, path: string, pluginId: string, pluginVersionId: string): unknown {
+  if (content === undefined) throw new AppError('VALIDATION_FAILED', '插件凭据合同资源不存在', { path, pluginId, pluginVersionId });
+  try {
+    return JSON.parse(content) as unknown;
+  } catch {
+    throw new AppError('VALIDATION_FAILED', '插件凭据合同资源不是合法 JSON', { path, pluginId, pluginVersionId });
+  }
 }
 
 function isRecordValue(value: unknown): value is Record<string, unknown> {

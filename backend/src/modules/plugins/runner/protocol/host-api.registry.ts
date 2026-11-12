@@ -74,10 +74,10 @@ const httpResponseData = objectSchema({
 
 function resultWithData(data: JsonSchema): JsonSchema {
   return {
-    type: 'object',
-    additionalProperties: false,
-    required: ['ok'],
-    properties: { ok: { type: 'boolean' }, data, error: errorSchema },
+    anyOf: [
+      { type: 'object', additionalProperties: false, required: ['ok', 'data'], properties: { ok: { const: true }, data } },
+      { type: 'object', additionalProperties: false, required: ['ok', 'error'], properties: { ok: { const: false }, error: errorSchema } },
+    ],
   };
 }
 
@@ -119,6 +119,27 @@ const cryptoHmacRequest = objectSchema({
   hashAlgorithm: { enum: ['SHA-1', 'SHA-256', 'SHA-384', 'SHA-512'] },
   keySuffix: { type: 'string', maxLength: 32 },
 }, ['grantId', 'secretRef', 'publicValueRef', 'publicValuePlaceholder', 'data', 'hashAlgorithm']);
+const cryptoEncoding: JsonSchema = { enum: ['utf8', 'hex', 'base64', 'base64url'] };
+const cryptoNodeId: JsonSchema = { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9._:-]{0,63}$' };
+const cryptoLiteralNode = objectSchema({ id: cryptoNodeId, op: { const: 'literal' }, encoding: cryptoEncoding, value: { type: 'string', maxLength: 1024 * 1024 } }, ['id', 'op', 'encoding', 'value']);
+const cryptoSecretNode = objectSchema({ id: cryptoNodeId, op: { const: 'secret' }, secretRef, encoding: cryptoEncoding }, ['id', 'op', 'secretRef', 'encoding']);
+const cryptoConcatNode = objectSchema({ id: cryptoNodeId, op: { const: 'concat' }, refs: { type: 'array', items: cryptoNodeId, minItems: 1, maxItems: 32 } }, ['id', 'op', 'refs']);
+const cryptoHmacNode = objectSchema({ id: cryptoNodeId, op: { const: 'hmac' }, algorithm: { enum: ['SHA-1', 'SHA-256', 'SHA-384', 'SHA-512'] }, keyRef: cryptoNodeId, dataRef: cryptoNodeId }, ['id', 'op', 'algorithm', 'keyRef', 'dataRef']);
+const cryptoSequenceRequest = objectSchema({
+  grantId: id,
+  contractVersion: { const: 'gcac.crypto-hmac/v1' },
+  operations: { type: 'array', minItems: 1, maxItems: 32, items: { anyOf: [cryptoLiteralNode, cryptoSecretNode, cryptoConcatNode, cryptoHmacNode] } },
+  resultNodeId: cryptoNodeId,
+  resultEncoding: { enum: ['hex', 'base64', 'base64url'] },
+}, ['grantId', 'contractVersion', 'operations', 'resultNodeId', 'resultEncoding']);
+const cryptoHmacRequestContract = { anyOf: [cryptoHmacRequest, cryptoSequenceRequest] } satisfies JsonSchema;
+const cryptoPublicIdentifierRequest = objectSchema({ grantId: id, secretRef, fieldClass: { const: 'PUBLIC_IDENTIFIER' } }, ['grantId', 'secretRef', 'fieldClass']);
+const cryptoHmacResult = {
+  anyOf: [
+    resultWithData(objectSchema({ signatureBase64: { type: 'string', minLength: 1, maxLength: 1024 }, publicValue: { type: 'string', minLength: 1, maxLength: 512 } }, ['signatureBase64', 'publicValue'])),
+    resultWithData(objectSchema({ signature: { type: 'string', minLength: 1, maxLength: 2048 }, resultEncoding: { enum: ['hex', 'base64', 'base64url'] } }, ['signature', 'resultEncoding'])),
+  ],
+} satisfies JsonSchema;
 const cloudServiceGetRequest = objectSchema({ cloudServiceRef: id }, ['cloudServiceRef']);
 const httpRequest = objectSchema({
   url: { type: 'string', format: 'uri', pattern: '^https://[^\\s#]+$', maxLength: 2048 },
@@ -134,7 +155,8 @@ export const hostApiRegistry: Readonly<Record<string, HostApiMethodDefinition>> 
   'artifact.grant.read': method('artifact.grant.read', grantReadRequest, { permission: 'artifact.read', requiredGrants: ['artifact.read'], riskLevel: 'HIGH', readOnly: true, retryable: false, idempotencyKey: null, timeoutMs: 10_000, maxOutputBytes: 4 * 1024 * 1024, auditFields: ['grantId', 'artifactRef'], secretRedaction: 'ALWAYS' }),
   'secret.grant.resolve': method('secret.grant.resolve', secretResolveRequest, { permission: 'secret.resolve', requiredGrants: ['secret.resolve'], riskLevel: 'CRITICAL', readOnly: true, retryable: false, idempotencyKey: 'grantId', timeoutMs: 5_000, maxOutputBytes: 256 * 1024, auditFields: ['grantId', 'secretRef', 'purpose'], secretRedaction: 'ALWAYS' }),
   'crypto.sign': method('crypto.sign', cryptoSignRequest, { permission: 'crypto.sign', requiredGrants: ['crypto.sign'], riskLevel: 'CRITICAL', readOnly: false, retryable: false, idempotencyKey: 'data', timeoutMs: 5_000, maxOutputBytes: 256 * 1024, auditFields: ['grantId', 'secretRef', 'hashAlgorithm', 'signatureAlgorithm'], secretRedaction: 'ALWAYS' }),
-  'crypto.hmac': method('crypto.hmac', cryptoHmacRequest, { permission: 'crypto.hmac', requiredGrants: ['crypto.hmac'], riskLevel: 'CRITICAL', readOnly: true, retryable: true, idempotencyKey: 'data', timeoutMs: 5_000, maxOutputBytes: 256 * 1024, auditFields: ['grantId', 'secretRef', 'publicValueRef', 'hashAlgorithm'], secretRedaction: 'ALWAYS', resultSchema: resultWithData(objectSchema({ signatureBase64: { type: 'string', minLength: 1, maxLength: 1024 }, publicValue: { type: 'string', minLength: 1, maxLength: 512 } }, ['signatureBase64', 'publicValue'])) }),
+  'crypto.hmac': method('crypto.hmac', cryptoHmacRequestContract, { permission: 'crypto.hmac', requiredGrants: ['crypto.hmac'], riskLevel: 'CRITICAL', readOnly: true, retryable: true, idempotencyKey: null, timeoutMs: 5_000, maxOutputBytes: 256 * 1024, auditFields: ['grantId', 'contractVersion', 'resultNodeId', 'resultEncoding', 'secretRef', 'publicValueRef', 'hashAlgorithm'], secretRedaction: 'ALWAYS', resultSchema: cryptoHmacResult }),
+  'crypto.public-identifier': method('crypto.public-identifier', cryptoPublicIdentifierRequest, { permission: 'crypto.public-identifier', requiredGrants: ['crypto.public-identifier'], riskLevel: 'CRITICAL', readOnly: true, retryable: true, idempotencyKey: null, timeoutMs: 5_000, maxOutputBytes: 16 * 1024, auditFields: ['grantId', 'secretRef', 'fieldClass'], secretRedaction: 'ALWAYS', resultSchema: resultWithData(objectSchema({ publicValue: { type: 'string', minLength: 1, maxLength: 512 }, fieldClass: { const: 'PUBLIC_IDENTIFIER' } }, ['publicValue', 'fieldClass'])) }),
   // 通用 HTTPS 出口承载 Cloud 插件的签名写请求，超时或连接中断必须按外部状态未知处理。
   'http.request': method('http.request', httpRequest, { resultSchema: resultWithData(httpResponseData), permission: 'network.http', requiredGrants: ['network.http'], riskLevel: 'HIGH', readOnly: false, retryable: false, idempotencyKey: 'url', timeoutMs: 30_000, maxOutputBytes: 2 * 1024 * 1024, auditFields: ['method', 'url'], secretRedaction: 'ALWAYS' }),
   'execution.isCancelled': method('execution.isCancelled', objectSchema({ executionId: id, executionStepId: id }, ['executionId', 'executionStepId']), { permission: 'execution.cancel.read', requiredGrants: ['execution.cancel'], riskLevel: 'LOW', readOnly: true, retryable: true, idempotencyKey: null, timeoutMs: 2_000, maxOutputBytes: 8 * 1024, auditFields: ['executionId', 'executionStepId'], secretRedaction: 'METADATA_ONLY' }),
