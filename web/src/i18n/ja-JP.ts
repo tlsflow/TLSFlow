@@ -9,6 +9,7 @@ import { monitoringTlsJaJP } from './monitoring-tls.locale'
 import { acmeAutomationJaJP } from './acme.locale'
 import { licensingLocaleMessages } from '@/edition/licensing-messages'
 import { certificateFormatDefaultsJaJP } from './certificate-format.locale'
+import { networkSettingsJaJP } from './network-settings.locale'
 import { notificationsEnglish } from './notifications.locale'
 import { reportsEnglish } from './reports.locale'
 export default {
@@ -1820,7 +1821,7 @@ export default {
     policy: {
       direct: '直接接続', directShort: '直接', relayShort: '中継',
       bidirectional: 'インストール、Agent の報告、管理接続は選択したゲートウェイを経由します。',
-      assetManaged: 'ゲートウェイ接続は資産で設定します。ここでは関連レコードのみ表示します。',"title": "アクセス権限の自動管理", "installHint": "インストール後に資産やアプリを関連付けると、アドレスとポートが自動同期されます。未設定の場合は転送を拒否します。", "applied": "適用済み", "pending": "同期待ち", "search": "資産やアプリを検索", "target": "接続先", "select": "接続先を選択", "bind": "このゲートウェイ経由で接続", "unbind": "関連付け解除", "empty": "接続先が未設定のため転送できません。"},
+      assetManaged: 'ゲートウェイ接続は資産で設定します。ここでは関連レコードのみ表示します。',"title": "アクセス権限の自動管理", "installHint": "インストール後に資産やアプリを関連付けると、アドレスとポートが自動同期されます。未設定の場合は転送を拒否します。", "applied": "適用済み", "pending": "同期待ち", "search": "資産やアプリを検索", "target": "接続先", "select": "接続先を選択", "bind": "このゲートウェイ経由で接続", "unbind": "関連付け解除", "empty": "接続先が未設定のため転送できません。", "bindingCount": "認可済み接続先 {count} 件", "asset": "資産", "application": "アプリ"},
     actions: {
       installGatewayAgent: 'インストール',
       addGatewayAgent: '追加 Gateway agent',
@@ -1878,9 +1879,27 @@ export default {
       },
       sections: {
         overview: '実行概要',
-        services: '利用可能サービス'
+        services: '利用可能サービス',
+        currentRoutes: '現在のプロキシ資産',
+        relayStatus: 'Relay リアルタイム状態'
+      },
+      currentRoutesDescription: '資産バインディングから得られた現在有効なルートです。',
+      routeCount: '{count} 件のルート',
+      noCurrentRoutes: '現在、このゲートウェイを経由する資産はありません。',
+      relay: {
+        agentReported: 'Gateway Agent の最新 heartbeat による報告です。',
+        transport: 'トランスポート',
+        tcp: 'TCP',
+        connectionMode: '接続モード',
+        perRequest: 'リクエストごとの TCP セッション',
+        notReported: 'Agent から未報告',
+        activeSessions: 'アクティブセッション',
+        acceptedSessions: '累計受付',
+        rejectedSessions: '累計拒否',
+        idleTimeout: 'アイドルタイムアウト（秒）'
       }
     },
+    history: { title: '最近の中継セッション', description: 'このゲートウェイで最近完了した中継タスクの記録です。', count: '{count} 件', empty: '中継セッションの記録はありません。', noSummary: '結果の概要はありません。', result: { success: '成功', failed: '失敗', cancelled: 'キャンセル済み', timeout: 'タイムアウト' } },
     empty: {
       description: '追加 Gateway agent、またはで既存 Agent 上有効化 Gateway ロール。',
       title: 'ゲートウェイはまだありません'
@@ -2204,6 +2223,7 @@ export default {
     }
   },
   settings: {
+    network: networkSettingsJaJP,
     ...(licensingLocaleMessages['ja-JP'] ?? {}),
     securityLabel: 'システム設定入口',
     deploymentTasks: {

@@ -81,13 +81,14 @@ export const mainMenuItems: MenuItem[] = [
     permission: 'settings.read',
     icon: 'sliders',
     descriptionKey: 'nav.settingsDesc',
-    activePaths: ['/settings/tenant-architecture', '/settings/version', '/settings/deployment-tasks', '/settings/identity-sources'],
+    activePaths: ['/settings/tenant-architecture', '/settings/version', '/settings/deployment-tasks', '/settings/identity-sources', '/settings/network'],
     children: [
       { titleKey: 'nav.settingsOverview', path: '/settings', module: 'settings', permission: 'settings.read', descriptionKey: 'nav.systemSettingsDesc' },
       { titleKey: 'nav.users', path: '/settings/users', module: 'settings', permission: 'security.user.read', descriptionKey: 'nav.usersDesc' },
       { titleKey: 'nav.roles', path: '/settings/roles', module: 'settings', permission: 'security.role.read', descriptionKey: 'nav.rolesDesc' },
       { titleKey: 'nav.credentials', path: '/settings/credentials', module: 'settings', permission: 'credential.read', descriptionKey: 'credentials.description' },
       { titleKey: 'nav.notifications', path: '/settings/notifications', module: 'settings', permission: 'notification.channel.read', descriptionKey: 'notifications.description' },
+      { titleKey: 'settings.network.title', path: '/settings/network', module: 'settings', permission: 'settings.read', descriptionKey: 'settings.network.description' },
       ...licensingMenuItems
     ]
   }

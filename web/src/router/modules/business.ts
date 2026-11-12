@@ -452,6 +452,12 @@ export const businessRoutes: GcRouteRecord[] = [
     }
   },
   {
+    path: '/settings/network',
+    name: 'settings.network',
+    component: () => import('@/views/settings/NetworkSettingsView.vue'),
+    meta: { title: 'settings.network.title', titleKey: 'settings.network.title', heroTitle: true, module: 'settings', requiresAuth: true, permission: 'settings.read', resourceType: 'settings', riskLevel: 'medium', breadcrumbKeys: ['nav.systemSettings', 'settings.network.title'], keepAlive: true },
+  },
+  {
     path: '/settings/tenant-architecture',
     name: 'settings.tenantArchitecture',
     component: () => import('@/views/settings/TenantArchitectureView.vue'),

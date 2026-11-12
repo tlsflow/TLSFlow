@@ -9,6 +9,7 @@ import { monitoringTlsRuRU } from './monitoring-tls.locale'
 import { acmeAutomationRuRU } from './acme.locale'
 import { licensingLocaleMessages } from '@/edition/licensing-messages'
 import { certificateFormatDefaultsRuRU } from './certificate-format.locale'
+import { networkSettingsRuRU } from './network-settings.locale'
 import { notificationsEnglish } from './notifications.locale'
 import { reportsEnglish } from './reports.locale'
 export default {
@@ -1794,7 +1795,7 @@ export default {
     policy: {
       direct: 'Прямое подключение', directShort: 'Прямое', relayShort: 'Ретранслятор',
       bidirectional: 'Установка, отчёты агента и управление проходят через выбранный шлюз.',
-      assetManaged: 'Маршрут через шлюз настраивается в активах. Здесь записи доступны только для чтения.',"title": "Автоматические правила доступа", "installHint": "После установки привяжите ресурсы или приложения. Адреса и порты синхронизируются автоматически. Без целей пересылка запрещена.", "applied": "Применено", "pending": "Ожидает синхронизации", "search": "Поиск ресурсов или приложений", "target": "Цель подключения", "select": "Выберите цель", "bind": "Подключить через этот шлюз", "unbind": "Отвязать", "empty": "Нет привязанных целей. Пересылка запрещена."},
+      assetManaged: 'Маршрут через шлюз настраивается в активах. Здесь записи доступны только для чтения.',"title": "Автоматические правила доступа", "installHint": "После установки привяжите ресурсы или приложения. Адреса и порты синхронизируются автоматически. Без целей пересылка запрещена.", "applied": "Применено", "pending": "Ожидает синхронизации", "search": "Поиск ресурсов или приложений", "target": "Цель подключения", "select": "Выберите цель", "bind": "Подключить через этот шлюз", "unbind": "Отвязать", "empty": "Нет привязанных целей. Пересылка запрещена.", "bindingCount": "Разрешенных целей: {count}", "asset": "Ресурс", "application": "Приложение"},
     actions: {
       installGatewayAgent: 'Установить',
       addGatewayAgent: 'Добавить Gateway agent',
@@ -1852,9 +1853,27 @@ export default {
       },
       sections: {
         overview: 'Обзор выполнения',
-        services: 'Доступные сервисы'
+        services: 'Доступные сервисы',
+        currentRoutes: 'Текущие проксируемые активы',
+        relayStatus: 'Текущее состояние Relay'
+      },
+      currentRoutesDescription: 'Текущие действующие маршруты из привязок активов.',
+      routeCount: 'Маршрутов: {count}',
+      noCurrentRoutes: 'Сейчас через этот шлюз активы не проксируются.',
+      relay: {
+        agentReported: 'Данные переданы Gateway Agent в последнем heartbeat.',
+        transport: 'Транспорт',
+        tcp: 'TCP',
+        connectionMode: 'Режим соединения',
+        perRequest: 'TCP-сеанс на каждый запрос',
+        notReported: 'Agent не сообщил',
+        activeSessions: 'Активные сеансы',
+        acceptedSessions: 'Принято всего',
+        rejectedSessions: 'Отклонено всего',
+        idleTimeout: 'Тайм-аут простоя (секунды)'
       }
     },
+    history: { title: 'Последние сеансы Relay', description: 'Последние завершенные записи задач пересылки этого шлюза.', count: 'Записей: {count}', empty: 'Записей сеансов Relay нет.', noSummary: 'Итоговое описание отсутствует.', result: { success: 'Успешно', failed: 'Ошибка', cancelled: 'Отменено', timeout: 'Истекло время' } },
     empty: {
       description: 'Добавьте Gateway agent или включите роль Gateway на существующем Agent.',
       title: 'Шлюзов пока нет'
@@ -2182,6 +2201,7 @@ export default {
     }
   },
   settings: {
+    network: networkSettingsRuRU,
     ...(licensingLocaleMessages['ru-RU'] ?? {}),
     securityLabel: 'Вход в настройки системы',
     deploymentTasks: {

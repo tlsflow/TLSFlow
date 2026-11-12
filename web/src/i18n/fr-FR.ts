@@ -9,6 +9,7 @@ import { monitoringTlsFrFR } from './monitoring-tls.locale'
 import { acmeAutomationFrFR } from './acme.locale'
 import { licensingLocaleMessages } from '@/edition/licensing-messages'
 import { certificateFormatDefaultsFrFR } from './certificate-format.locale'
+import { networkSettingsFrFR } from './network-settings.locale'
 export default {
   credentials: credentialsFrFR,
   devices: devicesFrFR,
@@ -1816,7 +1817,7 @@ export default {
     policy: {
       direct: 'Connexion directe', directShort: 'Direct', relayShort: 'Relais',
       bidirectional: 'Installation, rapports Agent et gestion passent par la passerelle choisie.',
-      assetManaged: 'Le routage est configuré sur les actifs. Les enregistrements associés sont en lecture seule.',"title": "Autorisations automatiques", "installHint": "Associez des ressources ou applications après installation. Les adresses et ports sont synchronisés automatiquement. Sans cible, aucun transfert.", "applied": "Appliqué", "pending": "Synchronisation en attente", "search": "Rechercher des ressources ou applications", "target": "Cible de connexion", "select": "Sélectionner une cible", "bind": "Connecter via cette passerelle", "unbind": "Dissocier", "empty": "Aucune cible associée. Transfert refusé."},
+      assetManaged: 'Le routage est configuré sur les actifs. Les enregistrements associés sont en lecture seule.',"title": "Autorisations automatiques", "installHint": "Associez des ressources ou applications après installation. Les adresses et ports sont synchronisés automatiquement. Sans cible, aucun transfert.", "applied": "Appliqué", "pending": "Synchronisation en attente", "search": "Rechercher des ressources ou applications", "target": "Cible de connexion", "select": "Sélectionner une cible", "bind": "Connecter via cette passerelle", "unbind": "Dissocier", "empty": "Aucune cible associée. Transfert refusé.", "bindingCount": "{count} cibles autorisées", "asset": "Actif", "application": "Application"},
     actions: {
       installGatewayAgent: 'Installer',
       addGatewayAgent: 'Add gateway agent',
@@ -1874,9 +1875,27 @@ export default {
       },
       sections: {
         overview: 'Runtime overview',
-        services: 'Available services'
+        services: 'Available services',
+        currentRoutes: 'Assets actuellement relayés',
+        relayStatus: 'État du relais en direct'
+      },
+      currentRoutesDescription: 'Routes actuellement actives issues des liaisons d’actifs.',
+      routeCount: '{count} routes',
+      noCurrentRoutes: 'Aucun actif ne passe actuellement par cette passerelle.',
+      relay: {
+        agentReported: 'Données transmises par le Gateway Agent dans son dernier heartbeat.',
+        transport: 'Transport',
+        tcp: 'TCP',
+        connectionMode: 'Mode de connexion',
+        perRequest: 'Session TCP par requête',
+        notReported: 'Non communiqué par l’Agent',
+        activeSessions: 'Sessions actives',
+        acceptedSessions: 'Total accepté',
+        rejectedSessions: 'Total refusé',
+        idleTimeout: 'Délai d’inactivité (secondes)'
       }
     },
+    history: { title: 'Sessions de relais récentes', description: 'Tâches de relais récemment terminées pour cette passerelle.', count: '{count} enregistrements', empty: 'Aucune session de relais.', noSummary: 'Aucun résumé de résultat.', result: { success: 'Réussie', failed: 'Échec', cancelled: 'Annulée', timeout: 'Délai dépassé' } },
     empty: {
       description: 'Add a Gateway agent, or enable the Gateway role on an existing Agent.',
       title: 'No gateways'
@@ -2252,6 +2271,7 @@ export default {
     }
   },
   settings: {
+    network: networkSettingsFrFR,
     ...(licensingLocaleMessages['fr-FR'] ?? {}),
     securityLabel: 'Entrée des paramètres système',
     deploymentTasks: {

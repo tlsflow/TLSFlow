@@ -8,6 +8,7 @@ import { monitoringTlsZhTW } from './monitoring-tls.locale'
 import { acmeAutomationZhTW } from './acme.locale'
 import { licensingLocaleMessages } from '@/edition/licensing-messages'
 import { certificateFormatDefaultsZhTW } from './certificate-format.locale'
+import { networkSettingsZhTW } from './network-settings.locale'
 import { notificationsEnglish } from './notifications.locale'
 import { reportsEnglish } from './reports.locale'
 export default {
@@ -1819,7 +1820,7 @@ export default {
     policy: {
       direct: '直接連線（不使用閘道）', directShort: '直連', relayShort: '中轉',
       bidirectional: '安裝、Agent 回報及控制面管理存取均透過所選閘道。',
-      assetManaged: '閘道連線由資產設定，此處僅顯示關聯記錄。',"title": "自動存取授權", "installHint": "安裝後綁定需要透過閘道連線的資產或應用程式，系統會自動同步位址和連接埠；未綁定時拒絕所有轉送。", "applied": "已生效", "pending": "待同步", "search": "搜尋資產或應用程式", "target": "連線目標", "select": "請選擇目標", "bind": "透過此閘道連線", "unbind": "解除綁定", "empty": "尚未綁定目標，目前不允許轉送。"},
+      assetManaged: '閘道連線由資產設定，此處僅顯示關聯記錄。',"title": "自動存取授權", "installHint": "安裝後綁定需要透過閘道連線的資產或應用程式，系統會自動同步位址和連接埠；未綁定時拒絕所有轉送。", "applied": "已生效", "pending": "待同步", "search": "搜尋資產或應用程式", "target": "連線目標", "select": "請選擇目標", "bind": "透過此閘道連線", "unbind": "解除綁定", "empty": "尚未綁定目標，目前不允許轉送。", "bindingCount": "{count} 個授權目標", "asset": "資產", "application": "應用程式"},
     actions: {
       installGatewayAgent: '安裝',
       addGatewayAgent: "新增 Gateway Agent",
@@ -1877,9 +1878,27 @@ export default {
       },
       sections: {
         overview: "執行概覽",
-        services: "可用服務"
+        services: "可用服務",
+        currentRoutes: "目前代理資產",
+        relayStatus: "Relay 即時狀態"
+      },
+      currentRoutesDescription: "來自資產綁定關係的目前有效路由。",
+      routeCount: "{count} 條路由",
+      noCurrentRoutes: "目前沒有資產透過此閘道代理。",
+      relay: {
+        agentReported: "以下資料由 Gateway Agent 最近一次心跳回報。",
+        transport: "傳輸協定",
+        tcp: "TCP",
+        connectionMode: "連線模式",
+        perRequest: "按請求建立 TCP 工作階段",
+        notReported: "Agent 尚未回報",
+        activeSessions: "目前工作階段",
+        acceptedSessions: "累計接受",
+        rejectedSessions: "累計拒絕",
+        idleTimeout: "閒置逾時（秒）"
       }
     },
+    history: { title: "最近中轉工作階段", description: "顯示此閘道最近完成的中轉任務記錄。", count: "{count} 筆記錄", empty: "尚無中轉工作階段記錄。", noSummary: "沒有結果摘要。", result: { success: "成功", failed: "失敗", cancelled: "已取消", timeout: "逾時" } },
     empty: {
       description: "新增 Gateway Agent，或在現有 Agent 上啟用 Gateway 角色。",
       title: "暫無閘道"
@@ -2207,6 +2226,7 @@ export default {
     }
   },
   settings: {
+    network: networkSettingsZhTW,
     ...(licensingLocaleMessages['zh-TW'] ?? {}),
     securityLabel: "系統設定入口",
     deploymentTasks: {

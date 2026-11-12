@@ -9,6 +9,7 @@ import { monitoringTlsKoKR } from './monitoring-tls.locale'
 import { acmeAutomationKoKR } from './acme.locale'
 import { licensingLocaleMessages } from '@/edition/licensing-messages'
 import { certificateFormatDefaultsKoKR } from './certificate-format.locale'
+import { networkSettingsKoKR } from './network-settings.locale'
 import { notificationsEnglish } from './notifications.locale'
 import { reportsEnglish } from './reports.locale'
 export default {
@@ -1794,7 +1795,7 @@ export default {
     policy: {
       direct: '직접 연결', directShort: '직접', relayShort: '중계',
       bidirectional: '설치, Agent 보고 및 관리 연결은 선택한 게이트웨이를 사용합니다.',
-      assetManaged: '게이트웨이 연결은 자산에서 설정합니다. 여기서는 연결된 기록만 표시합니다.',"title": "자동 접근 권한", "installHint": "설치 후 자산 또는 앱을 연결하면 주소와 포트가 자동 동기화됩니다. 대상이 없으면 전달을 거부합니다.", "applied": "적용됨", "pending": "동기화 대기", "search": "자산 또는 앱 검색", "target": "연결 대상", "select": "대상 선택", "bind": "이 게이트웨이로 연결", "unbind": "연결 해제", "empty": "연결된 대상이 없어 전달이 거부됩니다."},
+      assetManaged: '게이트웨이 연결은 자산에서 설정합니다. 여기서는 연결된 기록만 표시합니다.',"title": "자동 접근 권한", "installHint": "설치 후 자산 또는 앱을 연결하면 주소와 포트가 자동 동기화됩니다. 대상이 없으면 전달을 거부합니다.", "applied": "적용됨", "pending": "동기화 대기", "search": "자산 또는 앱 검색", "target": "연결 대상", "select": "대상 선택", "bind": "이 게이트웨이로 연결", "unbind": "연결 해제", "empty": "연결된 대상이 없어 전달이 거부됩니다.", "bindingCount": "승인된 대상 {count}개", "asset": "자산", "application": "앱"},
     actions: {
       installGatewayAgent: '설치',
       addGatewayAgent: 'Gateway agent 추가',
@@ -1852,9 +1853,27 @@ export default {
       },
       sections: {
         overview: '운영 개요',
-        services: '사용 가능한 서비스'
+        services: '사용 가능한 서비스',
+        currentRoutes: '현재 프록시 자산',
+        relayStatus: 'Relay 실시간 상태'
+      },
+      currentRoutesDescription: '자산 바인딩에서 현재 유효한 경로입니다.',
+      routeCount: '{count}개 경로',
+      noCurrentRoutes: '현재 이 게이트웨이를 통해 프록시되는 자산이 없습니다.',
+      relay: {
+        agentReported: 'Gateway Agent의 최근 heartbeat 보고입니다.',
+        transport: '전송 방식',
+        tcp: 'TCP',
+        connectionMode: '연결 모드',
+        perRequest: '요청마다 TCP 세션 생성',
+        notReported: 'Agent가 보고하지 않음',
+        activeSessions: '활성 세션',
+        acceptedSessions: '누적 수락',
+        rejectedSessions: '누적 거부',
+        idleTimeout: '유휴 시간 초과(초)'
       }
     },
+    history: { title: '최근 중계 세션', description: '이 게이트웨이에서 최근 완료된 중계 작업 기록입니다.', count: '{count}개 기록', empty: '중계 세션 기록이 없습니다.', noSummary: '결과 요약이 없습니다.', result: { success: '성공', failed: '실패', cancelled: '취소됨', timeout: '시간 초과' } },
     empty: {
       description: 'Gateway agent를 추가하거나, 기존의 Agent에 Gateway 캐릭터를 활성화한다.',
       title: '게이트웨이가 없습니다'
@@ -2182,6 +2201,7 @@ export default {
     }
   },
   settings: {
+    network: networkSettingsKoKR,
     ...(licensingLocaleMessages['ko-KR'] ?? {}),
     securityLabel: '시스템 설정 입구',
     deploymentTasks: {

@@ -9,6 +9,7 @@ import { monitoringTlsPtBR } from './monitoring-tls.locale'
 import { acmeAutomationPtBR } from './acme.locale'
 import { licensingLocaleMessages } from '@/edition/licensing-messages'
 import { certificateFormatDefaultsPtBR } from './certificate-format.locale'
+import { networkSettingsPtBR } from './network-settings.locale'
 import { notificationsEnglish } from './notifications.locale'
 import { reportsEnglish } from './reports.locale'
 export default {
@@ -1794,7 +1795,7 @@ export default {
     policy: {
       direct: 'Conexão direta', directShort: 'Direto', relayShort: 'Relay',
       bidirectional: 'Instalação, relatórios e gerenciamento usam o gateway selecionado.',
-      assetManaged: 'A conexão pelo gateway é configurada nos ativos. Aqui os registros são somente leitura.',"title": "Autorização automática", "installHint": "Vincule ativos ou aplicativos após a instalação. Endereços e portas são sincronizados automaticamente. Sem destinos, o encaminhamento é negado.", "applied": "Aplicado", "pending": "Sincronização pendente", "search": "Pesquisar ativos ou aplicativos", "target": "Destino da conexão", "select": "Selecione um destino", "bind": "Conectar por este gateway", "unbind": "Desvincular", "empty": "Nenhum destino vinculado. Encaminhamento negado."},
+      assetManaged: 'A conexão pelo gateway é configurada nos ativos. Aqui os registros são somente leitura.',"title": "Autorização automática", "installHint": "Vincule ativos ou aplicativos após a instalação. Endereços e portas são sincronizados automaticamente. Sem destinos, o encaminhamento é negado.", "applied": "Aplicado", "pending": "Sincronização pendente", "search": "Pesquisar ativos ou aplicativos", "target": "Destino da conexão", "select": "Selecione um destino", "bind": "Conectar por este gateway", "unbind": "Desvincular", "empty": "Nenhum destino vinculado. Encaminhamento negado.", "bindingCount": "{count} destinos autorizados", "asset": "Ativo", "application": "Aplicativo"},
     actions: {
       installGatewayAgent: 'Instalar',
       addGatewayAgent: 'Adicionar Gateway agent',
@@ -1852,9 +1853,27 @@ export default {
       },
       sections: {
         overview: 'Visão geral de execução',
-        services: 'Serviços disponíveis'
+        services: 'Serviços disponíveis',
+        currentRoutes: 'Ativos atualmente em proxy',
+        relayStatus: 'Status do relay em tempo real'
+      },
+      currentRoutesDescription: 'Rotas atualmente efetivas vindas dos vínculos de ativos.',
+      routeCount: '{count} rotas',
+      noCurrentRoutes: 'Nenhum ativo está em proxy por este gateway.',
+      relay: {
+        agentReported: 'Informado pelo Gateway Agent no heartbeat mais recente.',
+        transport: 'Transporte',
+        tcp: 'TCP',
+        connectionMode: 'Modo de conexão',
+        perRequest: 'Uma sessão TCP por solicitação',
+        notReported: 'Não informado pelo Agent',
+        activeSessions: 'Sessões ativas',
+        acceptedSessions: 'Total aceito',
+        rejectedSessions: 'Total rejeitado',
+        idleTimeout: 'Tempo limite de inatividade (segundos)'
       }
     },
+    history: { title: 'Sessões de relay recentes', description: 'Registros das tarefas de relay concluídas recentemente neste gateway.', count: '{count} registros', empty: 'Nenhum registro de sessão de relay.', noSummary: 'Nenhum resumo do resultado.', result: { success: 'Sucesso', failed: 'Falha', cancelled: 'Cancelada', timeout: 'Tempo esgotado' } },
     empty: {
       description: 'Adicione um Gateway agent ou ative a função Gateway em um Agent existente.',
       title: 'Nenhum gateway'
@@ -2182,6 +2201,7 @@ export default {
     }
   },
   settings: {
+    network: networkSettingsPtBR,
     ...(licensingLocaleMessages['pt-BR'] ?? {}),
     securityLabel: 'Entrada de configurações do sistema',
     deploymentTasks: {

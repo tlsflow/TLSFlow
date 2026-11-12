@@ -8,6 +8,7 @@ import { monitoringTlsEnUS } from './monitoring-tls.locale'
 import { acmeAutomationEnUS } from './acme.locale'
 import { licensingLocaleMessages } from '@/edition/licensing-messages'
 import { certificateFormatDefaultsEnUS } from './certificate-format.locale'
+import { networkSettingsEnUS } from './network-settings.locale'
 export default {
   credentials: credentialsEnUS,
   devices: devicesEnUS,
@@ -1902,7 +1903,7 @@ export default {
     policy: {
       direct: 'Direct connection', directShort: 'Direct', relayShort: 'Relay',
       bidirectional: 'Installation, Agent reporting and control-plane management use the selected gateway.',
-      assetManaged: 'Gateway routing is configured on assets. Related records are read-only here.',"title": "Automatic access policy", "installHint": "Bind assets or applications after installation. Addresses and ports sync automatically; no targets means no forwarding.", "applied": "Applied", "pending": "Pending sync", "search": "Search assets or applications", "target": "Connection target", "select": "Select a target", "bind": "Connect through this gateway", "unbind": "Unbind", "empty": "No targets bound. Forwarding is denied."},
+      assetManaged: 'Gateway routing is configured on assets. Related records are read-only here.',"title": "Automatic access policy", "installHint": "Bind assets or applications after installation. Addresses and ports sync automatically; no targets means no forwarding.", "applied": "Applied", "pending": "Pending sync", "search": "Search assets or applications", "target": "Connection target", "select": "Select a target", "bind": "Connect through this gateway", "unbind": "Unbind", "empty": "No targets bound. Forwarding is denied.", "bindingCount": "{count} authorized targets", "asset": "Asset", "application": "Application"},
     actions: {
       installGatewayAgent: 'Install',
       addGatewayAgent: 'Add gateway agent',
@@ -1960,9 +1961,27 @@ export default {
       },
       sections: {
         overview: 'Runtime overview',
-        services: 'Available services'
+        services: 'Available services',
+        currentRoutes: 'Current proxied assets',
+        relayStatus: 'Live relay status'
+      },
+      currentRoutesDescription: 'Currently effective routes from asset bindings.',
+      routeCount: '{count} routes',
+      noCurrentRoutes: 'No assets are currently proxied through this gateway.',
+      relay: {
+        agentReported: 'Reported by the Gateway Agent in its latest heartbeat.',
+        transport: 'Transport',
+        tcp: 'TCP',
+        connectionMode: 'Connection mode',
+        perRequest: 'TCP session per request',
+        notReported: 'Not reported by Agent',
+        activeSessions: 'Active sessions',
+        acceptedSessions: 'Accepted total',
+        rejectedSessions: 'Rejected total',
+        idleTimeout: 'Idle timeout (seconds)'
       }
     },
+    history: { title: 'Recent relay sessions', description: 'Recently completed relay task records for this gateway.', count: '{count} records', empty: 'No relay session records.', noSummary: 'No result summary.', result: { success: 'Succeeded', failed: 'Failed', cancelled: 'Cancelled', timeout: 'Timed out' } },
     empty: {
       description: 'Add a gateway agent, or enable the gateway role on an existing agent.',
       title: 'No gateways'
@@ -2338,6 +2357,7 @@ export default {
     }
   },
   settings: {
+    network: networkSettingsEnUS,
     ...(licensingLocaleMessages['en-US'] ?? {}),
     securityLabel: 'System settings',
     deploymentTasks: {

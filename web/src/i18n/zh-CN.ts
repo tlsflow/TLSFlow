@@ -8,6 +8,7 @@ import { monitoringTlsZhCN } from './monitoring-tls.locale'
 import { acmeAutomationZhCN } from './acme.locale'
 import { licensingLocaleMessages } from '@/edition/licensing-messages'
 import { certificateFormatDefaultsZhCN } from './certificate-format.locale'
+import { networkSettingsZhCN } from './network-settings.locale'
 export default {
   credentials: credentialsZhCN,
   devices: devicesZhCN,
@@ -1924,7 +1925,7 @@ export default {
     policy: {
       direct: '直连（不使用网关）', directShort: '直连', relayShort: '中转',
       bidirectional: '安装、Agent 上报和控制面管理访问均通过所选网关。',
-      assetManaged: '网关连接由资产配置，此处仅展示关联记录。',"title": "自动访问授权", "installHint": "安装后绑定需要通过网关连接的资产或应用，系统会自动同步地址和端口；未绑定时拒绝所有转发。", "applied": "已生效", "pending": "待同步", "search": "搜索资产或应用", "target": "连接目标", "select": "请选择目标", "bind": "通过此网关连接", "unbind": "解除绑定", "empty": "尚未绑定目标，当前不允许转发。"},
+      assetManaged: '网关连接由资产配置，此处仅展示关联记录。',"title": "自动访问授权", "installHint": "安装后绑定需要通过网关连接的资产或应用，系统会自动同步地址和端口；未绑定时拒绝所有转发。", "applied": "已生效", "pending": "待同步", "search": "搜索资产或应用", "target": "连接目标", "select": "请选择目标", "bind": "通过此网关连接", "unbind": "解除绑定", "empty": "尚未绑定目标，当前不允许转发。", "bindingCount": "{count} 个授权目标", "asset": "资产", "application": "应用"},
     actions: {
       installGatewayAgent: '安装',
       addGatewayAgent: '新增 Gateway Agent',
@@ -1982,9 +1983,27 @@ export default {
       },
       sections: {
         overview: '运行概览',
-        services: '可用服务'
+        services: '可用服务',
+        currentRoutes: '当前代理资产',
+        relayStatus: 'Relay 实时状态'
+      },
+      currentRoutesDescription: '来自资产绑定关系的当前有效路由。',
+      routeCount: '{count} 条路由',
+      noCurrentRoutes: '当前没有资产通过此网关代理。',
+      relay: {
+        agentReported: '以下数据由 Gateway Agent 最近一次心跳上报。',
+        transport: '传输协议',
+        tcp: 'TCP',
+        connectionMode: '连接模式',
+        perRequest: '按请求建立 TCP 会话',
+        notReported: 'Agent 尚未上报',
+        activeSessions: '当前会话',
+        acceptedSessions: '累计接受',
+        rejectedSessions: '累计拒绝',
+        idleTimeout: '空闲超时（秒）'
       }
     },
+    history: { title: '最近中转会话', description: '显示该网关最近完成的中转任务记录。', count: '{count} 条记录', empty: '暂无中转会话记录。', noSummary: '未提供结果摘要。', result: { success: '成功', failed: '失败', cancelled: '已取消', timeout: '超时' } },
     empty: {
       description: '新增 Gateway Agent，或在现有 Agent 上启用 Gateway 角色。',
       title: '暂无网关'
@@ -2360,6 +2379,7 @@ export default {
     }
   },
   settings: {
+    network: networkSettingsZhCN,
     ...(licensingLocaleMessages['zh-CN'] ?? {}),
     securityLabel: '系统设置入口',
     deploymentTasks: {

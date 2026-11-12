@@ -59,6 +59,13 @@ const cards: SettingsCard[] = [
     icon: 'M9 2h6v4H9V2ZM16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2m1 7 2 2 4-4',
   },
   {
+    titleKey: 'settings.network.title',
+    path: '/settings/network',
+    descriptionKey: 'settings.network.description',
+    permission: 'settings.read',
+    icon: 'M4 6h16M4 12h16M4 18h16M8 6v12M16 6v12',
+  },
+  {
     titleKey: 'settings.licensing.title',
     path: '/settings/licensing',
     descriptionKey: 'settings.licensing.description',
