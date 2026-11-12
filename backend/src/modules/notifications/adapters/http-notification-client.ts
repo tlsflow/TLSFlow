@@ -1,6 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
-import { lookup as dnsLookup } from 'node:dns';
+import { networkSettingsRegistry } from '../../../common/http/network-settings.js';
 import type { LookupFunction } from 'node:net';
 import { AppError } from '../../../common/errors/app-error.js';
 import { WebhookTargetPolicy } from '../security/webhook-target-policy.js';
@@ -51,7 +51,7 @@ export class HttpNotificationClient implements HttpNotificationClientPort {
     return new Promise((resolve, reject) => {
       const transport = url.protocol === 'https:' ? https : http;
       const lookup: LookupFunction = (hostname, options, callback) => {
-        dnsLookup(hostname, { all: false }, (error, address, family) => {
+          networkSettingsRegistry.lookup(hostname, { all: false }, (error, address, family) => {
           if (error) return callback(error, address, family);
           if (typeof address !== 'string') return callback(new Error('DNS 返回了非预期结果'), '', 4);
           try {

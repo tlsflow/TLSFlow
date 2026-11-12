@@ -1,4 +1,5 @@
 import { request as httpsRequest } from 'node:https';
+import { networkSettingsRegistry } from './network-settings.js';
 
 export interface OutboundHttpRequest {
   url: string;
@@ -47,6 +48,7 @@ export class NodeOutboundHttpClient implements OutboundHttpClient {
         path: `${url.pathname}${url.search}`,
         method: input.method,
         headers: input.headers,
+        lookup: networkSettingsRegistry.lookup,
         rejectUnauthorized: true,
       }, (response) => {
         response.on('data', (chunk: Buffer | string) => {

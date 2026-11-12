@@ -1,6 +1,6 @@
-import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { AppError } from '../../../common/errors/app-error.js';
+import { networkSettingsRegistry } from '../../../common/http/network-settings.js';
 
 const blockedHostnames = new Set(['localhost', 'localhost.localdomain', 'metadata.google.internal']);
 
@@ -83,7 +83,12 @@ function normalizeTrustedOrigins(values: string[]): Set<string> {
 }
 
 async function resolveHostAddresses(hostname: string): Promise<string[]> {
-  return (await lookup(hostname, { all: true, verbatim: true })).map((entry) => entry.address);
+  return await new Promise<string[]>((resolve, reject) => {
+    networkSettingsRegistry.lookup(hostname, { all: true, verbatim: true }, (error, addresses) => {
+      if (error) return reject(error);
+      resolve(Array.isArray(addresses) ? addresses.map((entry) => entry.address) : [addresses]);
+    });
+  });
 }
 
 function blocked(message: string): AppError {

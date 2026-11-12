@@ -1,6 +1,7 @@
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { checkServerIdentity, type PeerCertificate } from 'node:tls';
+import { networkSettingsRegistry } from '../../../common/http/network-settings.js';
 
 export interface CurlHttpClientRequest {
   url: string;
@@ -44,6 +45,7 @@ export class NodeCurlHttpClient implements CurlHttpClient {
         path: `${url.pathname}${url.search}`,
         method: request.method,
         headers: request.headers,
+        lookup: networkSettingsRegistry.lookup,
         ...(useHttps ? {
           rejectUnauthorized: request.tls?.verify !== false,
           ca: request.tls?.ca,

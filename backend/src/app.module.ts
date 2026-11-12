@@ -194,6 +194,12 @@ import {
   SystemUpdateService,
   type ReleaseManifestClient,
 } from './modules/system-update/index.js';
+import {
+  getSystemNetworkRouteContracts,
+  PgSystemNetworkSettingsRepository,
+  SystemNetworkSettingsController,
+  SystemNetworkSettingsService,
+} from './modules/system-network/index.js';
 import { PluginCaActionDispatcher } from './modules/internal-ca/providers/plugin-ca-action-dispatcher.js';
 import { CertificateLifecycleService } from './modules/internal-ca/application/certificate-lifecycle.service.js';
 
@@ -824,6 +830,9 @@ export function createApp(dependencies: AppDependencies = {}): App {
     ),
     security,
   ).register(app.router);
+  const systemNetworkSettings = new SystemNetworkSettingsService(new PgSystemNetworkSettingsRepository(appDb), security.audit);
+  app.setResource('systemNetworkSettings', systemNetworkSettings);
+  new SystemNetworkSettingsController(systemNetworkSettings, security).register(app.router);
   new HealthController(new HealthApplicationService(deploymentArchitecture, createTaskAwareHealthRepository(tasksService))).register(app.router);
 
   assetsService.setAgentsService(agentsService);
@@ -2149,6 +2158,7 @@ export function getRouteContracts(
     ...getHealthRouteContracts(),
     ...getSystemInitializationRouteContracts(),
     ...getSystemUpdateRouteContracts(),
+    ...getSystemNetworkRouteContracts(),
     ...getSecurityRouteContracts(),
     ...getDeploymentPlanRouteContracts(),
     ...getExecutionRouteContracts(),
