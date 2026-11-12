@@ -1,0 +1,10 @@
+{
+  "apiVersion": "gcac.credential-contract/v1",
+  "kind": "CloudAccountCredentialContract",
+  "credentialKind": "CLOUD_PROVIDER",
+  "providerKey": "cloud.qiniu",
+  "slots": [
+    { "name": "accessKey", "secretType": "api_token", "required": true, "exposure": "PUBLIC_IDENTIFIER", "purpose": "七牛云 API 公开 AccessKey" },
+    { "name": "secretKey", "secretType": "api_token", "required": true, "exposure": "PROTECTED", "purpose": "七牛云 QBox/Qiniu 签名密钥" }
+  ]
+}

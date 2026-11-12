@@ -1,0 +1,16 @@
+{
+  "statusCode": 200,
+  "body": {
+    "domains": [
+      {
+        "name": "cdn.example.com",
+        "cname": "cdn-example-com.qiniudns.com",
+        "type": "normal",
+        "protocol": "https",
+        "geoCover": "global",
+        "operatingState": "success"
+      }
+    ],
+    "marker": ""
+  }
+}

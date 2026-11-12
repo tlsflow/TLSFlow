@@ -1,0 +1,14 @@
+{
+  "protocol": "gcac.application-onboarding/v1",
+  "platformKey": "cloud.qiniu.cdn",
+  "displayNameKey": "plugin.cloud.qiniu.name",
+  "platformMetadata": { "capabilityVersion": "v1", "compatibilityKeys": ["plugin.cloud.qiniu.onboarding.compatibility"], "requiredInformationKeys": ["plugin.cloud.qiniu.onboarding.requiredCredential"] },
+  "supportStatus": "IN_REVIEW",
+  "deploymentMode": "DIRECT_WORKFLOW",
+  "deviceSelection": "NONE",
+  "forms": {},
+  "capabilities": { "connectionTest": "cloud.service.connection-test", "discovery": "cloud.service.discover", "workflowExecution": "certificate.deploy" },
+  "targetProjection": { "targetType": "cloud.qiniu.cdn.certificate", "displayFields": ["displayName", "frameworkType"], "identityFields": ["managedTargetId", "configFingerprint"], "selectableWhen": "selectable" },
+  "certificate": { "acceptedFormats": ["PEM"], "requiredArtifacts": ["leaf", "privateKey"], "defaultVersion": "LATEST_VALID" },
+  "commit": { "executionSource": "WORKFLOW", "inputContract": "certificate.deploy.v1" }
+}

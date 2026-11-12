@@ -1,0 +1,37 @@
+{
+  "provider": "cloud.qiniu",
+  "algorithm": "QINIU-HMAC-SHA1",
+  "source": "https://developer.qiniu.com/fusion/13363/fusion-api-domain-management",
+  "sourceDescription": "七牛官方 CDN 域名管理文档：api.qiniu.com 使用 Qiniu 请求内容签名，域名列表为 GET /domain",
+  "input": {
+    "service": "api",
+    "method": "GET",
+    "path": "/domain",
+    "query": { "marker": "", "limit": 100 },
+    "contentType": "application/json",
+    "timestamp": "20260913T010203Z"
+  },
+  "expected": {
+    "endpoint": "https://api.qiniu.com/domain?marker=&limit=100",
+    "resourceCollection": "domains",
+    "resourceType": "cdn.domain",
+    "authorizationPrefix": "Qiniu <AccessKey>:<URLSafeBase64(HMAC-SHA1)>"
+  },
+  "certificateCenter": {
+    "service": "fusion",
+    "method": "GET",
+    "path": "/sslcert",
+    "query": { "marker": "", "limit": 20 },
+    "expected": {
+      "endpoint": "https://fusion.qiniuapi.com/sslcert?marker=&limit=20",
+      "resourceCollection": "certs",
+      "resourceType": "ssl.certificate",
+      "authorizationPrefix": "QBox <AccessKey>:<URLSafeBase64(HMAC-SHA1)>"
+    }
+  },
+  "notes": [
+    "默认发现只读取 api.qiniu.com/domain，域名资源必须归一化为 cdn.domain 并带 cloud.qiniu.cdn.certificate 端点。",
+    "fusion.qiniuapi.com/sslcert 是独立的证书中心集合；只有显式请求时才归一化为 ssl.certificate，不能替代 CDN 域名发现。",
+    "QBox JSON 请求体不参与路径签名；签名结果由宿主 crypto.hmac 返回，AccessKey 由宿主 crypto.public-identifier 返回。"
+  ]
+}

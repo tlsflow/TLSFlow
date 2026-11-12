@@ -1,0 +1,13 @@
+{
+  "plugin.cloud.qiniu.name": "七牛云 CDN",
+  "plugin.cloud.qiniu.description": "七牛云 Fusion CDN 证书管理插件",
+  "plugin.cloud.qiniu.cloudService": "七牛云 CDN 服务",
+  "plugin.cloud.qiniu.credential": "七牛云账号凭据",
+  "plugin.cloud.qiniu.region": "区域",
+  "plugin.cloud.qiniu.accessKey": "AccessKey",
+  "plugin.cloud.qiniu.secretKey": "SecretKey",
+  "plugin.cloud.qiniu.onboarding.compatibility": "七牛云 Fusion CDN 域名服务",
+  "plugin.cloud.qiniu.onboarding.requiredCredential": "已保存的七牛云账号凭据",
+  "plugin.cloud.qiniu.resourceSection": "资源接入",
+  "plugin.cloud.qiniu.displayName": "资产名称"
+}

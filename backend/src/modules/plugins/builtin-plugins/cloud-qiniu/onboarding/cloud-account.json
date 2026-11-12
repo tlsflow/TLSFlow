@@ -1,0 +1,12 @@
+{
+  "protocol": "gcac.cloud-account-onboarding/v2",
+  "assetKind": "CLOUD_ACCOUNT",
+  "providerKey": "cloud.qiniu",
+  "display": { "nameKey": "plugin.cloud.qiniu.name", "descriptionKey": "plugin.cloud.qiniu.description", "logoResource": "logos/logo-square.svg" },
+  "platformMetadata": { "capabilityVersion": "v1", "compatibilityKeys": ["plugin.cloud.qiniu.onboarding.compatibility"], "requiredInformationKeys": ["plugin.cloud.qiniu.onboarding.requiredCredential"] },
+  "credentialContractResource": "credential-contracts/cloud-account.json",
+  "capabilities": { "connectionTest": "cloud.service.connection-test", "discover": "cloud.service.discover" },
+  "submit": { "target": "CLOUD_ACCOUNT_ASSET", "scopeSchema": "cloud.qiniu" },
+  "projection": { "apiVersion": "gcac.cloud-service/v1", "resourceMapping": "qiniu.cdn" },
+  "defaults": { "request": { "service": "api", "path": "/domain", "method": "GET", "query": { "marker": "", "limit": 100 }, "contentType": "application/json" } }
+}

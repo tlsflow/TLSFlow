@@ -1,0 +1,13 @@
+{
+  "plugin.cloud.qiniu.name": "Qiniu Cloud CDN",
+  "plugin.cloud.qiniu.description": "Qiniu Fusion CDN certificate management plugin",
+  "plugin.cloud.qiniu.cloudService": "Qiniu CDN service",
+  "plugin.cloud.qiniu.credential": "Qiniu Cloud credential",
+  "plugin.cloud.qiniu.region": "Region",
+  "plugin.cloud.qiniu.accessKey": "AccessKey",
+  "plugin.cloud.qiniu.secretKey": "SecretKey",
+  "plugin.cloud.qiniu.onboarding.compatibility": "Qiniu Fusion CDN domain service",
+  "plugin.cloud.qiniu.onboarding.requiredCredential": "Saved Qiniu Cloud credential",
+  "plugin.cloud.qiniu.resourceSection": "Resource onboarding",
+  "plugin.cloud.qiniu.displayName": "Asset name"
+}

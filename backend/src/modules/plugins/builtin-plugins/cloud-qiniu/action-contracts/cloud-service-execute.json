@@ -1,0 +1,27 @@
+{
+  "apiVersion": "gcac.plugin-action-contract/v1",
+  "actionId": "cloud.service.execute.v1",
+  "capability": "cloud.service.execute",
+  "actionContractVersion": "v1",
+  "inputSchema": {
+    "type": "object",
+    "required": ["target", "credential", "leafPem", "privateKeyPem"],
+    "properties": {
+      "target": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{1,252}$" },
+      "certificateName": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$" },
+      "credential": { "$ref": "#/definitions/qiniuCredential" },
+      "leafPem": { "type": "string", "minLength": 1, "maxLength": 1048576 },
+      "privateKeyPem": { "type": "string", "minLength": 1, "maxLength": 1048576 },
+      "orderedChainPem": { "type": "string", "maxLength": 1048576 },
+      "forceHttps": { "type": "boolean" },
+      "http2Enable": { "type": "boolean" }
+    },
+    "definitions": {
+      "qiniuCredential": { "type": "object", "required": ["secretRefs"], "properties": { "secretRefs": { "type": "object", "required": ["accessKey", "secretKey"], "properties": { "accessKey": { "type": "string", "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$" }, "secretKey": { "type": "string", "pattern": "^secret://[A-Za-z0-9._:/#-]{1,512}$" } }, "additionalProperties": false } }, "additionalProperties": false }
+    },
+    "additionalProperties": false
+  },
+  "outputSchema": { "type": "object", "required": ["provider", "operation", "status", "domainName", "certificateId", "certificateName", "verificationStatus"], "properties": { "provider": { "const": "cloud.qiniu" }, "operation": { "const": "certificate.deploy" }, "status": { "const": "ACCEPTED" }, "domainName": { "type": "string" }, "certificateId": { "type": "string" }, "certificateName": { "type": "string" }, "verificationStatus": { "enum": ["CONFIRMED", "UNKNOWN"] }, "requestId": { "type": "string" } }, "additionalProperties": false },
+  "writeEffect": true,
+  "hostPermissions": ["crypto.hmac", "crypto.public-identifier", "network.http"]
+}

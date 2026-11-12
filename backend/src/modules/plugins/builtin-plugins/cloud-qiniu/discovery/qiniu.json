@@ -1,0 +1,15 @@
+{
+  "apiVersion": "gcac.agent-discovery-mapping/v1",
+  "provider": "cloud.qiniu",
+  "productFamily": "cloud.qiniu.cdn",
+  "readOnly": true,
+  "standardObject": "CloudServiceResource",
+  "identityFields": ["resourceId", "resourceType", "region"],
+  "responseFields": {
+    "domains": "domains",
+    "certificates": "certs",
+    "resourceId": "name|domain|certid",
+    "resourceType": "cdn.domain|ssl.certificate",
+    "region": "region"
+  }
+}

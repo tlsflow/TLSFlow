@@ -1,0 +1,103 @@
+{
+  "apiVersion": "gcac.workflow/v1",
+  "kind": "CurlSshWorkflow",
+  "metadata": {
+    "name": "cloud-qiniu-connection-test",
+    "category": "cloud",
+    "version": "1.0.4",
+    "platforms": [
+      "cloud"
+    ],
+    "updateMethods": [
+      "curl"
+    ],
+    "maintainer": "GCAC"
+  },
+  "inputContract": {
+    "apiVersion": "gcac.deployment-input/v1",
+    "variables": {
+      "cloudServiceRef": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "required",
+        "source": {
+          "kind": "binding"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "required_binding"
+      },
+      "accessKeySecretRef": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "required",
+        "source": {
+          "kind": "binding"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "required_binding",
+        "sensitive": true
+      },
+      "secretKeySecretRef": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "required",
+        "source": {
+          "kind": "binding"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "required_binding",
+        "sensitive": true
+      },
+      "request": {
+        "type": "object",
+        "required": true,
+        "configurationMode": "required",
+        "source": {
+          "kind": "binding"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "required_binding"
+      },
+      "idempotencyKey": {
+        "type": "string",
+        "required": true,
+        "configurationMode": "runtime",
+        "source": {
+          "kind": "system",
+          "key": "execution.idempotencyKey"
+        },
+        "lifecycle": "pre_execution",
+        "bindingPolicy": "fixed"
+      }
+    },
+    "connections": {},
+    "credentials": {},
+    "artifacts": {}
+  },
+  "steps": [
+    {
+      "name": "executeConnectionTest",
+      "type": "plugin.action",
+      "stage": "prepare",
+      "pluginId": "cloud.qiniu",
+      "capability": "cloud.service.connection-test",
+      "actionId": "cloud.service.connection-test.v1",
+      "actionContractVersion": "v1",
+      "input": {
+        "cloudServiceRef": "{{variables.cloudServiceRef}}",
+        "credential": {
+          "secretRefs": {
+            "accessKey": "{{variables.accessKeySecretRef}}",
+            "secretKey": "{{variables.secretKeySecretRef}}"
+          }
+        },
+        "request": "{{variables.request}}"
+      },
+      "inputSchemaSha256": "sha256:1ca8e1538b7a6c2fdec037a73525a07e7e1a6604914ba90ec22effa8036ccbd2",
+      "outputSchemaSha256": "sha256:106fa17f48b84d780d8c6ae68c292a42a8f572ec08941346c62afbc17a4d2e66",
+      "timeoutSeconds": 30,
+      "writeEffect": false,
+      "idempotencyKeyRef": "{{variables.idempotencyKey}}"
+    }
+  ]
+}

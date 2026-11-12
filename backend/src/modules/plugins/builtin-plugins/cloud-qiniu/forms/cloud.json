@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "gcac.plugin-form/v1",
+  "mode": "BOTH",
+  "sections": [
+    {
+      "id": "resource",
+      "titleKey": "plugin.cloud.qiniu.resourceSection",
+      "fields": [
+        { "key": "displayName", "type": "text", "labelKey": "plugin.cloud.qiniu.displayName", "required": true, "validation": { "minLength": 1, "maxLength": 128 } },
+        { "key": "credentialId", "type": "credential_ref", "labelKey": "plugin.cloud.qiniu.credential", "required": true, "acceptedCredentialKinds": ["CLOUD_PROVIDER"], "purpose": "cloud-service-onboarding", "sensitive": true }
+      ]
+    }
+  ]
+}
