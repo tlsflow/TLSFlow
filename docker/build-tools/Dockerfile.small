@@ -66,7 +66,8 @@ ENV NODE_ENV=production \
     GCAC_POLICY_AUTHORITY_WORKING_DIRECTORY=/app \
     GCAC_POLICY_AUTHORITY_ARGS_JSON=[\"/app/dist/modules/agents/security/policy-authority-process.js\"] \
     GCAC_POLICY_AUTHORITY_PROCESS_ROLE=host \
-    GCAC_TOKEN_SECRET_FILE=/app/data/runtime/token-secret
+    GCAC_TOKEN_SECRET_FILE=/app/data/runtime/token-secret \
+    GCAC_RELEASE_CHANNEL_FILE=/app/data/runtime/update-channel
 
 COPY docker/build-tools/versions.json docker/build-tools/install-lego.sh /tmp/
 RUN apt-get update \

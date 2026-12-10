@@ -5,7 +5,7 @@ services:
   db:
     labels:
       com.gcac.deployment.architecture: standard
-    image: ${GCAC_DB_IMAGE:-tlsflow/tlsflow-db:postgres16}
+    image: ${GCAC_DB_IMAGE:-tlsflow/tlsflow-db:latest}
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-gcac}
       POSTGRES_USER: ${POSTGRES_USER:-gcac}
@@ -58,6 +58,8 @@ services:
     labels:
       com.gcac.deployment.architecture: standard
     image: tlsflow/tlsflow-web:${GCAC_RELEASE_VERSION:?GCAC_RELEASE_VERSION is required}
+    environment:
+      GCAC_PUBLIC_BASE_URL: ${GCAC_PUBLIC_BASE_URL:-}
     depends_on:
       backend:
         condition: service_started
