@@ -20,6 +20,7 @@
     "docs/项目规范",
     "docs/Readme",
     ".github/workflows/docs-pages.yml",
+    ".github/workflows/bot-event-forward.yml",
     ".dockerignore",
     "LICENSE",
     "version",
