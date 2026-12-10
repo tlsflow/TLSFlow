@@ -4,10 +4,8 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
-	"encoding/json"
 	"encoding/pem"
 	"encoding/xml"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -128,11 +126,6 @@ type windowsRuntimeFactSnapshot struct {
 	Services  []windowsRuntimeServiceFact `json:"services,omitempty"`
 }
 
-type windowsRuntimeFactWire struct {
-	Processes json.RawMessage `json:"processes"`
-	Services  json.RawMessage `json:"services"`
-}
-
 type windowsNginxParserState struct {
 	Sites    []windowsRuntimeSite
 	Warnings []windowsDiscoveryWarning
@@ -164,20 +157,10 @@ type windowsApacheContext struct {
 }
 
 func inspectWindowsRuntimeDiscovery(host windowsRuntimeDiscoveryHost) (windowsNginxDetail, windowsApacheDetail, windowsTomcatDetail, error) {
-	var wire windowsRuntimeFactWire
-	if err := host.runPowerShellJSON(windowsRuntimeFactScript, &wire); err != nil {
+	facts, err := host.collectRuntimeFacts()
+	if err != nil {
 		return windowsNginxDetail{}, windowsApacheDetail{}, windowsTomcatDetail{}, err
 	}
-
-	processes, err := parseWindowsRuntimeProcesses(wire.Processes)
-	if err != nil {
-		return windowsNginxDetail{}, windowsApacheDetail{}, windowsTomcatDetail{}, fmt.Errorf("解析 Windows 运行时进程事实失败: %w", err)
-	}
-	services, err := parseWindowsRuntimeServices(wire.Services)
-	if err != nil {
-		return windowsNginxDetail{}, windowsApacheDetail{}, windowsTomcatDetail{}, fmt.Errorf("解析 Windows 服务事实失败: %w", err)
-	}
-	facts := windowsRuntimeFactSnapshot{Processes: processes, Services: services}
 	attachWindowsApacheRegistryArgs(host, &facts)
 	nginx, apache, tomcat := discoverWindowsRuntimeFacts(facts)
 	return nginx, apache, tomcat, nil
@@ -396,36 +379,6 @@ func firstWindowsTomcatProcess(processes []windowsRuntimeProcessFact) *windowsRu
 		}
 	}
 	return fallback
-}
-
-func parseWindowsRuntimeProcesses(raw json.RawMessage) ([]windowsRuntimeProcessFact, error) {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil, nil
-	}
-	var many []windowsRuntimeProcessFact
-	if err := json.Unmarshal(raw, &many); err == nil {
-		return many, nil
-	}
-	var single windowsRuntimeProcessFact
-	if err := json.Unmarshal(raw, &single); err == nil && single.Name != "" {
-		return []windowsRuntimeProcessFact{single}, nil
-	}
-	return nil, errors.New("processes 不是数组或对象")
-}
-
-func parseWindowsRuntimeServices(raw json.RawMessage) ([]windowsRuntimeServiceFact, error) {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil, nil
-	}
-	var many []windowsRuntimeServiceFact
-	if err := json.Unmarshal(raw, &many); err == nil {
-		return many, nil
-	}
-	var single windowsRuntimeServiceFact
-	if err := json.Unmarshal(raw, &single); err == nil && single.Name != "" {
-		return []windowsRuntimeServiceFact{single}, nil
-	}
-	return nil, errors.New("services 不是数组或对象")
 }
 
 func firstWindowsRuntimeProcess(processes []windowsRuntimeProcessFact, names ...string) *windowsRuntimeProcessFact {
@@ -1745,69 +1698,3 @@ func detectWindowsTomcatVersion(tomcatPath string) string {
 	}
 	return match[1]
 }
-
-const windowsRuntimeFactScript = `
-$ErrorActionPreference = 'Stop'
-
-function Get-SafeCommandLine {
-  param([string]$Value)
-  if ([string]::IsNullOrWhiteSpace($Value)) { return $null }
-  $safe = $Value
-  $safe = [regex]::Replace($safe, '(?i)(keystorePass|certificateKeystorePassword|password|passwd|secret)(\s*=\s*|\s+)(?:"[^"]*"|\S+)', '$1=<redacted>')
-  return $safe
-}
-
-function Get-FileVersion {
-  param([string]$Path)
-  if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
-  try {
-    if (Test-Path -LiteralPath $Path -PathType Leaf) {
-      $version = (Get-Item -LiteralPath $Path -ErrorAction Stop).VersionInfo.ProductVersion
-      if (-not [string]::IsNullOrWhiteSpace([string]$version)) { return [string]$version }
-    }
-  } catch {}
-  return $null
-}
-
-$processes = @(
-  Get-CimInstance Win32_Process -ErrorAction Stop |
-    Where-Object { [regex]::IsMatch([string]$_.Name, '(?i)^(nginx|httpd|apache2|apache|java|tomcat|tomcat9|tomcat10|prunsrv)(\.exe)?$') } |
-    ForEach-Object {
-      [pscustomobject]@{
-        name = [string]$_.Name
-        executablePath = [string]$_.ExecutablePath
-        commandLine = Get-SafeCommandLine ([string]$_.CommandLine)
-        version = Get-FileVersion ([string]$_.ExecutablePath)
-      }
-    }
-)
-
-$services = @(
-  Get-CimInstance Win32_Service -ErrorAction Stop |
-    Where-Object {
-      [regex]::IsMatch(([string]$_.Name + ' ' + [string]$_.DisplayName + ' ' + [string]$_.PathName), '(?i)(nginx|apache|httpd|tomcat|prunsrv)')
-    } |
-    ForEach-Object {
-      $pathName = Get-SafeCommandLine ([string]$_.PathName)
-      $executablePath = $null
-      try {
-        $match = [regex]::Match($pathName, '^\s*"([^"]+)"')
-        if ($match.Success) { $executablePath = $match.Groups[1].Value }
-        elseif ($pathName -match '^\s*([^\s]+)') { $executablePath = $Matches[1] }
-      } catch {}
-      [pscustomobject]@{
-        name = [string]$_.Name
-        displayName = [string]$_.DisplayName
-        state = [string]$_.State
-        pathName = $pathName
-        executablePath = $executablePath
-        version = Get-FileVersion $executablePath
-      }
-    }
-)
-
-[pscustomobject]@{
-  processes = $processes
-  services = $services
-} | ConvertTo-Json -Depth 8 -Compress
-`

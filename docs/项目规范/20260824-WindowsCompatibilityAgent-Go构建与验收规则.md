@@ -2,7 +2,7 @@
 
 ## 适用范围
 
-本规则适用于 `agents/windows-compat-full-agent`。该产品线固定使用 Go 1.20.x，发布架构为 `windows/amd64`，支持 Windows Server 2008 R2 SP1、Windows Server 2012 和 Windows Server 2012 R2。PowerShell 仅负责安装、升级、卸载和 Windows Service 编排，不是 Agent Runtime。
+本规则适用于 `agents/windows-compat-full-agent`。该产品线固定使用 Go 1.20.x，发布架构为 `windows/amd64`，支持 Windows Server 2008 R2 SP1、Windows Server 2012 和 Windows Server 2012 R2。整个运行时、Web 发现、证书库采集与线上安装均由纯 Go 1.20 与 Win32 API 实现，不依赖 `.NET Framework` 或 PowerShell。
 
 ## 构建入口
 
@@ -57,7 +57,13 @@ Release Bundle 只从 `agents/windows-compat-full-agent/dist` 读取 Compatibili
 
 ## 安装和升级验收
 
-安装、升级、卸载脚本必须验证主 Agent 签名、复制四个 Go 产物、写入 `agent.config.json`、注册 `GCACWindowsCompatibilityAgent` 服务和管理端口 18932。安装后必须确认：
+线上默认使用 PowerShell 2.0+ 短引导命令（拉取 `compat.exe` 后立即交由纯 Go `install` 子命令完成安装）：
+
+```powershell
+iex (new-object net.webclient).DownloadString('<baseUrl>/agent-install/c?t=<token>')
+```
+
+安装器由 `GCAC.WindowsCompatibilityAgent.exe install` 直接完成：校验四个 Go 产物的 SHA-256、复制到安装目录、写入 `agent.config.json` 与 `service.install.json`、配置 `policy` 目录 ACL、开放管理端口 18932 防火墙并注册启动 `GCACWindowsCompatibilityAgent` 服务。安装后必须确认：
 
 1. 服务二进制路径指向 `GCAC.WindowsCompatibilityAgent.exe service run`；
 2. 安装根目录没有 `.config`、C# 产物或旧 `bin/Release` 文件；

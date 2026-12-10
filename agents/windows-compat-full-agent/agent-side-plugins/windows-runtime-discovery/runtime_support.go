@@ -7,7 +7,6 @@ import (
 
 const (
 	windowsSystem32Directory    = `C:\Windows\System32`
-	windowsPowerShellPath       = windowsSystem32Directory + `\WindowsPowerShell\v1.0\powershell.exe`
 	windowsDiscoveryScanTimeout = 30 * time.Second
 	fullWebDiscoveryScope       = "FULL_WEB_DISCOVERY"
 )

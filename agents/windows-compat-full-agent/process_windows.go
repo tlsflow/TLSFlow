@@ -2,27 +2,49 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"os/exec"
-	"strconv"
+	"encoding/binary"
 	"strings"
 	"syscall"
-	"time"
 	"unsafe"
 )
 
-const processQueryLimitedInformation = 0x1000
-
-const windowsProcessCommandLineBatchTimeout = 6 * time.Second
+const (
+	processQueryLimitedInformation = 0x1000
+	processQueryInformation        = 0x0400
+	processVMRead                  = 0x0010
+	processBasicInformationClass   = 0
+	pebProcessParametersOffset64   = 0x20
+	processParamsCommandLineOff64  = 0x70
+	maxWindowsCommandLineBytes     = 65534
+)
 
 var (
 	modKernel32Process        = syscall.NewLazyDLL("kernel32.dll")
 	procOpenProcess           = modKernel32Process.NewProc("OpenProcess")
 	procQueryFullProcessImage = modKernel32Process.NewProc("QueryFullProcessImageNameW")
+	procReadProcessMemory     = modKernel32Process.NewProc("ReadProcessMemory")
 	procCloseProcessHandle    = modKernel32Process.NewProc("CloseHandle")
+
+	modNtdllProcess               = syscall.NewLazyDLL("ntdll.dll")
+	procNtQueryInformationProcess = modNtdllProcess.NewProc("NtQueryInformationProcess")
 )
 
-// windowsProcessExecutablePath 只读取进程镜像路径，不执行进程命令行，避免把敏感参数带回控制面。
+type windowsProcessBasicInformation struct {
+	Reserved1       uintptr
+	PebBaseAddress  uintptr
+	Reserved2       [2]uintptr
+	UniqueProcessID uintptr
+	Reserved3       uintptr
+}
+
+type windowsUnicodeString struct {
+	Length        uint16
+	MaximumLength uint16
+	_             uint32
+	Buffer        uintptr
+}
+
+// windowsProcessExecutablePath reads only the executable image path via Win32 API.
 func windowsProcessExecutablePath(pid uint32) string {
 	handle, _, _ := procOpenProcess.Call(processQueryLimitedInformation, 0, uintptr(pid))
 	if handle == 0 {
@@ -38,17 +60,17 @@ func windowsProcessExecutablePath(pid uint32) string {
 	return syscall.UTF16ToString(buffer[:size])
 }
 
-// collectWindowsProcessCommandLines 一次性读取已由监听端口匹配出的进程命令行。
-// 只把 PID 作为参数传给固定的 CIM 查询；命令行仅在 Agent 本地用于定位配置，
-// 不进入事实快照，避免泄漏密码、Token 或私钥参数，也避免逐进程启动 WMI。
+// collectWindowsProcessCommandLines reads command lines for matched listening PIDs
+// directly via native Win32/NT APIs (NtQueryInformationProcess + ReadProcessMemory),
+// without invoking PowerShell, WMI, or .NET.
 func collectWindowsProcessCommandLines(ctx context.Context, pids []uint32) (map[uint32]string, map[string]any) {
 	result := make(map[uint32]string)
 	diagnostic := map[string]any{
-		"command":        "powershell Get-CimInstance Win32_Process",
+		"command":        "win32 NtQueryInformationProcess+ReadProcessMemory",
 		"source":         "windows-process-command-line",
 		"success":        true,
 		"exitCode":       0,
-		"outputLanguage": "unknown",
+		"outputLanguage": "native",
 		"requestedCount": 0,
 		"parsedCount":    0,
 	}
@@ -72,83 +94,80 @@ func collectWindowsProcessCommandLines(ctx context.Context, pids []uint32) (map[
 		return result, diagnostic
 	}
 
-	clauses := make([]string, 0, len(uniquePIDs))
 	for _, pid := range uniquePIDs {
-		clauses = append(clauses, "ProcessId="+strconv.FormatUint(uint64(pid), 10))
+		if ctx != nil && ctx.Err() != nil {
+			diagnostic["success"] = false
+			diagnostic["error"] = ctx.Err().Error()
+			break
+		}
+		if commandLine := windowsProcessCommandLine(pid); commandLine != "" {
+			result[pid] = commandLine
+		}
 	}
-	filter := strings.Join(clauses, " OR ")
-	script := "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $records=@(Get-CimInstance -ClassName Win32_Process -Filter " + strconv.Quote(filter) + " | Select-Object ProcessId,CommandLine); if ($records.Count -eq 0) { '[]' } else { $records | ConvertTo-Json -Compress }"
-	queryCtx, cancel := context.WithTimeout(ctx, windowsProcessCommandLineBatchTimeout)
-	defer cancel()
-	command := exec.CommandContext(queryCtx, windowsPowerShellPath, "-NoProfile", "-NonInteractive", "-Command", script)
-	command.Dir = windowsSystem32Directory
-	command.Env = fixedWindowsEnvironment()
-	output, err := command.Output()
-	diagnostic = windowsCommandDiagnostic(stringFromMap(diagnostic, "command"), output, err)
-	diagnostic["source"] = "windows-process-command-line"
-	diagnostic["requestedCount"] = len(uniquePIDs)
-	if err != nil {
-		return result, diagnostic
-	}
-
-	result = parseWindowsProcessCommandLineRecords(output, seen)
 	diagnostic["parsedCount"] = len(result)
 	return result, diagnostic
 }
 
-func parseWindowsProcessCommandLineRecords(output []byte, requested map[uint32]struct{}) map[uint32]string {
-	result := make(map[uint32]string)
-	for _, record := range parseWindowsJSONRecords(output) {
-		pid := uint32(intFromMap(record, "ProcessId"))
-		if pid == 0 {
-			pid = uint32(intFromMap(record, "processId"))
-		}
-		commandLine := stringFromMap(record, "CommandLine")
-		if commandLine == "" {
-			commandLine = stringFromMap(record, "commandLine")
-		}
-		if pid == 0 || commandLine == "" {
-			continue
-		}
-		if _, allowed := requested[pid]; !allowed {
-			continue
-		}
-		result[pid] = commandLine
+func windowsProcessCommandLine(pid uint32) string {
+	handle, _, _ := procOpenProcess.Call(processQueryInformation|processVMRead, 0, uintptr(pid))
+	if handle == 0 {
+		return ""
 	}
-	return result
+	defer procCloseProcessHandle.Call(handle)
+
+	var pbi windowsProcessBasicInformation
+	var returned uint32
+	status, _, _ := procNtQueryInformationProcess.Call(
+		handle,
+		processBasicInformationClass,
+		uintptr(unsafe.Pointer(&pbi)),
+		unsafe.Sizeof(pbi),
+		uintptr(unsafe.Pointer(&returned)),
+	)
+	if status != 0 || pbi.PebBaseAddress == 0 {
+		return ""
+	}
+
+	var paramsPtrBuf [8]byte
+	if !readRemoteProcessMemory(handle, pbi.PebBaseAddress+pebProcessParametersOffset64, paramsPtrBuf[:]) {
+		return ""
+	}
+	paramsPtr := uintptr(binary.LittleEndian.Uint64(paramsPtrBuf[:]))
+	if paramsPtr == 0 {
+		return ""
+	}
+
+	var cmdStr windowsUnicodeString
+	cmdBytes := unsafe.Slice((*byte)(unsafe.Pointer(&cmdStr)), unsafe.Sizeof(cmdStr))
+	if !readRemoteProcessMemory(handle, paramsPtr+processParamsCommandLineOff64, cmdBytes) {
+		return ""
+	}
+	if cmdStr.Length == 0 || cmdStr.Length > maxWindowsCommandLineBytes || cmdStr.Length%2 != 0 || cmdStr.Buffer == 0 {
+		return ""
+	}
+
+	raw := make([]byte, cmdStr.Length)
+	if !readRemoteProcessMemory(handle, cmdStr.Buffer, raw) {
+		return ""
+	}
+	u16 := make([]uint16, len(raw)/2)
+	for i := range u16 {
+		u16[i] = binary.LittleEndian.Uint16(raw[i*2 : i*2+2])
+	}
+	return strings.TrimSpace(syscall.UTF16ToString(u16))
 }
 
-// windowsCommandDiagnostic 和 JSON 记录解析是进程采集的通用辅助函数。它们不含
-// 框架、站点或证书推断语义，保留在进程模块避免重新引入旧 Web 扫描链。
-func windowsCommandDiagnostic(commandName string, output []byte, err error) map[string]any {
-	diagnostic := map[string]any{
-		"command":        commandName,
-		"success":        err == nil,
-		"exitCode":       0,
-		"outputLanguage": "unknown",
+func readRemoteProcessMemory(handle uintptr, address uintptr, buffer []byte) bool {
+	if len(buffer) == 0 {
+		return false
 	}
-	if err == nil {
-		return diagnostic
-	}
-	diagnostic["exitCode"] = 1
-	diagnostic["error"] = err.Error()
-	if exitError, ok := err.(*exec.ExitError); ok {
-		diagnostic["exitCode"] = exitError.ExitCode()
-	}
-	return diagnostic
-}
-
-func parseWindowsJSONRecords(output []byte) []map[string]any {
-	if len(output) == 0 {
-		return []map[string]any{}
-	}
-	var many []map[string]any
-	if err := json.Unmarshal(output, &many); err == nil {
-		return many
-	}
-	var single map[string]any
-	if err := json.Unmarshal(output, &single); err == nil && len(single) > 0 {
-		return []map[string]any{single}
-	}
-	return []map[string]any{}
+	var bytesRead uintptr
+	ok, _, _ := procReadProcessMemory.Call(
+		handle,
+		address,
+		uintptr(unsafe.Pointer(&buffer[0])),
+		uintptr(len(buffer)),
+		uintptr(unsafe.Pointer(&bytesRead)),
+	)
+	return ok != 0 && int(bytesRead) == len(buffer)
 }

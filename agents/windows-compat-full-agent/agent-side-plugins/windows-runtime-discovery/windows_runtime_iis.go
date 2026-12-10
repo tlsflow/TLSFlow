@@ -2,24 +2,22 @@ package main
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 )
 
-// windowsIISRuntimeDetail 只承载 ServerManager 返回的实际 IIS 站点和 Binding。
-// IIS 的证书绑定必须从 Binding.CertificateHash 解析，不能按监听端口猜测。
+// windowsIISRuntimeDetail holds authoritative IIS sites and HTTP.sys SSL bindings
+// parsed directly from applicationHost.config + httpapi.dll + crypt32.dll
+// using pure Go and native Win32 APIs.
 type windowsIISRuntimeDetail struct {
 	Installed  bool
 	Version    string
 	ConfigPath string
 	Sites      []windowsRuntimeSite
 	Warnings   []windowsDiscoveryWarning
-}
-
-type windowsIISRuntimeWire struct {
-	Installed     bool            `json:"installed"`
-	VersionString string          `json:"versionString,omitempty"`
-	Sites         json.RawMessage `json:"sites,omitempty"`
 }
 
 type windowsIISRuntimeSiteWire struct {
@@ -50,28 +48,237 @@ type windowsIISRuntimeCertificate struct {
 	NotAfter          string `json:"notAfter,omitempty"`
 }
 
+type iisApplicationHostXML struct {
+	SystemApplicationHost struct {
+		Sites struct {
+			Site []iisSiteXML `xml:"site"`
+		} `xml:"sites"`
+	} `xml:"system.applicationHost"`
+}
+
+type iisSiteXML struct {
+	Name         string              `xml:"name,attr"`
+	ID           int64               `xml:"id,attr"`
+	Applications []iisApplicationXML `xml:"application"`
+	Bindings     struct {
+		Binding []iisBindingXML `xml:"binding"`
+	} `xml:"bindings"`
+}
+
+type iisApplicationXML struct {
+	Path               string                   `xml:"path,attr"`
+	VirtualDirectories []iisVirtualDirectoryXML `xml:"virtualDirectory"`
+}
+
+type iisVirtualDirectoryXML struct {
+	Path         string `xml:"path,attr"`
+	PhysicalPath string `xml:"physicalPath,attr"`
+}
+
+type iisBindingXML struct {
+	Protocol             string `xml:"protocol,attr"`
+	BindingInformation   string `xml:"bindingInformation,attr"`
+	CertificateHash      string `xml:"certificateHash,attr"`
+	CertificateStoreName string `xml:"certificateStoreName,attr"`
+}
+
 func inspectWindowsIISRuntime(host windowsRuntimeDiscoveryHost) (windowsIISRuntimeDetail, error) {
-	var wire windowsIISRuntimeWire
-	if err := host.runPowerShellJSON(windowsIISRuntimeInspectScript, &wire); err != nil {
-		return windowsIISRuntimeDetail{}, err
+	return host.inspectIISRuntime()
+}
+
+// parseIISApplicationHostConfig parses IIS sites and bindings from
+// applicationHost.config and resolves HTTPS bindings strictly against
+// authoritative HTTP.sys SSL bindings (or explicit binding certificateHash)
+// plus LocalMachine certificate store lookup.
+func parseIISApplicationHostConfig(
+	xmlData []byte,
+	configPath string,
+	sslBindings []windowsHTTPSSSLBinding,
+	lookupCert func(storeName string, thumbprint string) *windowsIISRuntimeCertificate,
+) ([]windowsRuntimeSite, error) {
+	var doc iisApplicationHostXML
+	if err := xml.Unmarshal(xmlData, &doc); err != nil {
+		return nil, fmt.Errorf("解析 IIS applicationHost.config XML 失败: %w", err)
 	}
 
-	detail := windowsIISRuntimeDetail{
-		Installed:  wire.Installed,
-		Version:    strings.TrimSpace(wire.VersionString),
-		ConfigPath: windowsSystem32Directory + `\inetsrv\config\applicationHost.config`,
-		Sites:      []windowsRuntimeSite{},
-		Warnings:   []windowsDiscoveryWarning{},
+	sites := make([]windowsRuntimeSite, 0, len(doc.SystemApplicationHost.Sites.Site))
+	for _, rawSite := range doc.SystemApplicationHost.Sites.Site {
+		name := strings.TrimSpace(rawSite.Name)
+		if name == "" {
+			continue
+		}
+		site := windowsRuntimeSite{
+			ID:          fmt.Sprintf("iis:%d", rawSite.ID),
+			Name:        name,
+			SitePath:    resolveIISRootPhysicalPath(rawSite.Applications),
+			ConfigFiles: []string{configPath},
+			Listen:      []windowsRuntimeListener{},
+		}
+		for _, rawBinding := range rawSite.Bindings.Binding {
+			protocol := strings.ToUpper(strings.TrimSpace(rawBinding.Protocol))
+			if protocol != "HTTP" && protocol != "HTTPS" {
+				continue
+			}
+			ipAddress, port, hostHeader := parseIISBindingInformation(rawBinding.BindingInformation)
+			if port <= 0 || port > 65535 {
+				continue
+			}
+			listener := windowsRuntimeListener{
+				Address:            ipAddress,
+				Port:               port,
+				Protocol:           protocol,
+				HostHeader:         hostHeader,
+				BindingInformation: strings.TrimSpace(rawBinding.BindingInformation),
+			}
+			if protocol == "HTTPS" {
+				thumbprint := normalizeWindowsIISCertificateThumbprint(rawBinding.CertificateHash)
+				storeName := strings.TrimSpace(rawBinding.CertificateStoreName)
+				if matched, ok := matchHTTPSysSSLBinding(sslBindings, ipAddress, port, hostHeader); ok {
+					if thumbprint == "" {
+						thumbprint = normalizeWindowsIISCertificateThumbprint(matched.Thumbprint)
+					}
+					if storeName == "" {
+						storeName = strings.TrimSpace(matched.StoreName)
+					}
+				}
+				if storeName == "" {
+					storeName = "My"
+				}
+				listener.CertificateThumbprint = thumbprint
+				listener.CertificateStoreName = storeName
+				listener.CertificateStoreLocation = "LocalMachine"
+				if thumbprint != "" && lookupCert != nil {
+					if cert := lookupCert(storeName, thumbprint); cert != nil {
+						listener.Certificate = certificateSummaryFromIIS(cert)
+					}
+				}
+			}
+			site.Listen = append(site.Listen, listener)
+			if hostHeader != "" {
+				site.ServerNames = append(site.ServerNames, hostHeader)
+			}
+		}
+		site.ServerNames = uniqueWindowsStrings(site.ServerNames)
+		sites = append(sites, site)
 	}
-	if !detail.Installed {
-		return detail, nil
+	return sites, nil
+}
+
+func resolveIISRootPhysicalPath(apps []iisApplicationXML) string {
+	for _, app := range apps {
+		if strings.TrimSpace(app.Path) != "/" {
+			continue
+		}
+		for _, vdir := range app.VirtualDirectories {
+			if strings.TrimSpace(vdir.Path) == "/" {
+				return expandIISPathEnvVars(strings.TrimSpace(vdir.PhysicalPath))
+			}
+		}
 	}
-	sites, err := parseWindowsIISRuntimeSites(wire.Sites, detail.ConfigPath)
+	return ""
+}
+
+func expandIISPathEnvVars(value string) string {
+	if value == "" || !strings.Contains(value, "%") {
+		return value
+	}
+	for _, key := range []string{"SystemDrive", "SystemRoot", "WinDir"} {
+		token := "%" + key + "%"
+		if strings.Contains(strings.ToLower(value), strings.ToLower(token)) {
+			envVal := strings.TrimSpace(os.Getenv(key))
+			if envVal == "" && key == "SystemDrive" {
+				envVal = "C:"
+			}
+			if envVal != "" {
+				value = replaceCaseInsensitive(value, token, envVal)
+			}
+		}
+	}
+	return value
+}
+
+func replaceCaseInsensitive(input string, target string, replacement string) string {
+	lowerInput := strings.ToLower(input)
+	lowerTarget := strings.ToLower(target)
+	idx := strings.Index(lowerInput, lowerTarget)
+	if idx < 0 {
+		return input
+	}
+	return input[:idx] + replacement + input[idx+len(target):]
+}
+
+// parseIISBindingInformation splits IIS bindingInformation ("ip:port:host",
+// supporting IPv6 bracket notation like "[::]:443:example.com").
+func parseIISBindingInformation(value string) (string, int, string) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return "", 0, ""
+	}
+	var ipPart, rest string
+	if strings.HasPrefix(trimmed, "[") {
+		closeIdx := strings.Index(trimmed, "]")
+		if closeIdx < 0 || closeIdx+1 >= len(trimmed) || trimmed[closeIdx+1] != ':' {
+			return "", 0, ""
+		}
+		ipPart = trimmed[:closeIdx+1]
+		rest = trimmed[closeIdx+2:]
+	} else {
+		firstColon := strings.Index(trimmed, ":")
+		if firstColon < 0 {
+			return "", 0, ""
+		}
+		ipPart = trimmed[:firstColon]
+		rest = trimmed[firstColon+1:]
+	}
+	secondColon := strings.Index(rest, ":")
+	var portPart, hostPart string
+	if secondColon < 0 {
+		portPart = rest
+	} else {
+		portPart = rest[:secondColon]
+		hostPart = rest[secondColon+1:]
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(portPart))
 	if err != nil {
-		return windowsIISRuntimeDetail{}, err
+		return strings.TrimSpace(ipPart), 0, strings.TrimSpace(hostPart)
 	}
-	detail.Sites = sites
-	return detail, nil
+	return strings.TrimSpace(ipPart), port, strings.TrimSpace(hostPart)
+}
+
+func matchHTTPSysSSLBinding(bindings []windowsHTTPSSSLBinding, ipAddress string, port int, hostHeader string) (windowsHTTPSSSLBinding, bool) {
+	if len(bindings) == 0 || port <= 0 {
+		return windowsHTTPSSSLBinding{}, false
+	}
+	hostLower := strings.ToLower(strings.TrimSpace(hostHeader))
+	if hostLower != "" {
+		for _, candidate := range bindings {
+			if candidate.Port == port && candidate.HostHeader != "" && strings.ToLower(strings.TrimSpace(candidate.HostHeader)) == hostLower {
+				return candidate, true
+			}
+		}
+	}
+	normalizedIP := normalizeHTTPSysIPAddress(ipAddress)
+	for _, candidate := range bindings {
+		if candidate.Port == port && candidate.HostHeader == "" && normalizeHTTPSysIPAddress(candidate.IPAddress) == normalizedIP {
+			return candidate, true
+		}
+	}
+	if normalizedIP != "0.0.0.0" {
+		for _, candidate := range bindings {
+			if candidate.Port == port && candidate.HostHeader == "" && normalizeHTTPSysIPAddress(candidate.IPAddress) == "0.0.0.0" {
+				return candidate, true
+			}
+		}
+	}
+	return windowsHTTPSSSLBinding{}, false
+}
+
+func normalizeHTTPSysIPAddress(ip string) string {
+	trimmed := strings.TrimSpace(ip)
+	if trimmed == "" || trimmed == "*" || trimmed == "0.0.0.0" {
+		return "0.0.0.0"
+	}
+	return strings.ToLower(trimmed)
 }
 
 func parseWindowsIISRuntimeSites(raw json.RawMessage, configPath string) ([]windowsRuntimeSite, error) {
@@ -205,111 +412,3 @@ func normalizeWindowsIISFingerprint(value string) string {
 	}
 	return compact
 }
-
-// 该脚本来自插件化之前的成熟实现。ServerManager 读取的是 IIS 实际生效的
-// Binding，而 Convert-CertSummary 只按该 Binding 的 hash 精确查证书库。
-const windowsIISRuntimeInspectScript = `
-$ErrorActionPreference = 'Stop'
-$inetStpPath = 'HKLM:\SOFTWARE\Microsoft\InetStp'
-if (-not (Test-Path -LiteralPath $inetStpPath)) {
-  [pscustomobject]@{ installed = $false; versionString = $null; sites = @() } | ConvertTo-Json -Depth 8 -Compress
-  exit 0
-}
-$versionString = $null
-try {
-  $inet = Get-ItemProperty -Path $inetStpPath -ErrorAction Stop
-  if ($null -ne $inet.VersionString) { $versionString = [string]$inet.VersionString }
-} catch {}
-
-$assemblyPath = Join-Path $env:WinDir 'System32\inetsrv\Microsoft.Web.Administration.dll'
-if (Test-Path -LiteralPath $assemblyPath) {
-  Add-Type -Path $assemblyPath -ErrorAction Stop
-} else {
-  Add-Type -AssemblyName 'Microsoft.Web.Administration' -ErrorAction Stop
-}
-
-function Convert-CertSummary {
-  param(
-    [string]$StoreName,
-    [object]$CertificateHash
-  )
-  if ($null -eq $CertificateHash) { return $null }
-  $thumbprint = if ($CertificateHash -is [byte[]]) {
-    ([System.BitConverter]::ToString($CertificateHash)).Replace('-', '')
-  } else {
-    ([string]$CertificateHash).Replace(' ', '').Replace(':', '').ToUpperInvariant()
-  }
-  if ([string]::IsNullOrWhiteSpace($thumbprint)) { return $null }
-  $resolvedStoreName = if ([string]::IsNullOrWhiteSpace($StoreName)) { 'My' } else { $StoreName }
-  $certificate = $null
-  try {
-    $certificatePath = Join-Path -Path (Join-Path -Path 'Cert:\LocalMachine' -ChildPath $resolvedStoreName) -ChildPath $thumbprint
-    $certificate = Get-Item -LiteralPath $certificatePath -ErrorAction Stop
-  } catch {}
-  $fingerprintSha256 = $null
-  if ($null -ne $certificate) {
-    try {
-      $sha256 = [System.Security.Cryptography.SHA256]::Create()
-      try {
-        $fingerprintSha256 = ([System.BitConverter]::ToString($sha256.ComputeHash($certificate.RawData))).Replace('-', '').ToLowerInvariant()
-      } finally {
-        $sha256.Dispose()
-      }
-    } catch {}
-  }
-  [pscustomobject]@{
-    thumbprint = $thumbprint
-    fingerprintSha256 = $fingerprintSha256
-    storeName = $resolvedStoreName
-    subject = if ($null -ne $certificate) { [string]$certificate.Subject } else { $null }
-    issuer = if ($null -ne $certificate) { [string]$certificate.Issuer } else { $null }
-    notBefore = if ($null -ne $certificate) { $certificate.NotBefore.ToString('o') } else { $null }
-    notAfter = if ($null -ne $certificate) { $certificate.NotAfter.ToString('o') } else { $null }
-  }
-}
-
-$serverManager = New-Object Microsoft.Web.Administration.ServerManager
-try {
-  $sites = foreach ($site in $serverManager.Sites) {
-    $bindings = foreach ($binding in $site.Bindings) {
-      $bindingInformation = [string]$binding.BindingInformation
-      $parts = $bindingInformation.Split(':', 3)
-      $ipAddress = if ($parts.Length -ge 1) { [string]$parts[0] } else { $null }
-      $port = if ($parts.Length -ge 2 -and $parts[1] -match '^\d+$') { [int]$parts[1] } else { $null }
-      $hostHeader = if ($parts.Length -ge 3) { [string]$parts[2] } else { $null }
-      $cert = if ([string]$binding.Protocol -eq 'https') { Convert-CertSummary -StoreName ([string]$binding.CertificateStoreName) -CertificateHash $binding.CertificateHash } else { $null }
-      [pscustomobject]@{
-        protocol = [string]$binding.Protocol
-        bindingInformation = $bindingInformation
-        ipAddress = $ipAddress
-        port = $port
-        hostHeader = $hostHeader
-        certificateStoreName = if ($null -ne $cert) { [string]$cert.storeName } else { [string]$binding.CertificateStoreName }
-        certificateThumbprint = if ($null -ne $cert) { [string]$cert.thumbprint } else { $null }
-        certificate = $cert
-      }
-    }
-    $physicalPath = $null
-    try {
-      $rootApp = $site.Applications['/']
-      if ($null -ne $rootApp) {
-        $rootVdir = $rootApp.VirtualDirectories['/']
-        if ($null -ne $rootVdir) { $physicalPath = [string]$rootVdir.PhysicalPath }
-      }
-    } catch {}
-    [pscustomobject]@{
-      id = [int64]$site.Id
-      name = [string]$site.Name
-      physicalPath = $physicalPath
-      bindings = @($bindings)
-    }
-  }
-  [pscustomobject]@{
-    installed = $true
-    versionString = $versionString
-    sites = @($sites)
-  } | ConvertTo-Json -Depth 10 -Compress
-} finally {
-  if ($null -ne $serverManager) { $serverManager.Dispose() }
-}
-`

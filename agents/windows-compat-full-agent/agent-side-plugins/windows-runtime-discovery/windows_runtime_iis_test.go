@@ -80,3 +80,68 @@ func TestMatureIISInventoryProducesOneConfiguredCertificate(t *testing.T) {
 		t.Fatalf("IIS 证书库存不应由端口或默认站点推断: %#v", certificates[0])
 	}
 }
+
+func TestParseIISApplicationHostConfigMatchesHTTPSysAndSNIBindings(t *testing.T) {
+	xmlConfig := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+  <system.applicationHost>
+    <sites>
+      <site name="Default Web Site" id="1">
+        <application path="/">
+          <virtualDirectory path="/" physicalPath="C:\inetpub\wwwroot" />
+        </application>
+        <bindings>
+          <binding protocol="http" bindingInformation="*:80:" />
+          <binding protocol="https" bindingInformation="*:443:legacy.example.test" />
+          <binding protocol="https" bindingInformation="10.0.0.8:8443:sni.example.test" />
+        </bindings>
+      </site>
+    </sites>
+  </system.applicationHost>
+</configuration>`)
+
+	sslBindings := []windowsHTTPSSSLBinding{
+		{IPAddress: "0.0.0.0", Port: 443, Thumbprint: "00112233445566778899AABBCCDDEEFF00112233", StoreName: "My"},
+		{IPAddress: "0.0.0.0", Port: 8443, HostHeader: "sni.example.test", Thumbprint: "FFEEDDCCBBAA99887766554433221100FFEEDDCC", StoreName: "WebHosting"},
+	}
+	lookupCert := func(storeName, thumbprint string) *windowsIISRuntimeCertificate {
+		if storeName == "My" && thumbprint == "00112233445566778899AABBCCDDEEFF00112233" {
+			return &windowsIISRuntimeCertificate{
+				Thumbprint:        thumbprint,
+				FingerprintSHA256: "1111111111111111111111111111111111111111111111111111111111111111",
+				StoreName:         storeName,
+				Subject:           "CN=legacy.example.test",
+				Issuer:            "CN=GCAC Test CA",
+			}
+		}
+		if storeName == "WebHosting" && thumbprint == "FFEEDDCCBBAA99887766554433221100FFEEDDCC" {
+			return &windowsIISRuntimeCertificate{
+				Thumbprint:        thumbprint,
+				FingerprintSHA256: "2222222222222222222222222222222222222222222222222222222222222222",
+				StoreName:         storeName,
+				Subject:           "CN=sni.example.test",
+				Issuer:            "CN=GCAC Test CA",
+			}
+		}
+		return nil
+	}
+
+	sites, err := parseIISApplicationHostConfig(xmlConfig, `C:\Windows\System32\inetsrv\config\applicationHost.config`, sslBindings, lookupCert)
+	if err != nil {
+		t.Fatalf("parseIISApplicationHostConfig failed: %v", err)
+	}
+	if len(sites) != 1 || len(sites[0].Listen) != 3 {
+		t.Fatalf("unexpected parsed IIS sites: %#v", sites)
+	}
+	if sites[0].SitePath != `C:\inetpub\wwwroot` {
+		t.Fatalf("unexpected physical path: %q", sites[0].SitePath)
+	}
+	legacy := sites[0].Listen[1]
+	if legacy.CertificateThumbprint != "00112233445566778899AABBCCDDEEFF00112233" || legacy.CertificateStoreName != "My" || legacy.Certificate == nil || legacy.Certificate.FingerprintSHA256 != "1111111111111111111111111111111111111111111111111111111111111111" {
+		t.Fatalf("legacy IP:Port binding mismatch: %#v", legacy)
+	}
+	sni := sites[0].Listen[2]
+	if sni.CertificateThumbprint != "FFEEDDCCBBAA99887766554433221100FFEEDDCC" || sni.CertificateStoreName != "WebHosting" || sni.Certificate == nil || sni.Certificate.FingerprintSHA256 != "2222222222222222222222222222222222222222222222222222222222222222" {
+		t.Fatalf("SNI binding mismatch: %#v", sni)
+	}
+}

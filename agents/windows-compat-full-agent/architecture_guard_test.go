@@ -46,25 +46,61 @@ func TestArchitectureGuardScansProductionGoSources(t *testing.T) {
 	}
 }
 
+func TestProductionGoSourcesDoNotInvokePowerShellOrDotNet(t *testing.T) {
+	forbidden := []string{
+		"powershell.exe",
+		"windowspowershell",
+		"microsoft.web.administration",
+		"system.net.webclient",
+		"system.net.httpwebrequest",
+		"get-ciminstance",
+		"convertto-json",
+		"add-type",
+		"pscustomobject",
+	}
+	err := filepath.WalkDir(".", func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		lower := strings.ToLower(string(content))
+		for _, value := range forbidden {
+			if strings.Contains(lower, value) {
+				t.Errorf("生产 Go 源码不得依赖 PowerShell 或 .NET (%q): %s", value, path)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("纯 Go 守卫扫描失败: %v", err)
+	}
+}
+
 func TestMatureWindowsIISScannerUsesBindingInsteadOfPortProbe(t *testing.T) {
-	content, err := os.ReadFile("windows_runtime_iis.go")
+	content, err := os.ReadFile(filepath.Join("agent-side-plugins", "windows-runtime-discovery", "windows_runtime_iis.go"))
 	if err != nil {
 		t.Fatalf("读取 IIS 成熟扫描器源码失败: %v", err)
 	}
 	lower := strings.ToLower(string(content))
 	for _, required := range []string{
-		"microsoft.web.administration.servermanager",
-		"binding.certificatehash",
-		"convert-certsummary",
-		"cert:\\localmachine",
+		"parseiisapplicationhostconfig",
+		"matchhttpsyssslbinding",
+		"certificatethumbprint",
+		"certificatesummaryfromiis",
 	} {
 		if !strings.Contains(lower, required) {
-			t.Errorf("IIS 成熟扫描器缺少实际 Binding 合同 %q", required)
+			t.Errorf("IIS 纯 Go 扫描器缺少实际 Binding 合同 %q", required)
 		}
 	}
-	for _, forbidden := range []string{"get-webbinding", "netsh http show sslcert", "local-tls-handshake"} {
+	for _, forbidden := range []string{"get-webbinding", "netsh http show sslcert", "local-tls-handshake", "microsoft.web.administration", "powershell"} {
 		if strings.Contains(lower, forbidden) {
-			t.Errorf("IIS 扫描器不能使用端口或握手猜测 %q", forbidden)
+			t.Errorf("IIS 扫描器不能使用端口猜测或 .NET/PowerShell %q", forbidden)
 		}
 	}
 }

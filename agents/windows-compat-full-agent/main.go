@@ -517,6 +517,10 @@ func runCLI(args []string) error {
 	}
 
 	switch args[0] {
+	case "install":
+		return handleInstall(args[1:])
+	case "uninstall":
+		return handleUninstall(args[1:])
 	case "inspect":
 		return handleInspect()
 	case "inspect-adapter":
@@ -3271,6 +3275,8 @@ func printUsage() {
 		"GCAC Windows Compatibility Agent",
 		"",
 		"用法:",
+		"  GCAC.WindowsCompatibilityAgent.exe install <baseUrl> <token>",
+		"  GCAC.WindowsCompatibilityAgent.exe uninstall [--service-name=GCACWindowsCompatibilityAgent]",
 		"  GCAC.WindowsCompatibilityAgent.exe inspect",
 		"  GCAC.WindowsCompatibilityAgent.exe self-check [--config=C:\\ProgramData\\GCAC\\WindowsCompatibilityAgent\\config\\agent.config.json]",
 		"  GCAC.WindowsCompatibilityAgent.exe health [--config=C:\\ProgramData\\GCAC\\WindowsCompatibilityAgent\\config\\agent.config.json]",

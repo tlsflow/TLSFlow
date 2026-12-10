@@ -15,7 +15,7 @@ Windows Compatibility Agent 是面向 Windows Server 2008 R2 SP1、Windows Serve
 
 ## 功能
 
-主 Agent 负责注册、身份恢复、心跳、能力上报、任务轮询、授权计划、Receipt、恢复账本和健康管理。独立的 `windows-runtime-discovery` Scanner 根据运行进程、Windows 服务注册参数和有效配置扫描并上报 IIS、Apache、nginx、Tomcat；完整快照使用 `FULL_WEB_DISCOVERY` scope 和 `web.inventory` capability。`web.iis` 是独立 Go JSONL Agent-side Plugin，不能绕过 Agent v2 直接执行写操作。
+主 Agent 负责注册、身份恢复、心跳、能力上报、任务轮询、授权计划、Receipt、恢复账本、健康管理以及原生 Windows 服务安装/卸载。整个运行时和发现器完全使用纯 Go 1.20 与 Win32 API（`kernel32.dll`、`ntdll.dll`、`version.dll`、`advapi32.dll`、`httpapi.dll`、`crypt32.dll`）实现，不依赖 `.NET Framework` 或 PowerShell。独立的 `windows-runtime-discovery` Scanner 直接读取进程、服务、注册表、`applicationHost.config` 与 HTTP.sys SSL 绑定并上报 IIS、Apache、nginx、Tomcat；完整快照使用 `FULL_WEB_DISCOVERY` scope 和 `web.inventory` capability。`web.iis` 是独立 Go JSONL Agent-side Plugin，不能绕过 Agent v2 直接执行写操作。
 
 ## 构建
 
@@ -31,11 +31,18 @@ Windows Compatibility Agent 是面向 Windows Server 2008 R2 SP1、Windows Serve
 
 ## 安装、升级和卸载
 
-- 安装：`install-service.ps1`
-- 升级：`upgrade-service.ps1`
-- 卸载：`uninstall-service.ps1`
+线上默认使用 PowerShell 2.0+ 短引导命令（下载后立即交由纯 Go `install` 子命令完成安装与服务注册）：
 
-脚本只负责签名校验、目录准备、Windows Service 编排、配置复制和回滚；任务执行、发现和上报均由 Go 可执行文件完成。安装后配置默认位于 `C:\ProgramData\GCAC\WindowsCompatibilityAgent\config\agent.config.json`，运行数据和恢复账本位于同名 `data` 目录。
+```powershell
+iex (new-object net.webclient).DownloadString('<baseUrl>/agent-install/c?t=<token>')
+```
+
+内置纯 Go 子命令：
+
+- 安装：`GCAC.WindowsCompatibilityAgent.exe install <baseUrl> <token>`
+- 卸载：`GCAC.WindowsCompatibilityAgent.exe uninstall`
+
+离线 Release Bundle 仍保留 `install-service.ps1`、`upgrade-service.ps1`、`uninstall-service.ps1` 供手动离线编排。安装后配置默认位于 `C:\ProgramData\GCAC\WindowsCompatibilityAgent\config\agent.config.json`，运行数据和恢复账本位于同名 `data` 目录。
 
 ## 运行检查
 
