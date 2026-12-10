@@ -52,16 +52,8 @@ export class AcmeRenewalScheduler {
         const version = await this.certificates.getVersion(currentVersionId, policy.tenantId);
         if (!version || (version.activationState ?? 'promoted') !== 'promoted') continue;
 
-        const renewalWindowKey = `${version.notAfter.slice(0, 10)}:policy-${policy.version}`;
-        const existing = await this.repository.getRenewalJobByWindow(policy.tenantId, version.id, renewalWindowKey);
-        if (existing && isExecutableRenewalJob(existing)) {
-          await this.ensureRenewalTask(existing);
-          continue;
-        }
-        if (existing) continue;
-
-        // 手动续签使用不同的窗口键；先按源版本查活动 Job，避免自动扫描重复创建，
-        // 同时把活动 Job 缺失任务的情况纳入补偿扫描。
+        // Check any active renewal job for the source version first so a historical failed/completed
+        // automatic window job never masks an active manual renewal job during compensation scans.
         const activeBySource = typeof this.repository.getActiveRenewalJobBySourceVersion === 'function'
           ? await this.repository.getActiveRenewalJobBySourceVersion(policy.tenantId, version.id)
           : undefined;
@@ -69,6 +61,14 @@ export class AcmeRenewalScheduler {
           await this.ensureRenewalTask(activeBySource);
           continue;
         }
+
+        const renewalWindowKey = `${version.notAfter.slice(0, 10)}:policy-${policy.version}`;
+        const existing = await this.repository.getRenewalJobByWindow(policy.tenantId, version.id, renewalWindowKey);
+        if (existing && isExecutableRenewalJob(existing)) {
+          await this.ensureRenewalTask(existing);
+          continue;
+        }
+        if (existing) continue;
         if (Date.parse(version.notAfter) - now.getTime() > policy.renewalWindowDays * 86_400_000) continue;
         if (scheduledCount >= budget) continue;
 
@@ -140,6 +140,7 @@ export class AcmeRenewalScheduler {
           return this.repository.retryRenewalJob(tenantId, existing.id, now.toISOString());
         }
         if (['scheduled', 'key_pending', 'csr_pending', 'issuing', 'deploying', 'verifying'].includes(existing.status)) {
+          await this.ensureRenewalTask(existing);
           return existing;
         }
         // 已完成的首次任务却没有资产当前版本，说明历史任务只保存了签发结果，
@@ -170,6 +171,7 @@ export class AcmeRenewalScheduler {
       if (existing.status === 'retry_waiting') {
         return this.repository.retryRenewalJob(tenantId, existing.id, now.toISOString());
       }
+      await this.ensureRenewalTask(existing);
       return existing;
     }
 
@@ -368,7 +370,7 @@ export class AcmeRenewalScheduler {
         ? await this.tasks.findByIdempotencyKey(job.tenantId, taskType, idempotencyKey)
         : await this.tasks.findActiveByIdempotency?.(job.tenantId, taskType, idempotencyKey);
       if (existing) {
-        if (existing.status === 'FAILED' && this.tasks.retry) {
+        if (['FAILED', 'CANCELLED'].includes(existing.status) && this.tasks.retry) {
           try {
             await this.tasks.retry(job.tenantId, existing.id);
             return;

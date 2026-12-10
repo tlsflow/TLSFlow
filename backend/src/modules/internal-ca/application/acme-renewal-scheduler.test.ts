@@ -518,3 +518,93 @@ test('人工重试代次使用新的统一任务幂等键，存量代次 0 保�
   assert.deepEqual(renewalTaskPayload({ id: 'job-1', taskGeneration: 0 }), { renewalJobId: 'job-1' });
   assert.deepEqual(renewalTaskPayload({ id: 'job-1', taskGeneration: 1 }), { renewalJobId: 'job-1', taskGeneration: 1 });
 });
+
+test('历史自动窗口任务已失败时，补偿扫描仍会发现活动手动任务并重试失败的 TaskRun', async () => {
+  const historicalFailedAutoJob = {
+    id: 'acmerenew-auto-failed',
+    tenantId,
+    certificateVersionId: 'cert-version-active',
+    sourceCertificateVersionId: 'cert-version-active',
+    renewalWindowKey: '2026-11-04:policy-1',
+    status: 'failed',
+    policyId: policy().id,
+    promotionStatus: 'not_required',
+    attemptCount: 5,
+    scheduledAt: fixedNow.toISOString(),
+    createdAt: fixedNow.toISOString(),
+    updatedAt: fixedNow.toISOString(),
+  } as const;
+  const activeManualJob = {
+    id: 'acmerenew-manual-active',
+    tenantId,
+    certificateVersionId: 'cert-version-active',
+    sourceCertificateVersionId: 'cert-version-active',
+    renewalWindowKey: 'manual:cert-version-active:2026-12-10T13:58:11.908Z',
+    status: 'scheduled',
+    policyId: policy().id,
+    promotionStatus: 'not_required',
+    attemptCount: 0,
+    scheduledAt: fixedNow.toISOString(),
+    createdAt: fixedNow.toISOString(),
+    updatedAt: fixedNow.toISOString(),
+  } as const;
+  const retriedTaskIds: string[] = [];
+  const scheduler = new AcmeRenewalScheduler({
+    listActivePolicies: async () => [{ ...policy(), updatedAt: fixedNow.toISOString() }],
+    getRenewalJobByWindow: async () => historicalFailedAutoJob,
+    getActiveRenewalJobBySourceVersion: async () => activeManualJob,
+  } as never, {
+    getAsset: async () => ({ ...asset(), currentVersionId: activeManualJob.certificateVersionId }),
+    getVersion: async () => ({ id: activeManualJob.certificateVersionId, notAfter: '2026-11-04T01:08:33.000Z', activationState: 'promoted' }),
+  } as never, undefined, undefined, {
+    findByIdempotencyKey: async () => ({ id: 'task-failed-manual', status: 'FAILED' }),
+    retry: async (_tenantId: string, id: string) => {
+      retriedTaskIds.push(id);
+      return {};
+    },
+    enqueue: async () => {
+      throw new Error('不应在存在失败 TaskRun 时重复入队');
+    },
+  } as never);
+
+  await scheduler.runOnce(10, fixedNow);
+
+  assert.deepEqual(retriedTaskIds, ['task-failed-manual']);
+});
+
+test('手动续签遇到已有活动任务但其统一任务已失败时，会立即触发原子重试', async () => {
+  const activeManualJob = {
+    id: 'acmerenew-manual-existing',
+    tenantId,
+    certificateVersionId: 'cert-version-active',
+    sourceCertificateVersionId: 'cert-version-active',
+    renewalWindowKey: 'manual:cert-version-active:2026-12-10T13:58:11.908Z',
+    status: 'scheduled',
+    policyId: policy().id,
+    promotionStatus: 'not_required',
+    attemptCount: 0,
+    scheduledAt: fixedNow.toISOString(),
+    createdAt: fixedNow.toISOString(),
+    updatedAt: fixedNow.toISOString(),
+  } as const;
+  const retriedTaskIds: string[] = [];
+  const scheduler = new AcmeRenewalScheduler({
+    listPolicies: async () => [policy()],
+    getActiveRenewalJobBySourceVersion: async () => activeManualJob,
+  } as never, {
+    getAsset: async () => ({ ...asset(), currentVersionId: activeManualJob.certificateVersionId }),
+    getVersion: async () => ({ id: activeManualJob.certificateVersionId, notAfter: '2026-11-04T01:08:33.000Z', activationState: 'promoted' }),
+  } as never, undefined, undefined, {
+    findByIdempotencyKey: async () => ({ id: 'task-failed-existing', status: 'FAILED' }),
+    retry: async (_tenantId: string, id: string) => {
+      retriedTaskIds.push(id);
+      return {};
+    },
+    enqueue: async () => ({}),
+  } as never);
+
+  const job = await scheduler.scheduleManualRenewal(tenantId, assetId, 'user-admin', fixedNow);
+
+  assert.equal(job.id, activeManualJob.id);
+  assert.deepEqual(retriedTaskIds, ['task-failed-existing']);
+});
