@@ -330,11 +330,13 @@ export class TasksApplicationService {
     // 兼容已在旧版本中进入 AWAITING_CONFIRMATION 的证书部署任务，先恢复到
     // 只读证书状态轮询队列；没有核验材料的未知写操作不会被提升。
     await this.repository.promoteRecoverableExecutionTasks(tenantId);
-    const claimed = await this.repository.claimNext(tenantId, workerId, 60);
+    const leaseSeconds = 60;
+    const claimed = await this.repository.claimNext(tenantId, workerId, leaseSeconds);
     if (!claimed) return undefined;
     const { task, attempt } = claimed;
     this.realtime?.publishTask(task);
     let result;
+    const stopHeartbeat = this.startExecutionHeartbeat(task, attempt, workerId, leaseSeconds);
     try {
       result = await executor(task, attempt);
     } catch (error) {
@@ -355,6 +357,8 @@ export class TasksApplicationService {
       } else {
         result = { success: false, errorCode: 'TASK_EXECUTOR_THROWN', errorMessage: error instanceof Error ? error.message : String(error) };
       }
+    } finally {
+      stopHeartbeat();
     }
     const definition = this.registry.get(task.taskType, task.definitionVersion);
     try {
@@ -426,6 +430,40 @@ export class TasksApplicationService {
         error: error instanceof Error ? error.message : String(error),
       }, { module: 'task-control-plane', resourceType: 'task', resourceId: task.id, tenantId: task.tenantId });
     }
+  }
+
+  private startExecutionHeartbeat(
+    task: TaskRun,
+    attempt: TaskAttempt,
+    workerId: string,
+    leaseSeconds: number,
+  ): () => void {
+    const repository = this.repository as {
+      heartbeat?: (task: TaskRun, attempt: TaskAttempt, workerId: string, leaseSeconds: number, progress?: Record<string, unknown>) => Promise<void>;
+    };
+    const heartbeat = repository.heartbeat;
+    if (typeof heartbeat !== 'function') return () => undefined;
+    const intervalMs = Math.max(5_000, Math.floor((leaseSeconds * 1000) / 3));
+    let stopped = false;
+    let inFlight = false;
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(timer);
+    };
+    const timer = setInterval(() => {
+      if (stopped || inFlight) return;
+      inFlight = true;
+      void heartbeat.call(this.repository, task, attempt, workerId, leaseSeconds)
+        .catch(() => {
+          stop();
+        })
+        .finally(() => {
+          inFlight = false;
+        });
+    }, intervalMs);
+    timer.unref?.();
+    return stop;
   }
 
   private async cancelLinkedAgentUpgrade(task: TaskRun, actorId: string, reason?: string): Promise<void> {
