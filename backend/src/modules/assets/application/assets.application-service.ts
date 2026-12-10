@@ -88,7 +88,11 @@ export interface AssetPluginVersionResolver {
       };
     };
   }>;
-  getCurrentEnabledVersion?(tenantId: string, pluginId: string): Promise<{
+  getCurrentEnabledVersion?(
+    tenantId: string,
+    pluginId: string,
+    options?: { includeResources?: boolean },
+  ): Promise<{
     id: string;
     pluginId: string;
     version: string;
@@ -385,10 +389,11 @@ export class AssetsApplicationService {
 
   async listServiceAssets(tenantId: string, query: PageQuery) {
     const result = await this.repository.listServiceAssets(tenantId, query);
+    const pluginLookupCache = new Map<string, Promise<Awaited<ReturnType<AssetPluginVersionResolver['getVersionForTenant']>> | undefined>>();
     const hydrated = await Promise.all(result.items.map(async (item) => {
       const strategyHydrated = await this.hydrateServiceAssetStrategy(tenantId, item);
       return strategyHydrated.assetKind === 'CLOUD_SERVICE'
-        ? this.hydrateCloudServiceAsset(tenantId, strategyHydrated)
+        ? this.hydrateCloudServiceAsset(tenantId, strategyHydrated, pluginLookupCache)
         : strategyHydrated;
     }));
     return { ...result, items: await this.hydrateCurrentCertificateProjection(tenantId, hydrated) };
@@ -432,25 +437,47 @@ export class AssetsApplicationService {
   }
 
   /** 中文说明：列表和详情共用云服务资产投影，避免字段来源分叉。 */
-  private async hydrateCloudServiceAsset<T extends ServiceAssetDto>(tenantId: string, asset: T): Promise<T> {
+  private async hydrateCloudServiceAsset<T extends ServiceAssetDto>(
+    tenantId: string,
+    asset: T,
+    pluginLookupCache?: Map<string, Promise<Awaited<ReturnType<AssetPluginVersionResolver['getVersionForTenant']>> | undefined>>,
+  ): Promise<T> {
     const metadata = asRecord(asset.metadata);
     let pluginVersionId = stringFromRecord(metadata, ['pluginVersionId', 'plugin_version_id']) ?? asset.pluginVersionId;
     let plugin: Awaited<ReturnType<AssetPluginVersionResolver['getVersionForTenant']>> | undefined;
     const pluginId = stringFromRecord(metadata, ['pluginId', 'provider']) ?? asset.pluginId;
-    if (pluginId && this.pluginVersionResolver?.getCurrentEnabledVersion) {
-      try {
-        plugin = await this.pluginVersionResolver.getCurrentEnabledVersion(tenantId, pluginId);
-        pluginVersionId = plugin.id;
-      } catch {
-        // 当前版本不可用时回退历史版本，保证旧资产仍可读。
+    const getCachedPlugin = async (
+      key: string,
+      loader: () => Promise<Awaited<ReturnType<AssetPluginVersionResolver['getVersionForTenant']>> | undefined>,
+    ): Promise<Awaited<ReturnType<AssetPluginVersionResolver['getVersionForTenant']>> | undefined> => {
+      if (!pluginLookupCache) return loader();
+      let pending = pluginLookupCache.get(key);
+      if (!pending) {
+        pending = loader();
+        pluginLookupCache.set(key, pending);
       }
+      return pending;
+    };
+    if (pluginId && this.pluginVersionResolver?.getCurrentEnabledVersion) {
+      plugin = await getCachedPlugin(`plugin:${pluginId}`, async () => {
+        try {
+          return await this.pluginVersionResolver!.getCurrentEnabledVersion!(tenantId, pluginId, { includeResources: false });
+        } catch {
+          // 当前版本不可用时回退历史版本，保证旧资产仍可读。
+          return undefined;
+        }
+      });
+      if (plugin) pluginVersionId = plugin.id;
     }
     if (!plugin && pluginVersionId && this.pluginVersionResolver) {
-      try {
-        plugin = await this.pluginVersionResolver.getVersionForTenant(tenantId, pluginVersionId);
-      } catch {
-        // 历史插件版本可能已经不可访问，资产仍应可读并保留原始标识。
-      }
+      plugin = await getCachedPlugin(`version:${pluginVersionId}`, async () => {
+        try {
+          return await this.pluginVersionResolver!.getVersionForTenant(tenantId, pluginVersionId!);
+        } catch {
+          // 历史插件版本可能已经不可访问，资产仍应可读并保留原始标识。
+          return undefined;
+        }
+      });
     }
     const projection = this.cloudResourceProjection
       ? await this.cloudResourceProjection.listForAsset(tenantId, asset.id, 'SERVICE_ASSET')
@@ -1169,7 +1196,7 @@ export class AssetsApplicationService {
   }
 
   private async hydrateServiceAssetStrategy<T extends ServiceAssetDto>(tenantId: string, asset: T): Promise<T> {
-    const targetBinding = await this.repository.getApplicationAssetTargetByApplicationAssetId(tenantId, asset.id);
+    const targetBinding = asset.targetBinding ?? await this.repository.getApplicationAssetTargetByApplicationAssetId(tenantId, asset.id);
     const strategy = resolveDeploymentStrategy({ asset, targetBinding });
     return {
       ...asset,

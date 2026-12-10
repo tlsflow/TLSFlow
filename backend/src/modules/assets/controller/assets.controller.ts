@@ -134,25 +134,39 @@ export class AssetsController {
       maxPageSize: 200,
     });
     const subject = this.subjectFromRequest(request);
-    const hostAllowed = await this.canPermission(subject, 'host.read', 'host', request);
-    const serviceAllowed = await this.canPermission(subject, 'service_asset.read', 'service_asset', request)
-      || await this.canPermission(subject, 'application.read', 'service_asset', request);
-    const cloudAccountAllowed = await this.canPermission(subject, 'cloud_account_asset.read', 'cloud_account_asset', request);
-    const hostManageAllowed = await this.canPermission(subject, 'host.update', 'host', request);
-    const serviceManageAllowed = await this.canPermission(subject, 'service_asset.manage', 'service_asset', request)
-      || await this.canPermission(subject, 'application.update', 'service_asset', request);
-    const cloudAccountControlAllowed = await this.canPermission(subject, 'cloud_account_asset.control', 'cloud_account_asset', request);
-    const cloudAccountDeleteAllowed = await this.canPermission(subject, 'cloud_account_asset.delete', 'cloud_account_asset', request);
-    const hostReadAuthorization = await this.authorizedQuery(subject, 'host', 'read', query);
-    const serviceReadAuthorization = await this.authorizedQuery(subject, 'service_asset', 'read', {
-      ...query,
-      page: 1,
-      pageSize: 5000,
-      // 统一资产中心展示设备、云服务和云账号；APPLICATION 仍由 /applications 独立列表承载。
-      filter: { ...query.filter, assetKind: 'CLOUD_SERVICE' },
-    });
+    const currentTenantId = tenantId(request);
+    const [
+      hostAllowed,
+      serviceAllowed,
+      cloudAccountAllowed,
+      hostManageAllowed,
+      serviceManageAllowed,
+      cloudAccountControlAllowed,
+      cloudAccountDeleteAllowed,
+      hostReadAuthorization,
+      serviceReadAuthorization,
+      cloudAccountReadAuthorization,
+    ] = await Promise.all([
+      this.canPermission(subject, 'host.read', 'host', request),
+      (async () => await this.canPermission(subject, 'service_asset.read', 'service_asset', request)
+        || await this.canPermission(subject, 'application.read', 'service_asset', request))(),
+      this.canPermission(subject, 'cloud_account_asset.read', 'cloud_account_asset', request),
+      this.canPermission(subject, 'host.update', 'host', request),
+      (async () => await this.canPermission(subject, 'service_asset.manage', 'service_asset', request)
+        || await this.canPermission(subject, 'application.update', 'service_asset', request))(),
+      this.canPermission(subject, 'cloud_account_asset.control', 'cloud_account_asset', request),
+      this.canPermission(subject, 'cloud_account_asset.delete', 'cloud_account_asset', request),
+      this.authorizedQuery(subject, 'host', 'read', query),
+      this.authorizedQuery(subject, 'service_asset', 'read', {
+        ...query,
+        page: 1,
+        pageSize: 5000,
+        // 统一资产中心展示设备、云服务和云账号；APPLICATION 仍由 /applications 独立列表承载。
+        filter: { ...query.filter, assetKind: 'CLOUD_SERVICE' },
+      }),
+      this.authorizedQuery(subject, 'cloud_account_asset', 'read', query),
+    ]);
     const effectiveServiceReadAuthorization = normalizeReadAuthorization(serviceReadAuthorization.authorization, serviceAllowed);
-    const cloudAccountReadAuthorization = await this.authorizedQuery(subject, 'cloud_account_asset', 'read', query);
     const effectiveCloudAccountReadAuthorization = normalizeReadAuthorization(cloudAccountReadAuthorization.authorization, cloudAccountAllowed);
     const hostScopedAllowed = hostAllowed || hasAuthorizedReadScope(hostReadAuthorization.authorization);
     const serviceScopedAllowed = serviceAllowed || hasAuthorizedReadScope(effectiveServiceReadAuthorization);
@@ -161,59 +175,75 @@ export class AssetsController {
       await this.assertCan(subject, 'host.read', 'host', request);
     }
 
-    const items: Array<Record<string, unknown>> = [];
-    if (hostScopedAllowed && this.devices) {
-      const hostAuthorization = hostReadAuthorization.authorization;
-      const hostManageAuthorization = (await this.authorizedQuery(subject, 'host', 'edit', query)).authorization;
-      const deviceQuery = {
-        page: 1,
-        pageSize: 5000,
-        filter: pickDeviceFilters(query.filter),
-        ...(query.sort ? { sort: query.sort } : {}),
-      } as Parameters<DevicesApplicationService['list']>[1];
-      const devicePage = await this.devices.list(tenantId(request), deviceQuery);
-      const effectiveHostAuthorization = normalizeReadAuthorization(hostAuthorization, hostAllowed);
-      const authorizedDevices = effectiveHostAuthorization
-        ? applyAuthorizationFilter(devicePage.items, { page: 1, pageSize: 5000, filter: {}, authorization: { ...effectiveHostAuthorization, objectIdField: 'id' } })
-        : devicePage.items;
-      for (const device of authorizedDevices) {
-        items.push(projectDeviceAsset(device, hostManageAllowed && isObjectAllowed(hostManageAuthorization, device.id)));
-      }
-    }
-    if (serviceScopedAllowed) {
-      const serviceManageAuthorization = (await this.authorizedQuery(subject, 'service_asset', 'edit', query)).authorization;
-      const servicePage = await this.service.listServiceAssets(tenantId(request), {
-        ...serviceReadAuthorization,
-        authorization: effectiveServiceReadAuthorization,
-      });
-      for (const asset of servicePage.items) {
-        const projected = projectServiceAsset(asset as unknown as Record<string, unknown>, serviceManageAllowed && isObjectAllowed(serviceManageAuthorization, String(asset.id)));
-        if (matchesUnifiedAssetFilter(projected, query.filter)) items.push(projected);
-      }
-    }
-    if (cloudAccountScopedAllowed && this.cloudAccounts) {
-      const cloudAccountControlAuthorization = (await this.authorizedQuery(subject, 'cloud_account_asset', 'control', query)).authorization;
-      const cloudAccountDeleteAuthorization = (await this.authorizedQuery(subject, 'cloud_account_asset', 'control', query)).authorization;
-      const cloudAccountPage = await this.cloudAccounts.list(tenantId(request));
-      const effectiveCloudAccountAuthorization = normalizeReadAuthorization(
-        effectiveCloudAccountReadAuthorization,
-        cloudAccountAllowed,
-      );
-      const authorizedCloudAccounts = effectiveCloudAccountAuthorization
-        ? applyAuthorizationFilter(cloudAccountPage.items, {
+    const [deviceItems, serviceItems, cloudAccountItems] = await Promise.all([
+      (async (): Promise<Array<Record<string, unknown>>> => {
+        if (!hostScopedAllowed || !this.devices) return [];
+        const deviceQuery = {
           page: 1,
           pageSize: 5000,
-          filter: {},
-          authorization: { ...effectiveCloudAccountAuthorization, objectIdField: 'id' },
-        })
-        : cloudAccountPage.items;
-      for (const account of authorizedCloudAccounts) {
-        const canControl = cloudAccountControlAllowed && isObjectAllowed(cloudAccountControlAuthorization, account.id);
-        const canDelete = cloudAccountDeleteAllowed && isObjectAllowed(cloudAccountDeleteAuthorization, account.id);
-        const projected = projectCloudAccountAsset(account, canControl, canDelete);
-        if (matchesUnifiedAssetFilter(projected, query.filter)) items.push(projected);
-      }
-    }
+          filter: pickDeviceFilters(query.filter),
+          ...(query.sort ? { sort: query.sort } : {}),
+        } as Parameters<DevicesApplicationService['list']>[1];
+        const [hostManageQuery, devicePage] = await Promise.all([
+          this.authorizedQuery(subject, 'host', 'edit', query),
+          this.devices.list(currentTenantId, deviceQuery),
+        ]);
+        const hostManageAuthorization = hostManageQuery.authorization;
+        const effectiveHostAuthorization = normalizeReadAuthorization(hostReadAuthorization.authorization, hostAllowed);
+        const authorizedDevices = effectiveHostAuthorization
+          ? applyAuthorizationFilter(devicePage.items, { page: 1, pageSize: 5000, filter: {}, authorization: { ...effectiveHostAuthorization, objectIdField: 'id' } })
+          : devicePage.items;
+        return authorizedDevices.map((device) =>
+          projectDeviceAsset(device, hostManageAllowed && isObjectAllowed(hostManageAuthorization, device.id)),
+        );
+      })(),
+      (async (): Promise<Array<Record<string, unknown>>> => {
+        if (!serviceScopedAllowed) return [];
+        const [serviceManageQuery, servicePage] = await Promise.all([
+          this.authorizedQuery(subject, 'service_asset', 'edit', query),
+          this.service.listServiceAssets(currentTenantId, {
+            ...serviceReadAuthorization,
+            authorization: effectiveServiceReadAuthorization,
+          }),
+        ]);
+        const serviceManageAuthorization = serviceManageQuery.authorization;
+        const projectedItems: Array<Record<string, unknown>> = [];
+        for (const asset of servicePage.items) {
+          const projected = projectServiceAsset(asset as unknown as Record<string, unknown>, serviceManageAllowed && isObjectAllowed(serviceManageAuthorization, String(asset.id)));
+          if (matchesUnifiedAssetFilter(projected, query.filter)) projectedItems.push(projected);
+        }
+        return projectedItems;
+      })(),
+      (async (): Promise<Array<Record<string, unknown>>> => {
+        if (!cloudAccountScopedAllowed || !this.cloudAccounts) return [];
+        const [cloudAccountControlQuery, cloudAccountPage] = await Promise.all([
+          this.authorizedQuery(subject, 'cloud_account_asset', 'control', query),
+          this.cloudAccounts.list(currentTenantId),
+        ]);
+        const cloudAccountControlAuthorization = cloudAccountControlQuery.authorization;
+        const effectiveCloudAccountAuthorization = normalizeReadAuthorization(
+          effectiveCloudAccountReadAuthorization,
+          cloudAccountAllowed,
+        );
+        const authorizedCloudAccounts = effectiveCloudAccountAuthorization
+          ? applyAuthorizationFilter(cloudAccountPage.items, {
+            page: 1,
+            pageSize: 5000,
+            filter: {},
+            authorization: { ...effectiveCloudAccountAuthorization, objectIdField: 'id' },
+          })
+          : cloudAccountPage.items;
+        const projectedItems: Array<Record<string, unknown>> = [];
+        for (const account of authorizedCloudAccounts) {
+          const canControl = cloudAccountControlAllowed && isObjectAllowed(cloudAccountControlAuthorization, account.id);
+          const canDelete = cloudAccountDeleteAllowed && isObjectAllowed(cloudAccountControlAuthorization, account.id);
+          const projected = projectCloudAccountAsset(account, canControl, canDelete);
+          if (matchesUnifiedAssetFilter(projected, query.filter)) projectedItems.push(projected);
+        }
+        return projectedItems;
+      })(),
+    ]);
+    const items = [...deviceItems, ...serviceItems, ...cloudAccountItems];
     items.sort((left, right) => compareUnifiedAssets(left, right, query.sort));
     const start = (query.page - 1) * query.pageSize;
     return {
