@@ -397,89 +397,102 @@ function buildDeviceListSql(query: ManagedDeviceListQuery, parameters: unknown[]
          and document.payload->>'tenantId' = $1
     ), current_snapshot_facts as (
       select current_snapshot.agent_id,
-             (select coalesce(
-                       capability->'value'->>'ProductName',
-                       capability->'value'->>'productName',
-                       capability->'value'->>'Caption',
-                       capability->'value'->>'caption'
-                     )
-                from jsonb_array_elements(document.payload->'capabilities') capability
-               where capability->>'capabilityKey' in ('windows.os.detail', 'windows.os.inspect')
-               limit 1) as capability_product_name,
-             (select coalesce(capability->'value'->>'DisplayVersion', capability->'value'->>'displayVersion')
-                from jsonb_array_elements(document.payload->'capabilities') capability
-               where capability->>'capabilityKey' in ('windows.os.detail', 'windows.os.inspect')
-               limit 1) as capability_display_version,
-             (select coalesce(
-                       capability->'value'->>'BuildRevision',
-                       capability->'value'->>'buildRevision',
-                       capability->'value'->>'CurrentBuild',
-                       capability->'value'->>'currentBuild',
-                       capability->'value'->>'BuildNumber',
-                       capability->'value'->>'buildNumber'
-                     )
-                from jsonb_array_elements(document.payload->'capabilities') capability
-               where capability->>'capabilityKey' in ('windows.os.detail', 'windows.os.inspect')
-               limit 1) as capability_build,
-             (select coalesce(
-                       capability->'value'->>'osVersion',
-                       capability->'value'->>'Version',
-                       capability->'value'->>'version'
-                     )
-                from jsonb_array_elements(document.payload->'capabilities') capability
-               where capability->>'capabilityKey' in ('windows.os.detail', 'windows.os.inspect')
-               limit 1) as capability_version
+             coalesce(
+               capability.item->'value'->>'ProductName',
+               capability.item->'value'->>'productName',
+               capability.item->'value'->>'Caption',
+               capability.item->'value'->>'caption'
+             ) as capability_product_name,
+             coalesce(
+               capability.item->'value'->>'DisplayVersion',
+               capability.item->'value'->>'displayVersion'
+             ) as capability_display_version,
+             coalesce(
+               capability.item->'value'->>'BuildRevision',
+               capability.item->'value'->>'buildRevision',
+               capability.item->'value'->>'CurrentBuild',
+               capability.item->'value'->>'currentBuild',
+               capability.item->'value'->>'BuildNumber',
+               capability.item->'value'->>'buildNumber'
+             ) as capability_build,
+             coalesce(
+               capability.item->'value'->>'osVersion',
+               capability.item->'value'->>'Version',
+               capability.item->'value'->>'version'
+             ) as capability_version
         from pg_agent_capability_snapshot_current current_snapshot
+        join tenant_hosts host on host.agent_id = current_snapshot.agent_id
         join pg_documents document
           on document.namespace = 'agents:snapshots'
          and document.document_id = current_snapshot.latest_snapshot_id
-        join tenant_hosts host on host.agent_id = current_snapshot.agent_id
+        left join lateral (
+          select item
+            from jsonb_array_elements(
+              case
+                when jsonb_typeof(document.payload->'capabilities') = 'array' then document.payload->'capabilities'
+                else '[]'::jsonb
+              end
+            ) item
+           where item->>'capabilityKey' in ('windows.os.detail', 'windows.os.inspect')
+           limit 1
+        ) capability on true
        where current_snapshot.tenant_id = $1
-    ), fallback_snapshot_facts as (
-      select distinct on (document.payload->>'agentId')
-             document.payload->>'agentId' as agent_id,
-             (select coalesce(
-                       capability->'value'->>'ProductName',
-                       capability->'value'->>'productName',
-                       capability->'value'->>'Caption',
-                       capability->'value'->>'caption'
-                     )
-                from jsonb_array_elements(document.payload->'capabilities') capability
-               where capability->>'capabilityKey' in ('windows.os.detail', 'windows.os.inspect')
-               limit 1) as capability_product_name,
-             (select coalesce(capability->'value'->>'DisplayVersion', capability->'value'->>'displayVersion')
-                from jsonb_array_elements(document.payload->'capabilities') capability
-               where capability->>'capabilityKey' in ('windows.os.detail', 'windows.os.inspect')
-               limit 1) as capability_display_version,
-             (select coalesce(
-                       capability->'value'->>'BuildRevision',
-                       capability->'value'->>'buildRevision',
-                       capability->'value'->>'CurrentBuild',
-                       capability->'value'->>'currentBuild',
-                       capability->'value'->>'BuildNumber',
-                       capability->'value'->>'buildNumber'
-                     )
-                from jsonb_array_elements(document.payload->'capabilities') capability
-               where capability->>'capabilityKey' in ('windows.os.detail', 'windows.os.inspect')
-               limit 1) as capability_build,
-             (select coalesce(
-                       capability->'value'->>'osVersion',
-                       capability->'value'->>'Version',
-                       capability->'value'->>'version'
-                     )
-                from jsonb_array_elements(document.payload->'capabilities') capability
-               where capability->>'capabilityKey' in ('windows.os.detail', 'windows.os.inspect')
-               limit 1) as capability_version
-        from pg_documents document
-        join tenant_hosts host on host.agent_id = document.payload->>'agentId'
-       where document.namespace = 'agents:snapshots'
-         and document.payload->>'tenantId' = $1
+    ), fallback_snapshot_hosts as (
+      select distinct host.agent_id
+        from tenant_hosts host
+       where host.agent_id is not null
          and not exists (
-           select 1 from pg_agent_capability_snapshot_current current_snapshot
+           select 1
+             from pg_agent_capability_snapshot_current current_snapshot
             where current_snapshot.tenant_id = $1
-              and current_snapshot.agent_id = document.payload->>'agentId'
+              and current_snapshot.agent_id = host.agent_id
          )
-       order by document.payload->>'agentId', document.payload->>'reportedAt' desc
+    ), fallback_snapshot_facts as (
+      select missing.agent_id,
+             coalesce(
+               capability.item->'value'->>'ProductName',
+               capability.item->'value'->>'productName',
+               capability.item->'value'->>'Caption',
+               capability.item->'value'->>'caption'
+             ) as capability_product_name,
+             coalesce(
+               capability.item->'value'->>'DisplayVersion',
+               capability.item->'value'->>'displayVersion'
+             ) as capability_display_version,
+             coalesce(
+               capability.item->'value'->>'BuildRevision',
+               capability.item->'value'->>'buildRevision',
+               capability.item->'value'->>'CurrentBuild',
+               capability.item->'value'->>'currentBuild',
+               capability.item->'value'->>'BuildNumber',
+               capability.item->'value'->>'buildNumber'
+             ) as capability_build,
+             coalesce(
+               capability.item->'value'->>'osVersion',
+               capability.item->'value'->>'Version',
+               capability.item->'value'->>'version'
+             ) as capability_version
+        from fallback_snapshot_hosts missing
+        join lateral (
+          select document.payload
+            from pg_documents document
+           where document.namespace = 'agents:snapshots'
+             and document.payload->>'tenantId' = $1
+             and document.payload->>'agentId' = missing.agent_id
+           order by document.payload->>'reportedAt' desc
+           limit 1
+        ) latest_snapshot on true
+        left join lateral (
+          select item
+            from jsonb_array_elements(
+              case
+                when jsonb_typeof(latest_snapshot.payload->'capabilities') = 'array' then latest_snapshot.payload->'capabilities'
+                else '[]'::jsonb
+              end
+            ) item
+           where item->>'capabilityKey' in ('windows.os.detail', 'windows.os.inspect')
+           limit 1
+        ) capability on true
     ), snapshot_facts as (
       select * from current_snapshot_facts
       union all
@@ -638,7 +651,8 @@ function buildDeviceListSql(query: ManagedDeviceListQuery, parameters: unknown[]
         left join lateral (
           select document.payload->>'receivedAt' as received_at
             from pg_documents document
-           where document.namespace = 'agents:heartbeats'
+           where host.agent_id is not null
+             and document.namespace = 'agents:heartbeats'
              and document.payload->>'tenantId' = $1
              and document.payload->>'agentId' = host.agent_id
            order by document.payload->>'receivedAt' desc
