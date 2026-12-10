@@ -193,7 +193,22 @@ export class UnifiedPluginsApplicationService {
   }
 
   /** 运行期唯一入口：配置只给出 pluginId，精确版本在创建计划时物化。 */
-  async getCurrentEnabledVersion(tenantId: string, pluginId: string): Promise<UnifiedPluginVersionRecord> {
+  async getCurrentEnabledVersion(
+    tenantId: string,
+    pluginId: string,
+    options: { includeResources?: boolean } = {},
+  ): Promise<UnifiedPluginVersionRecord> {
+    if (this.repository.listAccessibleVersionsByPluginId) {
+      const candidates = await this.repository.listAccessibleVersionsByPluginId(tenantId, pluginId, {
+        status: 'ENABLED',
+        includeResources: false,
+      });
+      const current = currentApplicationExecutionResolver.resolvePluginVersion(tenantId, pluginId, candidates);
+      if (!current) throw new AppError('CAPABILITY_MISSING', '插件没有当前启用版本', { tenantId, pluginId });
+      if (options.includeResources === false) return current;
+      if (this.repository.loadVersionResources) return this.repository.loadVersionResources(current);
+      return (await this.repository.findVersion(current.id)) ?? current;
+    }
     const current = currentApplicationExecutionResolver.resolvePluginVersion(tenantId, pluginId, await this.repository.listAccessibleVersions(tenantId));
     if (!current) throw new AppError('CAPABILITY_MISSING', '插件没有当前启用版本', { tenantId, pluginId });
     return current;

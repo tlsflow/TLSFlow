@@ -11,6 +11,14 @@ export interface UnifiedPluginsRepository {
   listVersions(tenantId: string): Promise<UnifiedPluginVersionRecord[]>;
   listVersionsBySource(source: UnifiedPluginVersionRecord['source']): Promise<UnifiedPluginVersionRecord[]>;
   listAccessibleVersions(tenantId: string): Promise<UnifiedPluginVersionRecord[]>;
+  /** 按单个 pluginId 查询当前租户可见版本，避免解析单插件时加载全量版本和资源正文。 */
+  listAccessibleVersionsByPluginId?(
+    tenantId: string,
+    pluginId: string,
+    options?: { status?: UnifiedPluginVersionRecord['status']; includeResources?: boolean },
+  ): Promise<UnifiedPluginVersionRecord[]>;
+  /** 为已选中的单个版本按需加载资源文件正文。 */
+  loadVersionResources?(record: UnifiedPluginVersionRecord): Promise<UnifiedPluginVersionRecord>;
   countReferences(tenantId: string, pluginVersionId: string): Promise<UnifiedPluginReferenceCounts>;
 }
 
@@ -113,6 +121,28 @@ export class PgUnifiedPluginsRepository implements UnifiedPluginsRepository {
       [tenantId],
     );
     return this.withResourcesForRecords(result.rows.map(toRecord).filter((record): record is UnifiedPluginVersionRecord => Boolean(record)));
+  }
+
+  async listAccessibleVersionsByPluginId(
+    tenantId: string,
+    pluginId: string,
+    options: { status?: UnifiedPluginVersionRecord['status']; includeResources?: boolean } = {},
+  ): Promise<UnifiedPluginVersionRecord[]> {
+    const parameters: unknown[] = [tenantId, pluginId];
+    const statusClause = options.status ? ` and status = $${parameters.push(options.status)}` : '';
+    const result = await this.db.query<UnifiedPluginVersionRow>(
+      `select * from unified_plugin_versions
+        where plugin_id = $2
+          and (tenant_id = $1 or source = 'BUILTIN')${statusClause}
+        order by created_at desc`,
+      parameters,
+    );
+    const records = result.rows.map(toRecord).filter((record): record is UnifiedPluginVersionRecord => Boolean(record));
+    return options.includeResources === false ? records : this.withResourcesForRecords(records);
+  }
+
+  async loadVersionResources(record: UnifiedPluginVersionRecord): Promise<UnifiedPluginVersionRecord> {
+    return this.withResources(record);
   }
 
   async countReferences(tenantId: string, pluginVersionId: string): Promise<UnifiedPluginReferenceCounts> {
