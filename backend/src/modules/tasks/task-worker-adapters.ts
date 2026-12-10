@@ -75,21 +75,23 @@ export function createTaskExecutorRegistry(
     if (['completed', 'issued_waiting_for_installation'].includes(current.status)) {
       return { success: true, detail: { renewalJobId, status: current.status, claimed: Boolean(result), certificateVersionId: current.certificateVersionId } };
     }
-    if (['failed', 'cancelled'].includes(current.status)) {
+    if (['failed', 'cancelled', 'rollback_required'].includes(current.status)) {
       return {
         success: false,
+        retryable: false,
         errorCode: current.failureCode ?? 'ACME_RENEWAL_FAILED',
         errorMessage: current.failureMessage ?? `ACME 续签任务以 ${current.status} 结束`,
         detail: { renewalJobId, status: current.status },
       };
     }
+    const nextAttemptAt = resolveAcmePendingNextAttemptAt(current, Boolean(result));
     return {
       success: false,
-      defer: true,
-      nextAttemptAt: current.nextAttemptAt,
+      waitingStatus: 'WAITING_RESULT',
+      ...(nextAttemptAt ? { nextAttemptAt } : { retryAfterSeconds: 15 }),
       errorCode: 'ACME_RENEWAL_PENDING',
       errorMessage: `ACME 续签任务仍处于 ${current.status} 状态`,
-      detail: { renewalJobId, status: current.status },
+      detail: { renewalJobId, status: current.status, claimed: Boolean(result) },
     };
   });
   registry.register('acme.issue', acme);
@@ -557,6 +559,22 @@ function optionalPayloadStringArray(task: TaskRun, key: string): string[] | unde
   const value = task.payload[key];
   if (!Array.isArray(value)) return undefined;
   return value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+}
+
+function resolveAcmePendingNextAttemptAt(
+  job: { nextAttemptAt?: string; leaseExpiresAt?: string },
+  claimed: boolean,
+): string | undefined {
+  const now = Date.now();
+  const nextAttemptMs = job.nextAttemptAt ? Date.parse(job.nextAttemptAt) : Number.NaN;
+  if (Number.isFinite(nextAttemptMs) && nextAttemptMs > now) {
+    return new Date(nextAttemptMs).toISOString();
+  }
+  const leaseExpiresMs = !claimed && job.leaseExpiresAt ? Date.parse(job.leaseExpiresAt) : Number.NaN;
+  if (Number.isFinite(leaseExpiresMs) && leaseExpiresMs > now) {
+    return new Date(Math.min(leaseExpiresMs, now + 30_000)).toISOString();
+  }
+  return undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -207,6 +207,60 @@ test('ACME 旧代次统一任务不会在人工重试后再次执行 RenewalJob'
   assert.equal(runCalls, 0);
 });
 
+test('ACME 任务租约被其他 Worker 持有时进入 WAITING_RESULT，不消耗 TaskRun 重试次数', async () => {
+  const futureLease = new Date(Date.now() + 10 * 60_000).toISOString();
+  const registry = createTaskExecutorRegistry({
+    acme: {
+      runJob: async () => undefined,
+    },
+    acmeJobs: {
+      getRenewalJob: async () => ({
+        id: 'job-lease-held',
+        status: 'scheduled',
+        taskGeneration: 0,
+        leaseExpiresAt: futureLease,
+      }),
+    } as never,
+  });
+
+  const result = await registry.get('acme.renewal')(
+    task('ACME_CERTIFICATE_RENEWAL', { renewalJobId: 'job-lease-held' }),
+    attempt,
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(result.waitingStatus, 'WAITING_RESULT');
+  assert.equal(result.defer, undefined);
+  assert.equal(result.errorCode, 'ACME_RENEWAL_PENDING');
+  assert.equal(typeof result.nextAttemptAt, 'string');
+});
+
+test('ACME 续签任务已进入 failed 终态时不再让统一任务重复重试', async () => {
+  const registry = createTaskExecutorRegistry({
+    acme: {
+      runJob: async () => ({
+        id: 'job-failed',
+        status: 'failed',
+        taskGeneration: 0,
+        failureCode: 'ACME_RENEWAL_FAILED',
+        failureMessage: 'DNS 验证失败',
+      }) as never,
+    },
+    acmeJobs: {
+      getRenewalJob: async () => ({ id: 'job-failed', status: 'failed', taskGeneration: 0 }),
+    } as never,
+  });
+
+  const result = await registry.get('acme.renewal')(
+    task('ACME_CERTIFICATE_RENEWAL', { renewalJobId: 'job-failed' }),
+    attempt,
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(result.retryable, false);
+  assert.equal(result.errorCode, 'ACME_RENEWAL_FAILED');
+});
+
 test('执行任务遇到异步步骤时等待控制面结果，不进入重试队列', async () => {
   const registry = createTaskExecutorRegistry({
     executions: {
