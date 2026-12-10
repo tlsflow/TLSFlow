@@ -14,7 +14,6 @@ import type { AckAgentTaskInput, AgentCapabilitySnapshotInput, AgentHeartbeatInp
 import type { AgentTaskEnvelope } from '../schema/agents.schema.js';
 
 const tags = ['Agents'];
-const WINDOWS_COMPATIBILITY_PLATFORMS = new Set(['windows_compatibility_service']);
 const WINDOWS_ADCS_PLATFORMS = new Set(['windows_adcs_service']);
 
 export class AgentsController {
@@ -52,9 +51,12 @@ export class AgentsController {
     router.post('/api/v1/agents/install-sessions/windows-adcs', '创建 Windows AD CS Agent 一键安装会话', tags, (request) => this.createPlatformInstallSession(request, 'windows_adcs'));
     router.post('/api/v1/agents/install-sessions/linux-go', '创建 Linux Go Agent 一键安装会话', tags, (request) => this.createPlatformInstallSession(request, 'linux_go'));
     router.get('/agent-install.ps1', '获取 Windows Agent 短安装入口', tags, (request) => this.getWindowsBootstrap(request));
+    router.get('/agent-install/c', '获取 Windows Compatibility Go Agent 短安装引导', tags, (request) => this.getWindowsCompatibilityLauncher(request));
+    router.get('/agent-install/compat.exe', '下载 Windows Compatibility Go Agent 主程序', tags, () => this.getWindowsCompatibilityExecutable());
+    router.get('/agent-install/compat-manifest', '获取 Windows Compatibility Go Agent 安装清单', tags, (request) => this.getWindowsCompatibilityManifest(request));
+    router.get('/agent-install/compat-artifact', '下载 Windows Compatibility Go Agent 配套制品', tags, (request) => this.getWindowsCompatibilityArtifact(request));
     router.get('/agent-install', '获取 Linux Go Agent 短安装入口', tags, (request) => this.getLinuxGoBootstrap(request));
     router.get('/api/v1/agents/install/windows/bootstrap.ps1', '获取 Windows Agent bootstrap 脚本', tags, (request) => this.getWindowsBootstrap(request));
-    router.get('/api/v1/agents/install/windows-compatibility/bootstrap.ps1', '获取 Windows Compatibility Agent bootstrap 脚本', tags, (request) => this.getWindowsBootstrap(request));
     router.get('/api/v1/agents/install/windows-adcs/bootstrap.ps1', '获取 Windows AD CS Agent bootstrap 脚本', tags, (request) => this.getWindowsBootstrap(request));
     router.get('/api/v1/agents/install/linux/bootstrap.sh', '获取 Linux Go Agent bootstrap 脚本', tags, (request) => this.getLinuxGoBootstrap(request));
     router.get('/api/v1/agents/install/linux/bundle.tar.gz', '下载 Linux Go Agent 安装包', tags, () => this.getLinuxBundle());
@@ -180,6 +182,7 @@ export class AgentsController {
   private async getWindowsBootstrap(request: HttpRequest) {
     const token = readQuery(request, 'token');
     const session = await this.service.getInstallSessionByToken(token);
+    this.service.assertWindowsPowerShellBootstrapSession(session);
     const payloadMode = singleQuery(request, 'payload') === '1';
     if (request.path === '/agent-install.ps1' && !payloadMode) {
       return {
@@ -202,6 +205,65 @@ export class AgentsController {
         'referrer-policy': 'no-referrer',
       },
       body: renderWindowsBootstrapScript(manifest),
+    };
+  }
+
+  private async getWindowsCompatibilityLauncher(request: HttpRequest) {
+    const token = singleQuery(request, 't') ?? readQuery(request, 'token');
+    const session = await this.service.getInstallSessionByToken(token);
+    this.service.assertWindowsCompatibilityInstallSession(session);
+    const baseUrl = resolveInstallPublicBaseUrl(request);
+    return {
+      statusCode: 200,
+      headers: {
+        'content-type': 'text/plain; charset=utf-8',
+        'cache-control': 'no-store, no-cache, must-revalidate',
+        'referrer-policy': 'no-referrer',
+      },
+      body: renderWindowsCompatibilityPsLauncher(baseUrl, token),
+    };
+  }
+
+  private async getWindowsCompatibilityExecutable() {
+    const artifact = await this.service.readWindowsCompatibilityArtifact('GCAC.WindowsCompatibilityAgent.exe');
+    return {
+      statusCode: 200,
+      headers: {
+        'content-type': 'application/octet-stream',
+        'content-disposition': `attachment; filename="${artifact.filename}"`,
+        'cache-control': 'no-store, no-cache, must-revalidate',
+      },
+      body: artifact.content,
+    };
+  }
+
+  private async getWindowsCompatibilityArtifact(request: HttpRequest) {
+    const name = readQuery(request, 'name');
+    const artifact = await this.service.readWindowsCompatibilityArtifact(name);
+    return {
+      statusCode: 200,
+      headers: {
+        'content-type': 'application/octet-stream',
+        'content-disposition': `attachment; filename="${artifact.filename}"`,
+        'cache-control': 'no-store, no-cache, must-revalidate',
+      },
+      body: artifact.content,
+    };
+  }
+
+  private async getWindowsCompatibilityManifest(request: HttpRequest) {
+    const token = readQuery(request, 'token');
+    const session = await this.service.getInstallSessionByToken(token);
+    const manifest = await this.service.buildWindowsCompatibilityInstallManifest(session, resolveInstallPublicBaseUrl(request));
+    await this.service.consumeInstallSessionByToken(token, request.context.ip);
+    return {
+      statusCode: 200,
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store, no-cache, must-revalidate',
+        'referrer-policy': 'no-referrer',
+      },
+      body: manifest,
     };
   }
 
@@ -1455,9 +1517,28 @@ function renderWindowsBootstrapScript(manifest: unknown): string {
     // 不能像落盘脚本那样依赖 BOM 识别 UTF-8。
     return renderWindowsAdcsBootstrapScript(manifest);
   }
-  const script = WINDOWS_COMPATIBILITY_PLATFORMS.has(String(platform)) ? renderWindowsCompatibilityBootstrapScript(manifest) : renderWindowsGoBootstrapScript(manifest);
+  const script = renderWindowsGoBootstrapScript(manifest);
   // 此入口固定由 `irm | iex` 执行。BOM 会被 Invoke-Expression 当成命令名称的一部分。
   return script.charCodeAt(0) === 0xFEFF ? script.slice(1) : script;
+}
+
+function renderWindowsCompatibilityPsLauncher(baseUrl: string, token: string): string {
+  const normalizedBaseUrl = baseUrl.replace(/\/+$/u, '');
+  const quote = (value: string): string => `'${value.replace(/'/gu, "''")}'`;
+  return [
+    "$ErrorActionPreference='Stop'",
+    "$e=Join-Path ([IO.Path]::GetTempPath()) 'gcac-compat-installer.exe'",
+    '$w=New-Object Net.WebClient',
+    '$w.Proxy=$null',
+    "Write-Host '[GCAC] Downloading Windows Compatibility Go Agent...'",
+    `$w.DownloadFile(${quote(`${normalizedBaseUrl}/agent-install/compat.exe`)},$e)`,
+    'try {',
+    `  & $e install ${quote(normalizedBaseUrl)} ${quote(token)}`,
+    '  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }',
+    '} finally {',
+    '  Remove-Item -LiteralPath $e -Force -ErrorAction SilentlyContinue',
+    '}',
+  ].join('\r\n');
 }
 
 function renderWindowsBootstrapLauncher(baseUrl: string, token: string): string {
@@ -1750,89 +1831,6 @@ function renderWindowsGoBootstrapScript(manifest: unknown): string {
     '  }',
     '}',
     "Write-Host 'GCAC Windows Agent bootstrap completed: ' + $binaryName",
-  ].join('\r\n');
-}
-
-function renderWindowsCompatibilityBootstrapScript(manifest: unknown): string {
-  return renderWindowsCompatibilityGoBootstrapScript(manifest);
-}
-
-function renderWindowsCompatibilityGoBootstrapScript(manifest: unknown): string {
-  const input = manifest && typeof manifest === 'object' ? (manifest as Record<string, unknown>) : {};
-  const artifacts = Array.isArray(input.artifacts) ? input.artifacts : [];
-  const quote = (value: string): string => `'${value.replace(/'/gu, "''")}'`;
-  const artifactLines = artifacts.map((artifact) => {
-    if (!artifact || typeof artifact !== 'object') return '';
-    const entry = artifact as Record<string, unknown>;
-    const relativePath = String(entry.path ?? '').replace(/\\/gu, '/');
-    const content = String(entry.content ?? '');
-    if (!relativePath || !content) return '';
-    const base64 = entry.encoding === 'base64' ? content : Buffer.from(content, 'utf8').toString('base64');
-    return [
-      `$artifactPath = Join-Path $root ${quote(relativePath)}`,
-      'New-Item -ItemType Directory -Force -Path (Split-Path -Parent $artifactPath) | Out-Null',
-      `[System.IO.File]::WriteAllBytes($artifactPath, [System.Convert]::FromBase64String(${quote(base64)}))`,
-    ].join('\r\n');
-  }).filter(Boolean);
-  const tenantId = quote(String(input.tenantId ?? ''));
-  const agentKey = quote(String(input.agentKey ?? ''));
-  const enrollmentToken = quote(String(input.enrollmentToken ?? ''));
-  const controlPlaneUrl = quote(String(input.controlPlaneUrl ?? ''));
-  const installRoot = quote(String(input.installRoot ?? 'C:\\Program Files\\GCAC\\WindowsCompatibilityAgent'));
-  const configDir = quote(String(input.configDir ?? 'C:\\ProgramData\\GCAC\\WindowsCompatibilityAgent\\config'));
-  const dataDir = quote(String(input.dataDir ?? 'C:\\ProgramData\\GCAC\\WindowsCompatibilityAgent\\data'));
-  const logDir = quote(String(input.logDir ?? 'C:\\ProgramData\\GCAC\\WindowsCompatibilityAgent\\logs'));
-  const startAfterInstall = input.startAfterInstall === true ? '$true' : '$false';
-  return [
-    "$ErrorActionPreference = 'Stop'",
-    "$ProgressPreference = 'SilentlyContinue'",
-    `$root = Join-Path $env:TEMP ${quote(`gcac-windows-compatibility-agent-${String(input.sessionId ?? 'install')}`)}`,
-    'New-Item -ItemType Directory -Force -Path $root | Out-Null',
-    ...artifactLines,
-    `$installRoot = ${installRoot}`,
-    `$configDir = ${configDir}`,
-    `$dataDir = ${dataDir}`,
-    `$logDir = ${logDir}`,
-    '$serviceName = "GCACWindowsCompatibilityAgent"',
-    '$displayName = "GCAC Windows Compatibility Agent"',
-    '$agentSource = Join-Path $root "GCAC.WindowsCompatibilityAgent.exe"',
-    '$scannerSource = Join-Path $root "plugins/windows-runtime-discovery.exe"',
-    '$iisSource = Join-Path $root "web-iis/web-iis-agent-side-plugin.exe"',
-    '$updaterSource = Join-Path $root "gcac-agent-updater.exe"',
-    'foreach ($required in @($agentSource, $scannerSource, $iisSource, $updaterSource)) { if (-not (Test-Path -LiteralPath $required)) { throw "Compatibility Go artifact missing: $required" } }',
-    '$existing = Get-Service -Name $serviceName -ErrorAction SilentlyContinue',
-    'if ($null -ne $existing) { if ($existing.Status -ne "Stopped") { Stop-Service -Name $serviceName -Force -ErrorAction Stop }; & sc.exe delete $serviceName | Out-Null; Start-Sleep -Seconds 1 }',
-    'New-Item -ItemType Directory -Force -Path $installRoot, (Join-Path $installRoot "plugins"), $configDir, $dataDir, $logDir | Out-Null',
-    '$agentTarget = Join-Path $installRoot "GCAC.WindowsCompatibilityAgent.exe"',
-    '$scannerTarget = Join-Path $installRoot "plugins/windows-runtime-discovery.exe"',
-    '$iisTarget = Join-Path $installRoot "plugins/web-iis-agent-side-plugin.exe"',
-    '$updaterTarget = Join-Path $installRoot "gcac-agent-updater.exe"',
-    'Copy-Item -LiteralPath $agentSource -Destination $agentTarget -Force',
-    'Copy-Item -LiteralPath $scannerSource -Destination $scannerTarget -Force',
-    'Copy-Item -LiteralPath $iisSource -Destination $iisTarget -Force',
-    'Copy-Item -LiteralPath $updaterSource -Destination $updaterTarget -Force',
-    '$configPath = Join-Path $configDir "agent.config.json"',
-    '$policyDir = Join-Path $dataDir "policy"',
-    'New-Item -ItemType Directory -Force -Path $policyDir | Out-Null',
-    'function ConvertTo-CompatibilityJsonString {',
-    '  param([AllowNull()][string]$Value)',
-    '  if ($null -eq $Value) { return "null" }',
-    '  $escaped = $Value.Replace(\'\\\', \'\\\\\').Replace(\'"\', \'\\"\').Replace("`r", \'\\r\').Replace("`n", \'\\n\').Replace("`t", \'\\t\')',
-    '  return "`\"$escaped`\""',
-    '}',
-    `$configJson = '{' + ('"schemaVersion":' + (ConvertTo-CompatibilityJsonString 'compatibility-agent.go.windows.config.v1') + ',') + ('"tenantId":' + (ConvertTo-CompatibilityJsonString ${tenantId}) + ',') + ('"agentKey":' + (ConvertTo-CompatibilityJsonString ${agentKey}) + ',') + ('"enrollmentToken":' + (ConvertTo-CompatibilityJsonString ${enrollmentToken}) + ',') + ('"controlPlaneUrl":' + (ConvertTo-CompatibilityJsonString ${controlPlaneUrl}) + ',') + '"heartbeatIntervalSeconds":10,"taskPollIntervalSeconds":5,"healthCheckIntervalSeconds":30,"offlineTimeoutSeconds":60,"managementListenAddress":"0.0.0.0","managementPort":18932,' + ('"authorizationMaterialPath":' + (ConvertTo-CompatibilityJsonString (Join-Path $policyDir 'agent-trust-material.json')) + ',') + '"receiptKeyId":"agent-receipt-key-id",' + ('"receiptSigningKeyPath":' + (ConvertTo-CompatibilityJsonString (Join-Path $policyDir 'agent-receipt-signing-key.bin')) + ',') + ('"receiptKeySetPath":' + (ConvertTo-CompatibilityJsonString (Join-Path $policyDir 'agent-receipt-keyset.json')) + ',') + '"paths":{"windows":{' + ('"configPath":' + (ConvertTo-CompatibilityJsonString $configPath) + ',') + ('"dataDir":' + (ConvertTo-CompatibilityJsonString $dataDir) + ',') + ('"logDir":' + (ConvertTo-CompatibilityJsonString $logDir)) + '}},"service":{"name":"GCACWindowsCompatibilityAgent","displayName":"GCAC Windows Compatibility Agent"}}'`,
-    '[System.IO.File]::WriteAllText($configPath, $configJson, (New-Object Text.UTF8Encoding($false)))',
-    '& netsh.exe advfirewall firewall delete rule name="GCAC Windows Compatibility Agent Management TCP 18932" 2>$null | Out-Null',
-    '& netsh.exe advfirewall firewall add rule name="GCAC Windows Compatibility Agent Management TCP 18932" dir=in action=allow protocol=TCP localport=18932 program="$agentTarget" profile=any | Out-Null',
-    'if ($LASTEXITCODE -ne 0) { throw "Compatibility Agent firewall rule creation failed: 18932" }',
-    '$serviceCommand = "`\"$agentTarget`\" service run --config=`\"$configPath`\""',
-    'New-Service -Name $serviceName -BinaryPathName $serviceCommand -DisplayName $displayName -StartupType Automatic | Out-Null',
-    '& sc.exe failure $serviceName reset= 86400 actions= restart/5000/restart/15000 | Out-Null',
-    `$metadataPath = Join-Path (Split-Path -Parent $configDir) 'service.install.json'`,
-    `$metadata = '{' + ('"serviceName":' + (ConvertTo-CompatibilityJsonString $serviceName) + ',') + ('"displayName":' + (ConvertTo-CompatibilityJsonString $displayName) + ',') + ('"installRoot":' + (ConvertTo-CompatibilityJsonString $installRoot) + ',') + ('"configPath":' + (ConvertTo-CompatibilityJsonString $configPath) + ',') + ('"dataDir":' + (ConvertTo-CompatibilityJsonString $dataDir) + ',') + ('"logDir":' + (ConvertTo-CompatibilityJsonString $logDir) + ',') + ('"binaryPath":' + (ConvertTo-CompatibilityJsonString $agentTarget) + ',') + '"runtime":"go","toolchain":"go1.20","productLine":"windows-compat-full-agent","compatibilityProfile":"windows-server-2008-r2-to-2012-r2"}'`,
-    '[System.IO.File]::WriteAllText($metadataPath, $metadata, (New-Object Text.UTF8Encoding($false)))',
-    `if (${startAfterInstall}) { Start-Service -Name $serviceName }`,
-    'Write-Host "GCAC Windows Compatibility Go Agent bootstrap completed."',
   ].join('\r\n');
 }
 

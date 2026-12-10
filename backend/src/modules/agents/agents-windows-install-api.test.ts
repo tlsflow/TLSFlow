@@ -27,12 +27,11 @@ describe('Agent 一键安装会话', () => {
     const body = response.body as InstallSessionResponse;
     assert.equal(body.platform, 'windows_go_service');
     assert.match(body.bootstrapUrl, /^http:\/\/10\.255\.0\.85:5172\/agent-install\.ps1\?token=/);
-    assert.match(body.installCommand, /HttpWebRequest/);
-    assert.match(body.installCommand, /Install failed/);
-
     const token = new URL(body.bootstrapUrl).searchParams.get('token');
     assert.ok(token);
     assert.match(token, /^\d{8}$/);
+    assert.equal(body.installCommand, `irm 'http://10.255.0.85:5172/agent-install.ps1?token=${token}' | iex`);
+    assert.doesNotMatch(body.installCommand, /HttpWebRequest|MemoryStream/i);
     const bootstrap = await app.inject({
       method: 'GET',
       path: `/agent-install.ps1?token=${encodeURIComponent(token)}`,
@@ -115,8 +114,8 @@ describe('Agent 一键安装会话', () => {
     assert.equal(response.statusCode, 201, JSON.stringify(response.body));
     const body = response.body as InstallSessionResponse & { gatewayId?: string };
     assert.equal(body.gatewayId, gateway.id);
-    assert.match(body.installCommand, /HttpWebRequest/);
-    assert.doesNotMatch(body.installCommand, /WebProxy|NetworkCredential|--proxy/);
+    assert.match(body.installCommand, /^irm 'http:\/\/10\.255\.0\.85:5172\/agent-install\.ps1\?token=\d{8}' \| iex$/);
+    assert.doesNotMatch(body.installCommand, /WebProxy|NetworkCredential|--proxy|HttpWebRequest/);
 
     const token = new URL(body.bootstrapUrl).searchParams.get('token');
     assert.ok(token);
@@ -188,7 +187,7 @@ describe('Agent 一键安装会话', () => {
     }
   });
 
-  it('Windows Compatibility 安装会话返回专用 bootstrap，不调用 Go Agent register-once', async () => {
+  it('Windows Compatibility 安装会话返回 PowerShell 2.0+ 短引导命令与纯 Go 安装清单/二进制直下入口', async () => {
     const app = await createTestApp();
     const response = await app.inject({
       method: 'POST',
@@ -204,43 +203,98 @@ describe('Agent 一键安装会话', () => {
     const body = response.body as InstallSessionResponse;
     assert.equal(body.platform, 'windows_compatibility_service');
     assert.equal(body.serviceName, 'GCACWindowsCompatibilityAgent');
-    assert.match(body.bootstrapUrl, /^http:\/\/10\.255\.0\.85:5172\/agent-install\.ps1\?token=/);
-    assert.match(body.installCommand, /HttpWebRequest/);
+    assert.match(body.bootstrapUrl, /^http:\/\/10\.255\.0\.85:5172\/agent-install\/c\?t=/);
 
-    const token = new URL(body.bootstrapUrl).searchParams.get('token');
+    const token = new URL(body.bootstrapUrl).searchParams.get('t');
     assert.ok(token);
     assert.match(token, /^\d{8}$/);
-    const bootstrap = await app.inject({
+    assert.equal(
+      body.installCommand,
+      `iex (new-object net.webclient).DownloadString('http://10.255.0.85:5172/agent-install/c?t=${token}')`,
+    );
+    assert.doesNotMatch(body.installCommand, /HttpWebRequest|CopyTo|IsNullOrWhiteSpace|ExecutionPolicy/i);
+
+    // 短引导入口返回 PowerShell 2.0 兼容极简脚本（无 BOM，且不提前消耗一次性 token）。
+    const launcher = await app.inject({
       method: 'GET',
-      path: `/api/v1/agents/install/windows-compatibility/bootstrap.ps1?token=${encodeURIComponent(token)}`,
-      headers: requestHeaders('tenant_windows_compat_install_session', 'req_windows_compat_bootstrap', {
+      path: `/agent-install/c?t=${encodeURIComponent(token)}`,
+      headers: requestHeaders('tenant_windows_compat_install_session', 'req_windows_compat_launcher', {
         host: '127.0.0.1:3003',
         origin: 'http://10.255.0.85:5172',
       }),
     });
-    assert.equal(bootstrap.statusCode, 200, JSON.stringify(bootstrap.body));
-    const script = String(bootstrap.body);
-    assert.notEqual(script.charCodeAt(0), 0xFEFF, 'Windows Compatibility bootstrap 通过 irm | iex 执行，不能包含 UTF-8 BOM');
-    assert.match(script, /GCAC\.WindowsCompatibilityAgent\.exe/);
-    assert.doesNotMatch(script, /GCAC\.WindowsCompatibilityAgent\.exe\.config/);
-    assert.match(script, /plugins\/windows-runtime-discovery\.exe/);
-    assert.match(script, /web-iis\/web-iis-agent-side-plugin\.exe/);
-    assert.match(script, /gcac-agent-updater\.exe/);
-    assert.match(script, /GCACWindowsCompatibilityAgent/);
-    assert.match(script, /compatibility-agent\.go\.windows\.config\.v1/);
-    assert.match(script, /GCAC Windows Compatibility Go Agent bootstrap completed/);
-    assert.match(script, /GCAC Windows Compatibility Agent Management TCP 18932/);
-    assert.match(script, /advfirewall firewall delete rule name="GCAC Windows Compatibility Agent Management TCP 18932" 2>\$null/);
-    assert.doesNotMatch(script, /-notmatch.*没有规则匹配|Compatibility Agent firewall rule cleanup failed/);
-    assert.doesNotMatch(script, /JavaScriptSerializer/);
-    assert.doesNotMatch(script, /ConvertFrom-Json|ConvertTo-Json/);
-    assert.doesNotMatch(script, /\$manifest\.(?:tenantId|agentKey|enrollmentToken|controlPlaneUrl|artifacts|startAfterInstall)/);
-    assert.doesNotMatch(script, /\$manifest\.artifacts|\$artifact\.content/);
-    assert.match(script, /Write-Host/);
-    assert.match(script, /ConvertTo-CompatibilityJsonString/);
-    assert.doesNotMatch(script, /register-once/);
-    assert.doesNotMatch(script, /full-agent\.go\.windows\.config\.v1/);
-    assertWindowsCompatibilityBootstrapUsesGoArtifacts(script);
+    assert.equal(launcher.statusCode, 200, JSON.stringify(launcher.body));
+    const launcherBody = String(launcher.body);
+    assert.notEqual(launcherBody.charCodeAt(0), 0xFEFF, '短引导脚本通过 iex 执行，不能包含 UTF-8 BOM');
+    assert.match(launcherBody, /DownloadFile\('http:\/\/10\.255\.0\.85:5172\/agent-install\/compat\.exe',\$e\)/);
+    assert.match(launcherBody, new RegExp(`& \\$e install 'http://10\\.255\\.0\\.85:5172' '${token}'`));
+    assert.doesNotMatch(launcherBody, /CopyTo|ConvertFrom-Json|ConvertTo-Json|IsNullOrWhiteSpace|New-Service|FromBase64String/);
+
+    // 旧 PowerShell 引导入口不得再接受 Compatibility 安装会话。
+    const rejectedPs1 = await app.inject({
+      method: 'GET',
+      path: `/agent-install.ps1?token=${encodeURIComponent(token)}`,
+      headers: requestHeaders('tenant_windows_compat_install_session', 'req_windows_compat_ps1_rejected', {
+        host: '127.0.0.1:3003',
+        origin: 'http://10.255.0.85:5172',
+      }),
+    });
+    assert.equal(rejectedPs1.statusCode, 400, JSON.stringify(rejectedPs1.body));
+
+    const manifestResponse = await app.inject({
+      method: 'GET',
+      path: `/agent-install/compat-manifest?token=${encodeURIComponent(token)}`,
+      headers: requestHeaders('tenant_windows_compat_install_session', 'req_windows_compat_manifest', {
+        host: '127.0.0.1:3003',
+        origin: 'http://10.255.0.85:5172',
+      }),
+    });
+    assert.equal(manifestResponse.statusCode, 200, JSON.stringify(manifestResponse.body));
+    const manifest = manifestResponse.body as Record<string, unknown>;
+    assert.equal(manifest.platform, 'windows_compatibility_service');
+    assert.equal(manifest.serviceName, 'GCACWindowsCompatibilityAgent');
+    assert.equal(manifest.controlPlaneUrl, 'http://10.255.0.85:5172');
+    assert.equal(manifest.managementPort, 18932);
+    assertWindowsCompatibilityManifestUsesGoArtifacts(manifest);
+
+    // 一次性 token 消费后不能重复使用。
+    const replay = await app.inject({
+      method: 'GET',
+      path: `/agent-install/compat-manifest?token=${encodeURIComponent(token)}`,
+      headers: requestHeaders('tenant_windows_compat_install_session', 'req_windows_compat_manifest_replay', {
+        host: '127.0.0.1:3003',
+        origin: 'http://10.255.0.85:5172',
+      }),
+    });
+    assert.equal(replay.statusCode, 403, JSON.stringify(replay.body));
+
+    // 主程序与配套二进制直下入口校验。
+    const exeResponse = await app.inject({
+      method: 'GET',
+      path: '/agent-install/compat.exe',
+      headers: requestHeaders('tenant_windows_compat_install_session', 'req_windows_compat_exe'),
+    });
+    assert.equal(exeResponse.statusCode, 200);
+    assert.ok(Buffer.isBuffer(exeResponse.body));
+    const expectedExeHash = createHash('sha256')
+      .update(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../../../agents/windows-compat-full-agent/dist/GCAC.WindowsCompatibilityAgent.exe')))
+      .digest('hex');
+    assert.equal(createHash('sha256').update(exeResponse.body).digest('hex'), expectedExeHash);
+
+    const discoveryResponse = await app.inject({
+      method: 'GET',
+      path: '/agent-install/compat-artifact?name=windows-runtime-discovery.exe',
+      headers: requestHeaders('tenant_windows_compat_install_session', 'req_windows_compat_discovery'),
+    });
+    assert.equal(discoveryResponse.statusCode, 200);
+    assert.ok(Buffer.isBuffer(discoveryResponse.body));
+
+    const unknownArtifact = await app.inject({
+      method: 'GET',
+      path: '/agent-install/compat-artifact?name=../secret.txt',
+      headers: requestHeaders('tenant_windows_compat_install_session', 'req_windows_compat_unknown'),
+    });
+    assert.equal(unknownArtifact.statusCode, 404);
   });
 
   it('Windows AD CS 安装会话使用独立平台、角色、目录、服务、端口和制品', async () => {
@@ -553,32 +607,22 @@ function assertWindowsGoBootstrapUsesLatestAmd64Artifact(manifest: Record<string
   assert.equal(updaterActualHash, updaterExpectedHash, 'Windows bootstrap 必须分发当前 amd64 升级器');
 }
 
-function assertWindowsCompatibilityBootstrapUsesGoArtifacts(script: string): void {
-  const artifacts = new Map<string, string>();
-  const lines = script.split(/\r?\n/u);
-  for (let index = 0; index < lines.length; index += 1) {
-    const pathMatch = /^\$artifactPath = Join-Path \$root '([^']+)'$/u.exec(lines[index] ?? '');
-    if (!pathMatch) continue;
-    const encodedLine = lines[index + 2] ?? '';
-    const marker = "FromBase64String('";
-    const encodedStart = encodedLine.indexOf(marker);
-    const encodedEnd = encodedStart < 0 ? -1 : encodedLine.indexOf("')", encodedStart + marker.length);
-    assert.ok(encodedStart >= 0 && encodedEnd > encodedStart, `Compatibility Bootstrap 产物缺少 Base64 内容: ${pathMatch[1]}`);
-    artifacts.set(pathMatch[1], encodedLine.slice(encodedStart + marker.length, encodedEnd));
-  }
+function assertWindowsCompatibilityManifestUsesGoArtifacts(manifest: Record<string, unknown>): void {
+  const artifacts = manifest.artifacts as Array<{ name: string; targetPath: string; url: string; sha256: string }>;
+  assert.ok(Array.isArray(artifacts), 'Compatibility Manifest 必须包含 artifacts 数组');
   const expected = [
-    ['GCAC.WindowsCompatibilityAgent.exe', '../../../../agents/windows-compat-full-agent/dist/GCAC.WindowsCompatibilityAgent.exe'],
-    ['gcac-agent-updater.exe', '../../../../agents/windows-compat-full-agent/dist/gcac-agent-updater.exe'],
-    ['plugins/windows-runtime-discovery.exe', '../../../../agents/windows-compat-full-agent/dist/plugins/windows-runtime-discovery.exe'],
-    ['web-iis/web-iis-agent-side-plugin.exe', '../../../../agents/windows-compat-full-agent/dist/web-iis/web-iis-agent-side-plugin.exe'],
+    ['GCAC.WindowsCompatibilityAgent.exe', 'GCAC.WindowsCompatibilityAgent.exe', '../../../../agents/windows-compat-full-agent/dist/GCAC.WindowsCompatibilityAgent.exe'],
+    ['gcac-agent-updater.exe', 'gcac-agent-updater.exe', '../../../../agents/windows-compat-full-agent/dist/gcac-agent-updater.exe'],
+    ['windows-runtime-discovery.exe', 'plugins/windows-runtime-discovery.exe', '../../../../agents/windows-compat-full-agent/dist/plugins/windows-runtime-discovery.exe'],
+    ['web-iis-agent-side-plugin.exe', 'plugins/web-iis-agent-side-plugin.exe', '../../../../agents/windows-compat-full-agent/dist/web-iis/web-iis-agent-side-plugin.exe'],
   ] as const;
-  assert.deepEqual([...artifacts.keys()].sort(), expected.map(([path]) => path).sort(), 'Compatibility Bootstrap 只能分发四个 Go 产物');
-  for (const [relativePath, sourcePath] of expected) {
-    const encoded = artifacts.get(relativePath);
-    assert.ok(encoded, `Compatibility Bootstrap 缺少 ${relativePath}`);
+  assert.deepEqual(artifacts.map((item) => item.name), expected.map(([name]) => name), 'Compatibility Manifest 只能分发四个 Go 产物');
+  for (const [name, targetPath, sourcePath] of expected) {
+    const entry = artifacts.find((item) => item.name === name);
+    assert.ok(entry, `Compatibility Manifest 缺少 ${name}`);
+    assert.equal(entry.targetPath, targetPath);
     const expectedHash = createHash('sha256').update(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), sourcePath))).digest('hex');
-    const actualHash = createHash('sha256').update(Buffer.from(encoded, 'base64')).digest('hex');
-    assert.equal(actualHash, expectedHash, `Compatibility Bootstrap 产物哈希不匹配: ${relativePath}`);
+    assert.equal(entry.sha256, expectedHash, `Compatibility Manifest 产物哈希不匹配: ${name}`);
   }
 }
 

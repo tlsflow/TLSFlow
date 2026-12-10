@@ -1,7 +1,7 @@
 import { issueGatewayPolicy } from '../../gateway-agents/gateway-policy.service.js';
 import { createHash, createPrivateKey, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -224,6 +224,7 @@ export class AgentsApplicationService {
   private readonly offlineTimeoutCounts = new Map<string, number>();
   private readonly activeUpgradeLocks = new Set<string>();
   private readonly localReleaseSync = new Map<string, Promise<void>>();
+  private readonly localReleaseArtifactCache = new Map<string, { artifactPath: string; version: string; size: number; mtimeMs: number }>();
   private adcsRegistrationProvisioner?: (input: { tenantId: string; agentId: string; agentKey: string; name: string; caConfig?: string; pluginVersionId: string }) => Promise<void>;
   private certificateTaskResultHandler?: (input: {
     task: AgentTaskEnvelope;
@@ -1873,8 +1874,7 @@ export class AgentsApplicationService {
     await this.repository.createEnrollmentToken(enrollmentTokenRecord);
     await this.repository.createInstallSession(stored);
     const encodedToken = encodeURIComponent(bootstrapToken);
-    const route = installRouteForPlatform(stored.platform);
-    const bootstrapUrl = `${stored.controlPlaneUrl}${route}?token=${encodedToken}`;
+    const bootstrapUrl = installBootstrapUrlForPlatform(stored.controlPlaneUrl, stored.platform, encodedToken);
     // 安装命令始终只携带一次性 bootstrap token；是否启用 Gateway 及具体 Gateway
     // 由服务端安装会话根据 token 决定，并在返回的安装脚本 manifest 中注入，
     // 不能把代理地址和短期代理密码暴露在用户复制的命令里。
@@ -1928,8 +1928,16 @@ export class AgentsApplicationService {
     return session;
   }
 
-  async buildWindowsInstallManifest(session: AgentInstallSession, baseUrl = session.controlPlaneUrl, bootstrapToken?: string): Promise<AgentInstallSessionManifest> {
-    requireInstallPlatform(session.platform, WINDOWS_INSTALL_PLATFORMS, '安装会话不是 Windows 平台');
+  assertWindowsPowerShellBootstrapSession(session: AgentInstallSession): void {
+    requireInstallPlatform(session.platform, WINDOWS_INSTALL_PLATFORMS, '安装会话不是 Windows PowerShell 引导平台');
+  }
+
+  assertWindowsCompatibilityInstallSession(session: AgentInstallSession): void {
+    requireInstallPlatform(session.platform, ['windows_compatibility_service'], '安装会话不是 Windows Compatibility 平台');
+  }
+
+  async buildWindowsInstallManifest(session: AgentInstallSession, baseUrl = session.controlPlaneUrl, _bootstrapToken?: string): Promise<AgentInstallSessionManifest> {
+    requireInstallPlatform(session.platform, WINDOWS_INSTALL_PLATFORMS, '安装会话不是 Windows PowerShell 引导平台');
     await this.trustMaterialIssuer?.refreshTrustedKeySet?.();
     const agentVersion = session.role === 'gateway' ? getGatewayAgentInstallMaterials('windows_go', 'amd64').version : session.platform === 'windows_adcs_service' ? await readWindowsAdcsAgentVersion() : undefined;
     return {
@@ -1948,6 +1956,52 @@ export class AgentsApplicationService {
           }
         : {}),
       ...(session.role === 'gateway' ? await this.relayInstallManifest() : {}),
+    };
+  }
+
+  async buildWindowsCompatibilityInstallManifest(session: AgentInstallSession, baseUrl = session.controlPlaneUrl) {
+    this.assertWindowsCompatibilityInstallSession(session);
+    await ensureWindowsCompatibilityBundleAvailable();
+    await this.trustMaterialIssuer?.refreshTrustedKeySet?.();
+    const normalizedBaseUrl = baseUrl.replace(/\/+$/u, '');
+    const artifacts = await Promise.all(WINDOWS_COMPATIBILITY_ARTIFACTS.map(async (item) => {
+      const content = await readFile(path.join(windowsCompatibilityReleaseRoot, item.sourceRelativePath));
+      const sha256 = createHash('sha256').update(content).digest('hex');
+      const url = item.name === 'GCAC.WindowsCompatibilityAgent.exe'
+        ? `${normalizedBaseUrl}/agent-install/compat.exe`
+        : `${normalizedBaseUrl}/agent-install/compat-artifact?name=${encodeURIComponent(item.name)}`;
+      return {
+        name: item.name,
+        targetPath: item.targetPath,
+        url,
+        sha256,
+      };
+    }));
+    return {
+      ...this.baseInstallManifest(session, normalizedBaseUrl),
+      artifacts,
+      ...(this.trustMaterialIssuer
+        ? {
+            authorizationTrustKeySet: this.trustMaterialIssuer.getTrustedKeySet(),
+          }
+        : {}),
+      upgradeTrustKeySet: readAgentTrustKeySet(AGENT_UPGRADE_TRUST_KEYS_ENV),
+      releaseTrustKeySet: readAgentTrustKeySet(AGENT_RELEASE_TRUST_KEYS_ENV),
+    };
+  }
+
+  async readWindowsCompatibilityArtifact(name: string): Promise<{ filename: string; content: Buffer }> {
+    const entry = WINDOWS_COMPATIBILITY_ARTIFACTS.find((item) => item.name === name);
+    if (!entry) {
+      throw new AppError('RESOURCE_NOT_FOUND', '不支持的 Windows Compatibility Agent 制品名称', { name });
+    }
+    const absolutePath = path.join(windowsCompatibilityReleaseRoot, entry.sourceRelativePath);
+    if (!existsSync(absolutePath)) {
+      throw new AppError('RESOURCE_NOT_FOUND', 'Windows Compatibility Agent 制品未构建', { name });
+    }
+    return {
+      filename: entry.name,
+      content: await readFile(absolutePath),
     };
   }
 
@@ -2394,9 +2448,20 @@ export class AgentsApplicationService {
         for (const architecture of ['amd64', 'arm64'] as const) {
           const artifactPath = resolveGoFullArtifactPath(product.productLine, architecture);
           if (!artifactPath || !existsSync(artifactPath)) continue;
+          const releaseId = localGoFullReleaseId(product.productLine, tenantId, product.version, architecture);
+          const fileStat = await stat(artifactPath);
+          const cached = this.localReleaseArtifactCache.get(releaseId);
+          if (
+            cached
+            && cached.artifactPath === artifactPath
+            && cached.version === product.version
+            && cached.size === fileStat.size
+            && cached.mtimeMs === fileStat.mtimeMs
+          ) {
+            continue;
+          }
           const content = await readFile(artifactPath);
           const checksumSha256 = createHash('sha256').update(content).digest('hex');
-          const releaseId = localGoFullReleaseId(product.productLine, tenantId, product.version, architecture);
           const release: AgentVersionRelease = {
             id: releaseId,
             tenantId,
@@ -2415,6 +2480,12 @@ export class AgentsApplicationService {
             createdBy: 'system:local-build',
           };
           await this.repository.publishVersion(release);
+          this.localReleaseArtifactCache.set(releaseId, {
+            artifactPath,
+            version: product.version,
+            size: fileStat.size,
+            mtimeMs: fileStat.mtimeMs,
+          });
         }
       }
     })();
@@ -3254,13 +3325,18 @@ const windowsCompatibilityReleaseRoot = configuredAgentReleaseBundleRoot
   : path.join(windowsCompatibilityAgentRoot, 'dist');
 const windowsAdcsAgentRoot = resolveRepositoryAgentRoot('windows-adcs-agent');
 const windowsAdcsAgentArtifact = path.join(windowsAdcsAgentRoot, 'dist', 'gcac-adcs-agent.windows-amd64.exe');
-const WINDOWS_INSTALL_PLATFORMS = ['windows_go_service', 'windows_compatibility_service', 'windows_adcs_service'] as const;
+const WINDOWS_INSTALL_PLATFORMS = ['windows_go_service', 'windows_adcs_service'] as const;
 const WINDOWS_GO_INSTALL_PLATFORM = 'windows_go_service' as const;
 const WINDOWS_GO_RUNTIME_INSTALL_PLATFORMS = new Set<AgentInstallSession['platform']>(['windows_go_service', 'windows_compatibility_service']);
 const TRUSTED_AGENT_OS_TYPES = new Set(['linux', 'windows']);
+const WINDOWS_COMPATIBILITY_ARTIFACTS = [
+  { name: 'GCAC.WindowsCompatibilityAgent.exe', sourceRelativePath: 'GCAC.WindowsCompatibilityAgent.exe', targetPath: 'GCAC.WindowsCompatibilityAgent.exe' },
+  { name: 'gcac-agent-updater.exe', sourceRelativePath: 'gcac-agent-updater.exe', targetPath: 'gcac-agent-updater.exe' },
+  { name: 'windows-runtime-discovery.exe', sourceRelativePath: path.join('plugins', 'windows-runtime-discovery.exe'), targetPath: 'plugins/windows-runtime-discovery.exe' },
+  { name: 'web-iis-agent-side-plugin.exe', sourceRelativePath: path.join('web-iis', 'web-iis-agent-side-plugin.exe'), targetPath: 'plugins/web-iis-agent-side-plugin.exe' },
+] as const;
 const WINDOWS_ARTIFACT_LOADERS: Record<(typeof WINDOWS_INSTALL_PLATFORMS)[number], () => Promise<Array<{ path: string; content: string; encoding?: 'utf8' | 'base64' }>>> = {
   windows_go_service: loadWindowsGoAgentArtifacts,
-  windows_compatibility_service: loadWindowsCompatibilityAgentArtifacts,
   windows_adcs_service: loadWindowsAdcsAgentArtifacts,
 };
 
@@ -3276,14 +3352,19 @@ function isTrustedAgentOsType(osType: string): boolean {
   return TRUSTED_AGENT_OS_TYPES.has(osType.split(/[-_]/u)[0] ?? '');
 }
 
-function installRouteForPlatform(platform: AgentInstallSession['platform']): string {
-  const routes: Record<AgentInstallSession['platform'], string> = {
-    windows_go_service: '/agent-install.ps1',
-    windows_compatibility_service: '/agent-install.ps1',
-    windows_adcs_service: '/api/v1/agents/install/windows-adcs/bootstrap.ps1',
-    linux_go_systemd: '/agent-install',
+function installBootstrapUrlForPlatform(
+  controlPlaneUrl: string,
+  platform: AgentInstallSession['platform'],
+  encodedToken: string,
+): string {
+  const routes: Record<AgentInstallSession['platform'], { path: string; param: string }> = {
+    windows_go_service: { path: '/agent-install.ps1', param: 'token' },
+    windows_compatibility_service: { path: '/agent-install/c', param: 't' },
+    windows_adcs_service: { path: '/api/v1/agents/install/windows-adcs/bootstrap.ps1', param: 'token' },
+    linux_go_systemd: { path: '/agent-install', param: 'token' },
   };
-  return routes[platform];
+  const route = routes[platform];
+  return `${controlPlaneUrl}${route.path}?${route.param}=${encodedToken}`;
 }
 
 function installCommandForPlatform(
@@ -3293,7 +3374,7 @@ function installCommandForPlatform(
 ): string {
   const commands: Record<AgentInstallSession['platform'], string> = {
     windows_go_service: windowsInstallCommand(bootstrapUrl),
-    windows_compatibility_service: windowsInstallCommand(bootstrapUrl),
+    windows_compatibility_service: windowsCompatibilityInstallCommand(bootstrapUrl),
     windows_adcs_service: windowsInstallCommand(bootstrapUrl),
     // bootstrap 必须直连控制面。目标机可能残留 HTTP_PROXY（尤其是曾经安装过
     // Gateway Agent 的主机），若继承该代理，请求会被 relay 当成代理请求并返回 407。
@@ -3307,9 +3388,14 @@ function installCommandForPlatform(
     : command;
 }
 
+function windowsCompatibilityInstallCommand(bootstrapUrl: string): string {
+  const escapedUrl = bootstrapUrl.replace(/'/gu, "''");
+  return `iex (new-object net.webclient).DownloadString('${escapedUrl}')`;
+}
+
 function windowsInstallCommand(bootstrapUrl: string): string {
   const escapedUrl = bootstrapUrl.replace(/'/gu, "''");
-  return `& { $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; $u = '${escapedUrl}'; $log = Join-Path ([System.IO.Path]::GetTempPath()) ('gcac-agent-install-' + [guid]::NewGuid().ToString('N') + '.log'); function Write-GcacLog { param([string]$Message) $line = "[$([DateTime]::Now.ToString('s'))] $Message"; Add-Content -LiteralPath $log -Value $line; Write-Host "[GCAC] $Message" }; function Get-GcacText { param([string]$Uri); $last = $null; for ($attempt = 1; $attempt -le 3; $attempt++) { try { $request = [System.Net.HttpWebRequest]::Create($Uri); $request.Method = 'GET'; $request.Proxy = $null; $request.KeepAlive = $true; $request.Timeout = 30000; $response = $request.GetResponse(); try { Write-GcacLog ("HTTP {0} {1}" -f [int]$response.StatusCode, $response.StatusDescription); $stream = $response.GetResponseStream(); try { $memory = New-Object System.IO.MemoryStream; try { $stream.CopyTo($memory); return [System.Text.Encoding]::UTF8.GetString($memory.ToArray()) } finally { $memory.Dispose() } } finally { $stream.Dispose() } } finally { $response.Dispose() } } catch { $last = $_.Exception; Write-GcacLog ("Download attempt {0}/3 failed: {1}" -f $attempt, $last.Message); if ($attempt -lt 3) { Start-Sleep -Seconds $attempt } } }; throw $last }; try { Write-GcacLog 'Downloading install bootstrap through frontend proxy...'; $content = Get-GcacText $u; if ([string]::IsNullOrWhiteSpace($content)) { throw 'Install bootstrap response is empty.' }; Write-GcacLog ('Bootstrap received: {0} bytes.' -f $content.Length); Write-GcacLog ('Debug log: ' + $log); Invoke-Expression $content } catch { Write-GcacLog ('Install failed: ' + $_.Exception.Message); if ($_.Exception.InnerException) { Write-GcacLog ('Inner error: ' + $_.Exception.InnerException.Message) }; Write-Host ('[GCAC] Debug log: ' + $log) -ForegroundColor Yellow; throw } }`;
+  return `irm '${escapedUrl}' | iex`;
 }
 
 function managementPortForInstallPlatform(platform: AgentInstallSession['platform']): number {
@@ -3394,17 +3480,6 @@ async function loadWindowsAdcsAgentArtifacts() {
     content: (await readFile(windowsAdcsAgentArtifact)).toString('base64'),
     encoding: 'base64',
   });
-  return artifacts.sort((left, right) => left.path.localeCompare(right.path));
-}
-
-async function loadWindowsCompatibilityAgentArtifacts() {
-  await ensureWindowsCompatibilityBundleAvailable();
-  const artifacts = await walkWindowsAgentArtifacts(windowsCompatibilityReleaseRoot, [
-    'GCAC.WindowsCompatibilityAgent.exe',
-    'gcac-agent-updater.exe',
-    'plugins/windows-runtime-discovery.exe',
-    'web-iis/web-iis-agent-side-plugin.exe',
-  ]);
   return artifacts.sort((left, right) => left.path.localeCompare(right.path));
 }
 

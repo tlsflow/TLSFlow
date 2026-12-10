@@ -3,13 +3,13 @@ import type { DeviceOnboardingPlatformDescriptor } from '../dto/devices.dto.js';
 
 const agentFields = [] as const;
 const platforms: DeviceOnboardingPlatformDescriptor[] = [
-  descriptor('windows-server-2008-r2', 'devices.platforms.windowsServer2008R2', 'Windows Server', 'AGENT_COMPATIBILITY', 'AGENT', 'AGENT_INSTALL', 'SUPPORTED', agentFields, 'WINDOWS_COMPATIBILITY', 'WINDOWS_POWERSHELL_2'),
+  descriptor('windows-server-2008-r2', 'devices.platforms.windowsServer2008R2', 'Windows Server', 'AGENT_COMPATIBILITY', 'AGENT', 'AGENT_INSTALL', 'SUPPORTED', agentFields, 'WINDOWS_COMPATIBILITY'),
   descriptor('windows-server-2012-r2', 'devices.platforms.windowsServer2012R2', 'Windows Server', 'AGENT_COMPATIBILITY', 'AGENT', 'AGENT_INSTALL', 'SUPPORTED', agentFields, 'WINDOWS_COMPATIBILITY'),
   descriptor('windows-server-2016-plus', 'devices.platforms.windowsServer2016Plus', 'Windows Server', 'AGENT', 'AGENT', 'AGENT_INSTALL', 'SUPPORTED', agentFields, 'WINDOWS_GO'),
-  descriptor('linux-red-hat', 'devices.platforms.linuxRedHat', 'Linux Server', 'AGENT', 'AGENT', 'AGENT_INSTALL', 'SUPPORTED', agentFields, 'LINUX_GO', undefined, 'devices.platforms.linuxRedHatDescription', 'red-hat'),
-  descriptor('linux-debian-ubuntu', 'devices.platforms.linuxDebianUbuntu', 'Linux Server', 'AGENT', 'AGENT', 'AGENT_INSTALL', 'SUPPORTED', agentFields, 'LINUX_GO', undefined, 'devices.platforms.linuxDebianUbuntuDescription', 'debian-ubuntu'),
-  descriptor('linux-kylin', 'devices.platforms.linuxKylin', 'Linux Server', 'AGENT', 'AGENT', 'AGENT_INSTALL', 'SUPPORTED', agentFields, 'LINUX_GO', undefined, 'devices.platforms.linuxKylinDescription', 'kylin'),
-  descriptor('linux-uos', 'devices.platforms.linuxUos', 'Linux Server', 'AGENT', 'AGENT', 'AGENT_INSTALL', 'SUPPORTED', agentFields, 'LINUX_GO', undefined, 'devices.platforms.linuxUosDescription', 'uos'),
+  descriptor('linux-red-hat', 'devices.platforms.linuxRedHat', 'Linux Server', 'AGENT', 'AGENT', 'AGENT_INSTALL', 'SUPPORTED', agentFields, 'LINUX_GO', 'devices.platforms.linuxRedHatDescription', 'red-hat'),
+  descriptor('linux-debian-ubuntu', 'devices.platforms.linuxDebianUbuntu', 'Linux Server', 'AGENT', 'AGENT', 'AGENT_INSTALL', 'SUPPORTED', agentFields, 'LINUX_GO', 'devices.platforms.linuxDebianUbuntuDescription', 'debian-ubuntu'),
+  descriptor('linux-kylin', 'devices.platforms.linuxKylin', 'Linux Server', 'AGENT', 'AGENT', 'AGENT_INSTALL', 'SUPPORTED', agentFields, 'LINUX_GO', 'devices.platforms.linuxKylinDescription', 'kylin'),
+  descriptor('linux-uos', 'devices.platforms.linuxUos', 'Linux Server', 'AGENT', 'AGENT', 'AGENT_INSTALL', 'SUPPORTED', agentFields, 'LINUX_GO', 'devices.platforms.linuxUosDescription', 'uos'),
 ];
 
 const legacyPlatformAliases: Readonly<Record<string, string>> = {
@@ -44,7 +44,6 @@ function descriptor(
   supportStatus: DeviceOnboardingPlatformDescriptor['supportStatus'],
   formSchema: readonly DeviceOnboardingPlatformDescriptor['formSchema'][number][],
   handlerKey?: string,
-  installCommandProfile?: DeviceOnboardingPlatformDescriptor['installCommandProfile'],
   supportDescriptionKey?: string,
   platformFamily?: DeviceOnboardingPlatformDescriptor['platformFamily'],
 ): DeviceOnboardingPlatformDescriptor {
@@ -59,7 +58,6 @@ function descriptor(
     supportStatus,
     formSchema: [...formSchema],
     handlerKey,
-    installCommandProfile,
     platformFamily,
   };
 }

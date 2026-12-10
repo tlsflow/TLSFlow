@@ -1163,6 +1163,25 @@ test('Spec033 统一添加生成 Agent 一键安装会话', async () => {
   const agents = {
     createAgentInstallSession: async (_tenantId: string, input: { platform: string; platformFamily?: string }, _requestId: string, baseUrl: string) => {
       linuxPlatformFamily = input.platformFamily;
+      if (input.platform === 'windows_compatibility') {
+        return ({
+          sessionId: 'aginst_devices_compat_test',
+          platform: 'windows_compatibility_service',
+          expiresAt: '2099-01-01T00:00:00.000Z',
+          bootstrapUrl: `${baseUrl}/agent-install/c?t=12345678`,
+          installCommand: `iex (new-object net.webclient).DownloadString('${baseUrl}/agent-install/c?t=12345678')`,
+          bootstrapTokenPreview: '12345678',
+          serviceName: 'GCACWindowsCompatibilityAgent',
+          displayName: 'GCAC Windows Compatibility Agent',
+          installRoot: 'C:\\Program Files\\GCAC\\WindowsCompatibilityAgent',
+          configDir: 'C:\\ProgramData\\GCAC\\WindowsCompatibilityAgent\\config',
+          dataDir: 'C:\\ProgramData\\GCAC\\WindowsCompatibilityAgent\\data',
+          logDir: 'C:\\ProgramData\\GCAC\\WindowsCompatibilityAgent\\logs',
+          agentKey: 'windows-compat-agent',
+          zone: 'default',
+          enrollmentTokenPreview: 'enroll_redacted',
+        });
+      }
       return ({
         sessionId: 'aginst_devices_test',
         platform: input.platform === 'windows_go' ? 'windows_go_service' : 'linux_go_systemd',
@@ -1193,18 +1212,19 @@ test('Spec033 统一添加生成 Agent 一键安装会话', async () => {
   assert.equal('installMaterials' in windows, false);
   assert.equal('installCommand' in windows, false);
 
+  const expectedCompatCommand = "iex (new-object net.webclient).DownloadString('https://gcac.example.test/agent-install/c?t=12345678')";
   const windows2012 = await service.onboard('tenant-onboarding', {
     platformKey: 'windows-server-2012-r2',
   }, 'user-onboarding', 'request-onboarding-2012', 'https://gcac.example.test');
   if (windows2012.onboardingKind !== 'AGENT_INSTALL') assert.fail('应返回 Agent 安装会话');
-  assert.match(windows2012.installSession.installCommand, /^irm 'https:\/\/gcac\.example\.test\/agent-install\.ps1\?token=12345678' \| iex$/);
+  assert.equal(windows2012.installSession.installCommand, expectedCompatCommand);
 
   const windows2008 = await service.onboard('tenant-onboarding', {
     platformKey: 'windows-server-2008-r2',
   }, 'user-onboarding', 'request-onboarding-2008', 'https://gcac.example.test');
   if (windows2008.onboardingKind !== 'AGENT_INSTALL') assert.fail('应返回 Agent 安装会话');
-  assert.match(windows2008.installSession.installCommand, /^powershell\.exe -NoProfile -ExecutionPolicy Bypass -Command "\(New-Object System\.Net\.WebClient\)\.DownloadFile\('https:\/\/gcac\.example\.test\/agent-install\.ps1\?token=12345678', \(Join-Path \(\[System\.IO\.Path\]::GetTempPath\(\)\) 'gcac-agent-install\.ps1'\)\); & \(Join-Path \(\[System\.IO\.Path\]::GetTempPath\(\)\) 'gcac-agent-install\.ps1'\)"$/);
-  assert.doesNotMatch(windows2008.installSession.installCommand, /DownloadString|\biex\b/);
+  assert.equal(windows2008.installSession.installCommand, expectedCompatCommand);
+  assert.doesNotMatch(windows2008.installSession.installCommand, /ExecutionPolicy|HttpWebRequest/i);
 
   const linuxKylin = await service.onboard('tenant-onboarding', {
     platformKey: 'linux-kylin',
