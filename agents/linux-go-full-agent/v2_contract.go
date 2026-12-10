@@ -329,6 +329,7 @@ func collectAgentFacts(ctx context.Context, request agentV2Request) (bool, strin
 		"elevated":  os.Geteuid() == 0,
 		"groups":    collectLinuxGroups(),
 	})
+	facts = append(facts, collectScriptCapabilityFact())
 	facts = append(facts, collectLinuxCertificateStores()...)
 	envelope := map[string]any{
 		"contractVersion": agentSecurityContract,
@@ -347,6 +348,16 @@ func collectAgentFacts(ctx context.Context, request agentV2Request) (bool, strin
 	}
 	envelope["digest"] = digest
 	return true, "", "", map[string]any{"factEnvelope": envelope}
+}
+
+func collectScriptCapabilityFact() map[string]any {
+	allowedActions := []string{}
+	var policy struct {
+		AllowedActions []string `json:"allowedActions"`
+	}
+	_ = json.Unmarshal([]byte(agentAuthorizationLocalPolicy()), &policy)
+	allowedActions = append(allowedActions, policy.AllowedActions...)
+	return map[string]any{"kind": "script_capability", "supported": containsString(allowedActions, "script.execute"), "allowedActions": allowedActions, "interpreterPath": "/bin/sh", "interpreterVersion": "unknown", "principal": linuxPrincipal()}
 }
 
 func collectLinuxProcesses() []map[string]any {
@@ -671,7 +682,7 @@ func validateAgentPlanOperation(operation agentPlanAction) error {
 	if operation.Input == nil {
 		return errors.New("operation input is required")
 	}
-	if !containsString([]string{"process.list", "service.list", "service.status", "filesystem.stat", "filesystem.read", "filesystem.backup", "filesystem.atomic_replace", "filesystem.restore", "certificate.material.validate", "certificate.store.inspect", "certificate.store.install", "key.generate_csr", "certificate.install_issued", "service.start", "service.stop", "service.reload", "command.execute_allowlisted"}, operation.OperationType) {
+	if !containsString([]string{"process.list", "service.list", "service.status", "filesystem.stat", "filesystem.read", "filesystem.backup", "filesystem.atomic_replace", "filesystem.restore", "certificate.material.validate", "certificate.store.inspect", "certificate.store.install", "key.generate_csr", "certificate.install_issued", "service.start", "service.stop", "service.reload", "command.execute_allowlisted", "script.execute"}, operation.OperationType) {
 		return fmt.Errorf("unsupported Agent operation: %s", operation.OperationType)
 	}
 	if strings.HasPrefix(operation.OperationType, "service.") && v2StringValue(operation.Input, "serviceName") == "" {
@@ -691,6 +702,12 @@ func validateAgentPlanOperation(operation agentPlanAction) error {
 	}
 	if operation.OperationType == "command.execute_allowlisted" {
 		return validateAllowlistedCommandInput(operation)
+	}
+	if operation.OperationType == "script.execute" {
+		return validateScriptExecuteInput(operation)
+	}
+	if operation.OperationType == "script.execute" {
+		return validateScriptExecuteInput(operation)
 	}
 	return nil
 }
@@ -785,6 +802,8 @@ func executeAgentPlan(ctx context.Context, plan agentPlanV2, token AgentCapabili
 				} else {
 					operationDetail, err = executeAllowlistedProgram(operationCtx, operation)
 				}
+			case "script.execute":
+				operationDetail, err = executeScriptOperation(operationCtx, operation)
 			default:
 				err = errors.New("agent.plan.execute 只接受写操作")
 			}
@@ -2115,7 +2134,7 @@ func validateAgentPlanLocalPolicy(plan agentPlanV2) error {
 		return unavailableAgentAuthorizationMaterial("local agent policy is disabled; fail closed")
 	}
 	for _, operation := range plan.Operations {
-		if len(policy.AllowedActions) > 0 && !containsString(policy.AllowedActions, operation.OperationType) {
+		if (operation.OperationType == "script.execute" || len(policy.AllowedActions) > 0) && !containsString(policy.AllowedActions, operation.OperationType) {
 			return errors.New("operation is denied by local policy action scope")
 		}
 		for _, field := range []string{"path", "keyPath", "certificatePath", "configPath", "csrPath"} {

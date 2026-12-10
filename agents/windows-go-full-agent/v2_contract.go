@@ -353,6 +353,7 @@ func collectAgentFacts(ctx context.Context, request agentV2Request) (bool, strin
 	}
 	facts = append(facts, ports...)
 	facts = append(facts, collectWindowsPermissions())
+	facts = append(facts, collectScriptCapabilityFact())
 	// 根信任检查只需要 Windows Root 证书库事实，不需要 Web 配置或站点扫描。
 	facts = append(facts, collectWindowsCertificateStores(scanCtx)...)
 	envelope := map[string]any{
@@ -389,6 +390,18 @@ func collectAgentFacts(ctx context.Context, request agentV2Request) (bool, strin
 	}
 	envelope["digest"] = digest
 	return true, "", "", map[string]any{"factEnvelope": envelope}
+}
+
+func collectScriptCapabilityFact() map[string]any {
+	var policy struct {
+		AllowedActions []string `json:"allowedActions"`
+	}
+	_ = json.Unmarshal([]byte(agentAuthorizationLocalPolicy()), &policy)
+	principal := strings.TrimSpace(os.Getenv("USERNAME"))
+	if principal == "" {
+		principal = "unknown"
+	}
+	return map[string]any{"kind": "script_capability", "supported": v2ContainsString(policy.AllowedActions, "script.execute"), "allowedActions": policy.AllowedActions, "interpreterPath": windowsPowerShellPath, "interpreterVersion": "unknown", "principal": principal}
 }
 
 // collectWindowsCertificateStores 通过固定的 PowerShell 只读命令读取
@@ -678,7 +691,7 @@ func validateAgentPlanOperation(operation agentPlanAction) error {
 	if operation.Input == nil {
 		return errors.New("operation input is required")
 	}
-	if !v2ContainsString([]string{"process.list", "service.list", "service.status", "filesystem.stat", "filesystem.read", "filesystem.backup", "filesystem.atomic_replace", "filesystem.restore", "certificate.material.validate", "certificate.store.inspect", "certificate.store.install", "key.generate_csr", "certificate.install_issued", "certificate.iis.binding.update", "certificate.iis.binding.verify", "certificate.iis.binding.rollback", "certificate.tls.verify", "service.start", "service.stop", "service.restart", "service.reload", "command.execute_allowlisted"}, operation.OperationType) {
+	if !v2ContainsString([]string{"process.list", "service.list", "service.status", "filesystem.stat", "filesystem.read", "filesystem.backup", "filesystem.atomic_replace", "filesystem.restore", "certificate.material.validate", "certificate.store.inspect", "certificate.store.install", "key.generate_csr", "certificate.install_issued", "certificate.iis.binding.update", "certificate.iis.binding.verify", "certificate.iis.binding.rollback", "certificate.tls.verify", "service.start", "service.stop", "service.restart", "service.reload", "command.execute_allowlisted", "script.execute"}, operation.OperationType) {
 		return fmt.Errorf("unsupported Agent operation: %s", operation.OperationType)
 	}
 	if v2ContainsString([]string{"service.status", "service.start", "service.stop", "service.restart", "service.reload"}, operation.OperationType) && stringValue(operation.Input, "serviceName") == "" {
@@ -716,6 +729,9 @@ func validateAgentPlanOperation(operation agentPlanAction) error {
 	}
 	if operation.OperationType == "command.execute_allowlisted" {
 		return validateAllowlistedCommandInput(operation)
+	}
+	if operation.OperationType == "script.execute" {
+		return validateScriptExecuteInput(operation)
 	}
 	return nil
 }
@@ -892,6 +908,8 @@ func executeAgentPlan(ctx context.Context, plan agentPlanV2, token AgentCapabili
 				operationDetail, err = executeServiceRestart(operationCtx, operation)
 			case "command.execute_allowlisted":
 				err = executeAllowlistedProgram(operationCtx, operation)
+			case "script.execute":
+				operationDetail, err = executeScriptOperation(operationCtx, operation)
 			default:
 				err = errors.New("agent.plan.execute 只接受写操作")
 			}
@@ -946,7 +964,7 @@ func executeAgentPlan(ctx context.Context, plan agentPlanV2, token AgentCapabili
 }
 
 func isAgentWriteOperationType(operationType string) bool {
-	return v2ContainsString([]string{"filesystem.backup", "filesystem.atomic_replace", "filesystem.restore", "certificate.store.install", "key.generate_csr", "certificate.install_issued", "certificate.iis.binding.update", "certificate.iis.binding.rollback", "service.start", "service.stop", "service.restart", "service.reload", "command.execute_allowlisted"}, operationType)
+	return v2ContainsString([]string{"filesystem.backup", "filesystem.atomic_replace", "filesystem.restore", "certificate.store.install", "key.generate_csr", "certificate.install_issued", "certificate.iis.binding.update", "certificate.iis.binding.rollback", "service.start", "service.stop", "service.restart", "service.reload", "command.execute_allowlisted", "script.execute"}, operationType)
 }
 
 func unknownAgentWriteDetail(plan agentPlanV2, reason string, fields map[string]any) map[string]any {
@@ -2338,6 +2356,7 @@ func agentAuthorizationLocalPolicy() string {
 		if encoded, err := json.Marshal(map[string]any{
 			"allowedPaths":    paths,
 			"allowedServices": material.LocalPolicy.ServiceRules,
+			"allowedActions":  material.LocalPolicy.AllowedActions,
 		}); err == nil {
 			return string(encoded)
 		}
@@ -2676,6 +2695,7 @@ func validateLocalPolicy(paths, services []string) error {
 	var policy struct {
 		AllowedPaths    []string `json:"allowedPaths"`
 		AllowedServices []string `json:"allowedServices"`
+		AllowedActions  []string `json:"allowedActions"`
 	}
 	if json.Unmarshal([]byte(raw), &policy) != nil {
 		return unavailableAgentAuthorizationMaterial("local agent policy is invalid")
@@ -2701,11 +2721,15 @@ func validateAgentPlanLocalPolicy(plan agentPlanV2) error {
 	var policy struct {
 		AllowedPaths    []string `json:"allowedPaths"`
 		AllowedServices []string `json:"allowedServices"`
+		AllowedActions  []string `json:"allowedActions"`
 	}
 	if err := json.Unmarshal([]byte(raw), &policy); err != nil {
 		return unavailableAgentAuthorizationMaterial("local agent policy is invalid")
 	}
 	for _, operation := range plan.Operations {
+		if operation.OperationType == "script.execute" && !v2ContainsString(policy.AllowedActions, operation.OperationType) {
+			return errors.New("operation is denied by local policy action scope")
+		}
 		for _, field := range []string{"path", "keyPath", "certificatePath", "configPath", "csrPath"} {
 			if path := stringValue(operation.Input, field); path != "" && !pathScopeContains(policy.AllowedPaths, path) {
 				return fmt.Errorf("operation %s is denied by local policy", field)

@@ -6,9 +6,11 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"math/big"
@@ -300,6 +302,114 @@ func TestV2RejectsUnallowlistedOperation(t *testing.T) {
 	}, AgentCapabilityTokenV1{TokenVersion: agentSecurityContract, TokenID: "token-1", AgentID: "agent-1", TenantID: "tenant-1", PluginID: "web.generic", PluginVersionID: "plugin-version-1", Capability: "filesystem.read", PlanDigest: "digest-1", AllowedPaths: []string{"/etc/gcac/example.conf"}})
 	if err == nil {
 		t.Fatal("free command operation must be rejected")
+	}
+}
+
+func TestV2ScriptExecuteRequiresDecisionAndLocalAction(t *testing.T) {
+	content := []byte("echo ok\n")
+	digest := sha256.Sum256(content)
+	operation := agentPlanAction{OperationID: "script-1", OperationType: "script.execute", Stage: "execute", Input: map[string]any{"scriptRef": "fixture", "scriptSha256": hex.EncodeToString(digest[:]), "scriptContentBase64": base64.StdEncoding.EncodeToString(content), "interpreter": "sh", "timeoutSeconds": 30, "inputs": map[string]any{}}, DependsOn: []string{}, IdempotencyKey: "script-1", TimeoutSeconds: 30}
+	if err := validateAgentPlanOperation(operation); err != nil {
+		t.Fatalf("script.execute must be recognized by the Agent contract: %v", err)
+	}
+	plan := agentPlanV2{Operations: []agentPlanAction{operation}}
+	if err := validateAgentPlanAuthorization(plan, PolicyAuthorityDecisionV1{}); err == nil {
+		t.Fatal("script.execute must be rejected when Policy Decision omits the action")
+	}
+	t.Setenv("GCAC_AGENT_LOCAL_POLICY_JSON", `{"allowedPaths":[],"allowedServices":[]}`)
+	if err := validateAgentPlanLocalPolicy(plan); err == nil {
+		t.Fatal("script.execute must be rejected when local allowedActions omits the action")
+	}
+}
+
+func TestScriptExecuteValidatesDigestForbiddenFieldsAndCleansWorkspace(t *testing.T) {
+	content := []byte("printf 'fingerprint=%s secret=%s\\n' ok secret\\n")
+	digest := sha256.Sum256(content)
+	base := agentPlanAction{OperationID: "script-1", OperationType: "script.execute", Stage: "execute", Input: map[string]any{"scriptRef": "fixture", "scriptSha256": hex.EncodeToString(digest[:]), "scriptContentBase64": base64.StdEncoding.EncodeToString(content), "interpreter": "sh", "timeoutSeconds": 5, "inputs": map[string]any{"fingerprint": "ok"}}, DependsOn: []string{}, IdempotencyKey: "script-once", TimeoutSeconds: 5}
+	if err := validateScriptExecuteInput(base); err != nil {
+		t.Fatal(err)
+	}
+	tampered := base
+	tampered.Input = map[string]any{"scriptRef": "fixture", "scriptSha256": hex.EncodeToString(digest[:]), "scriptContentBase64": base64.StdEncoding.EncodeToString(content), "interpreter": "sh", "timeoutSeconds": 5, "inputs": map[string]any{}, "command": "rm -rf /"}
+	if err := validateScriptExecuteInput(tampered); err == nil {
+		t.Fatal("自由命令字段必须拒绝")
+	}
+	badDigest := base
+	badDigest.Input = map[string]any{"scriptRef": "fixture", "scriptSha256": strings.Repeat("a", 64), "scriptContentBase64": base64.StdEncoding.EncodeToString(content), "interpreter": "sh", "timeoutSeconds": 5, "inputs": map[string]any{}}
+	if err := validateScriptExecuteInput(badDigest); err == nil {
+		t.Fatal("摘要错误必须拒绝")
+	}
+	before, _ := filepath.Glob(filepath.Join(os.TempDir(), "gcac-script-*"))
+	detail, err := executeScriptOperation(context.Background(), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(detail["stdout"].(string), "[REDACTED]") {
+		t.Fatalf("输出必须脱敏: %+v", detail)
+	}
+	after, _ := filepath.Glob(filepath.Join(os.TempDir(), "gcac-script-*"))
+	if len(after) != len(before) {
+		t.Fatalf("脚本工作区未清理: before=%v after=%v", before, after)
+	}
+}
+
+func TestScriptExecuteExampleReadsInputJsonAndOutputsCertificateFingerprint(t *testing.T) {
+	const expectedFingerprint = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	content := []byte(`#!/bin/sh
+set -eu
+input="$(cat "$GCAC_INPUT_JSON")"
+fingerprint="$(printf '%s\n' "$input" | sed -n 's/.*"expectedFingerprintSha256":"\([^"]*\)".*/\1/p')"
+test -n "$fingerprint"
+printf '{"certificateFingerprintSha256":"%s"}\n' "$fingerprint"
+`)
+	digest := sha256.Sum256(content)
+	operation := agentPlanAction{
+		OperationID:   "certificate-fingerprint-example",
+		OperationType: "script.execute",
+		Stage:         "execute",
+		Input: map[string]any{
+			"scriptRef":           "certificate-fingerprint-example",
+			"scriptSha256":        hex.EncodeToString(digest[:]),
+			"scriptContentBase64": base64.StdEncoding.EncodeToString(content),
+			"interpreter":         "sh",
+			"timeoutSeconds":      5,
+			"inputs":              map[string]any{"expectedFingerprintSha256": expectedFingerprint},
+		},
+		DependsOn:      []string{},
+		IdempotencyKey: "certificate-fingerprint-example-once",
+		TimeoutSeconds: 5,
+	}
+
+	detail, err := executeScriptOperation(context.Background(), operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(detail["stdout"].(string), expectedFingerprint) {
+		t.Fatalf("示例脚本未从 input.json 输出证书指纹: %+v", detail)
+	}
+}
+
+func TestScriptExecuteTimeoutReturnsContextError(t *testing.T) {
+	content := []byte("sleep 2\n")
+	digest := sha256.Sum256(content)
+	operation := agentPlanAction{OperationID: "script-timeout", OperationType: "script.execute", Stage: "execute", Input: map[string]any{"scriptRef": "fixture", "scriptSha256": hex.EncodeToString(digest[:]), "scriptContentBase64": base64.StdEncoding.EncodeToString(content), "interpreter": "sh", "timeoutSeconds": 1, "inputs": map[string]any{}}, DependsOn: []string{}, IdempotencyKey: "timeout-once", TimeoutSeconds: 1}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := executeScriptOperation(ctx, operation); err == nil {
+		t.Fatal("超时必须返回错误")
+	}
+}
+
+func TestScriptExecuteTruncatesOutput(t *testing.T) {
+	content := []byte("head -c 2000000 /dev/zero\n")
+	digest := sha256.Sum256(content)
+	operation := agentPlanAction{OperationID: "script-output", OperationType: "script.execute", Stage: "execute", Input: map[string]any{"scriptRef": "fixture", "scriptSha256": hex.EncodeToString(digest[:]), "scriptContentBase64": base64.StdEncoding.EncodeToString(content), "interpreter": "sh", "timeoutSeconds": 5, "inputs": map[string]any{}}, DependsOn: []string{}, IdempotencyKey: "output-once", TimeoutSeconds: 5}
+	detail, err := executeScriptOperation(context.Background(), operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail["outputTruncated"] != true || len(detail["stdout"].(string)) > 1024*1024 {
+		t.Fatalf("输出应被截断: truncated=%v len=%d", detail["outputTruncated"], len(detail["stdout"].(string)))
 	}
 }
 

@@ -384,6 +384,36 @@ func TestV2RejectsUnallowlistedOperation(t *testing.T) {
 	}
 }
 
+func TestV2ScriptExecuteRequiresDecisionAndLocalAction(t *testing.T) {
+	content := []byte{0xEF, 0xBB, 0xBF, 'W', 'r', 'i', 't', 'e', '-', 'O', 'u', 't', 'p', 'u', 't', ' ', 'o', 'k', '\n'}
+	digest := sha256.Sum256(content)
+	operation := agentPlanAction{OperationID: "script-1", OperationType: "script.execute", Stage: "execute", Input: map[string]any{"scriptRef": "fixture", "scriptSha256": hex.EncodeToString(digest[:]), "scriptContentBase64": base64.StdEncoding.EncodeToString(content), "interpreter": "powershell", "timeoutSeconds": 30, "inputs": map[string]any{}}, DependsOn: []string{}, IdempotencyKey: "script-1", TimeoutSeconds: 30}
+	if err := validateAgentPlanOperation(operation); err != nil {
+		t.Fatalf("script.execute must be recognized by the Agent contract: %v", err)
+	}
+	plan := agentPlanV2{Operations: []agentPlanAction{operation}}
+	if err := validateAgentPlanAuthorization(plan, PolicyAuthorityDecisionV1{}); err == nil {
+		t.Fatal("script.execute must be rejected when Policy Decision omits the action")
+	}
+	t.Setenv("GCAC_AGENT_LOCAL_POLICY_JSON", `{"allowedPaths":[],"allowedServices":[]}`)
+	if err := validateAgentPlanLocalPolicy(plan); err == nil {
+		t.Fatal("script.execute must be rejected when local allowedActions omits the action")
+	}
+}
+
+func TestScriptExecuteRejectsDigestAndFreeCommandFields(t *testing.T) {
+	content := []byte{0xEF, 0xBB, 0xBF, 'W', 'r', 'i', 't', 'e', '-', 'O', 'u', 't', 'p', 'u', 't', ' ', 'o', 'k', '\n'}
+	digest := sha256.Sum256(content)
+	operation := agentPlanAction{OperationID: "script-1", OperationType: "script.execute", Stage: "execute", Input: map[string]any{"scriptRef": "fixture", "scriptSha256": hex.EncodeToString(digest[:]), "scriptContentBase64": base64.StdEncoding.EncodeToString(content), "interpreter": "powershell", "timeoutSeconds": 30, "inputs": map[string]any{}}, DependsOn: []string{}, IdempotencyKey: "script-1", TimeoutSeconds: 30}
+	if err := validateScriptExecuteInput(operation); err != nil {
+		t.Fatal(err)
+	}
+	operation.Input["command"] = "whoami"
+	if err := validateScriptExecuteInput(operation); err == nil {
+		t.Fatal("自由命令字段必须拒绝")
+	}
+}
+
 func TestV2AcceptsBoundedServiceRestartOperation(t *testing.T) {
 	if err := validateAgentPlanOperation(agentPlanAction{
 		OperationID:    "restart-service",
