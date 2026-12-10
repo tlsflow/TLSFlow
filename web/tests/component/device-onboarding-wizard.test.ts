@@ -298,4 +298,56 @@ describe('DeviceOnboardingWizard', () => {
     wrapper.unmount()
   })
 
+  it('通过 GcGatewaySelect 切换在线网关后更新状态并携带 gatewayId 生成安装命令', async () => {
+    deviceMocks.listDeviceOnboardingPlatforms.mockResolvedValue(response([{
+      key: 'windows-server-2016-plus',
+      displayNameKey: 'devices.platforms.windowsServer2016Plus',
+      productFamily: 'Windows Server',
+      managementMethod: 'AGENT',
+      group: 'AGENT',
+      onboardingKind: 'AGENT_INSTALL',
+      supportStatus: 'SUPPORTED',
+      formSchema: [],
+    }]))
+    gatewayMocks.listGateways.mockResolvedValue(response({
+      items: [
+        { id: 'gw-edge-01', hostname: 'edge-gw-01', ipAddress: '10.255.0.74', status: 'ONLINE', version: '0.1.3', zone: 'dmz' },
+      ],
+    }))
+    deviceMocks.onboardManagedDevice.mockResolvedValue(response({
+      installSession: {
+        installCommand: "irm 'http://10.255.0.85:5172/agent-install.ps1?token=12345678' | iex",
+        expiresAt: '2026-12-10T14:10:00.000Z',
+      },
+    }))
+
+    const wrapper = mount(DeviceOnboardingWizard, {
+      props: { open: true, initialSelection: { kind: 'AGENT_INSTALL', platformKey: 'windows-server-2016-plus' } },
+      global: { plugins: [i18n], stubs: { Teleport: true, GcPluginForm: GcPluginFormStub } },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('.gc-gateway-select').exists()).toBe(true)
+    expect(wrapper.find('.gc-gateway-select .gc-tag').text()).toBe('直连')
+
+    await wrapper.find('.gc-gateway-select__trigger').trigger('click')
+    await flushPromises()
+    const options = wrapper.findAll<HTMLButtonElement>('.gc-gateway-select__option')
+    expect(options).toHaveLength(2)
+    expect(options[1]?.text()).toContain('edge-gw-01')
+    expect(options[1]?.text()).toContain('10.255.0.74 · dmz')
+
+    await options[1]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.gc-gateway-select .gc-tag').text()).toBe('中转')
+
+    await wrapper.find('.gc-button--primary').trigger('click')
+    await flushPromises()
+    expect(deviceMocks.onboardManagedDevice).toHaveBeenCalledWith({
+      platformKey: 'windows-server-2016-plus',
+      gatewayId: 'gw-edge-01',
+    })
+    wrapper.unmount()
+  })
+
 })

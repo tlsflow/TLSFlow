@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { listGateways } from '@/api/modules/gateways.api'
 import { useI18n } from 'vue-i18n'
-import { GcModal, GcPluginForm, GcPluginLogo, type PluginFormSchema } from '@/design-system/components'
+import { GcGatewaySelect, GcModal, GcPluginForm, GcPluginLogo, type GatewaySelectOption, type PluginFormSchema } from '@/design-system/components'
 import { listDeviceOnboardingPlatforms, onboardManagedDevice } from '@/api/modules/devices.api'
 import { listOnboardingPlatforms } from '@/api/modules/application-onboarding.api'
 import { getUnifiedPluginUiResources } from '@/api/modules/plugins.api'
@@ -44,6 +44,23 @@ const missingFields = computed(() => {
 })
 const canSubmit = computed(() => Boolean(selected.value) && missingFields.value.length === 0 && !pending.value)
 const isAgentInstall = computed(() => selected.value?.onboardingKind === 'AGENT_INSTALL')
+const gatewaySelectOptions = computed<GatewaySelectOption[]>(() =>
+  gatewayOptions.value.map((gateway) => {
+    const id = String(gateway.id ?? '')
+    const primaryLabel = String(gateway.hostname || gateway.name || id)
+    const ip = typeof gateway.ipAddress === 'string' && gateway.ipAddress.trim() && gateway.ipAddress.trim() !== primaryLabel
+      ? gateway.ipAddress.trim()
+      : ''
+    const zone = typeof gateway.zone === 'string' && gateway.zone.trim() && gateway.zone.trim() !== 'default'
+      ? gateway.zone.trim()
+      : ''
+    return {
+      id,
+      label: primaryLabel,
+      meta: [ip, zone].filter(Boolean).join(' · ') || undefined,
+    }
+  }),
+)
 const initialAgentPlatformKeys = computed<readonly string[] | undefined>(() => {
   const initialSelection = props.initialSelection
   if (!initialSelection || initialSelection.kind !== 'AGENT_INSTALL') return undefined
@@ -459,14 +476,18 @@ async function copyToClipboard(text: string): Promise<boolean> {
         <p v-if="selected.supportStatus !== 'SUPPORTED'" class="device-wizard__notice">
           {{ supportNotice(selected) }}
         </p>
-        <label v-if="isAgentInstall">
-          <span>{{ t('plugins.standardFields.gateway') }}</span>
-          <select v-model="values.gatewayId">
-            <option value="">{{ t('gateways.policy.direct') }}</option>
-            <option v-for="gateway in gatewayOptions" :key="String(gateway.id)" :value="String(gateway.id)">{{ gateway.hostname || gateway.name || gateway.id }}</option>
-          </select>
-          <span>{{ t('gateways.policy.bidirectional') }}</span>
-        </label>
+        <GcGatewaySelect
+          v-if="isAgentInstall"
+          :model-value="String(values.gatewayId ?? '')"
+          :options="gatewaySelectOptions"
+          :label="t('plugins.standardFields.gateway')"
+          :hint="t('gateways.policy.bidirectional')"
+          :direct-label="t('gateways.policy.direct')"
+          :direct-tag="t('gateways.policy.directShort')"
+          :relay-tag="t('gateways.policy.relayShort')"
+          :disabled="pending"
+          @update:model-value="values.gatewayId = $event"
+        />
         <GcPluginForm
           v-if="selected.pluginVersionId && pluginForm"
           v-model="values"
