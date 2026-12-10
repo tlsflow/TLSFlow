@@ -223,7 +223,17 @@ function collectManifestResourcePaths(manifest: { resources?: UnifiedPluginManif
     }
     if (value && typeof value === 'object') Object.values(value).forEach(collect);
   };
-  Object.values(manifest.resources ?? {}).forEach(collect);
+  for (const [key, value] of Object.entries(manifest.resources ?? {})) {
+    if (key === 'agentScripts' && value && typeof value === 'object') {
+      for (const script of Object.values(value)) {
+        if (script && typeof script === 'object' && typeof (script as { path?: unknown }).path === 'string') {
+          paths.push((script as { path: string }).path);
+        }
+      }
+      continue;
+    }
+    collect(value);
+  }
   return [...new Set(paths)];
 }
 

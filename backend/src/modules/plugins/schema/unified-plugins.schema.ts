@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { AppError } from '../../../common/errors/app-error.js';
 import { isSemVerRange, normalizeMinimumGcacVersion } from '../../../common/version.js';
 import { CREDENTIAL_ACQUIRE_INPUT_SCHEMA_ID, CREDENTIAL_OUTPUT_SCHEMA_ID } from '../capabilities/plugin-capability.registry.js';
 import type {
   CredentialAcquireContract,
   UnifiedPluginCapabilityDescriptor,
+  UnifiedPluginAgentScript,
   UnifiedPluginCapabilityCompatibility,
   UnifiedPluginLogoResources,
   UnifiedPluginManifestV1,
@@ -27,6 +29,7 @@ const executableCodeExtensions = ['.js', '.mjs', '.cjs'];
 const forbiddenExecutableExtensions = ['.ts', '.tsx', '.vue', '.ps1', '.sh', '.bat', '.cmd', '.exe', '.dll', '.so', '.dylib'];
 const maximumResourceCount = 500;
 const maximumResourceBytes = 20 * 1024 * 1024;
+const maximumAgentScriptBytes = 256 * 1024;
 const manifestKeys = new Set([
   'apiVersion', 'kind', 'pluginId', 'version', 'displayNameKey', 'descriptionKey', 'productCategory', 'logoUrl', 'logoSquareUrl', 'defaultLocale', 'publisher', 'runtime',
   'source', 'scope', 'trust', 'support', 'minGcacVersion', 'capabilities',
@@ -92,6 +95,9 @@ export function validateUnifiedPluginManifest(input: unknown): UnifiedPluginMani
       ...(resources.inputContracts === undefined
         ? {}
         : { inputContracts: readStringMap(resources.inputContracts) }),
+      ...(resources.agentScripts === undefined
+        ? {}
+        : { agentScripts: validateAgentScripts(resources.agentScripts, source, trust) }),
       actionContracts: readStringMap(resources.actionContracts),
       credentialContracts: readStringMap(resources.credentialContracts),
       forms: readStringMap(resources.forms),
@@ -183,10 +189,11 @@ export function assertUnifiedPluginResources(manifest: UnifiedPluginManifestV1, 
     validateLogoResourceContent(manifest.resources.logos.horizontal, resources[manifest.resources.logos.horizontal], 'horizontal');
     validateLogoResourceContent(manifest.resources.logos.square, resources[manifest.resources.logos.square], 'square');
   }
+  validateAgentScriptContents(manifest, resources);
   for (const path of Object.keys(resources)) {
     const normalized = path.replaceAll('\\', '/');
     if (normalized.startsWith('/') || normalized.includes('../')) fail(`resources.${path}`, '资源路径不安全');
-    assertResourceExtensionAllowed(manifest.runtime, normalized, path, runtimeEntrypoint);
+    assertResourceExtensionAllowed(manifest.runtime, normalized, path, runtimeEntrypoint, manifest.resources.agentScripts);
   }
 }
 
@@ -258,19 +265,64 @@ function readCapabilityCompatibility(input: unknown, locations: string[], index:
 }
 
 function validateResourceMaps(resources: Record<string, unknown>): void {
-  const resourceKeys = ['logos', 'runtimeEntrypoint', 'agentPlans', 'workflows', 'inputContracts', 'actionContracts', 'credentialContracts', 'forms', 'presentations', 'locales', 'discoveryMappings', 'agentDiscoveryMappings', 'onboarding'];
+  const resourceKeys = ['logos', 'runtimeEntrypoint', 'agentPlans', 'workflows', 'inputContracts', 'agentScripts', 'actionContracts', 'credentialContracts', 'forms', 'presentations', 'locales', 'discoveryMappings', 'agentDiscoveryMappings', 'onboarding'];
   assertKnownKeys(resources, new Set(resourceKeys), 'resources');
   if (resources.runtimeEntrypoint !== undefined) {
     const runtimeEntrypoint = readResourcePath(resources.runtimeEntrypoint, 'resources.runtimeEntrypoint');
     if (runtimeEntrypoint !== 'runtime/index.js') fail('resources.runtimeEntrypoint', 'Runner 入口必须固定为 runtime/index.js');
   }
   for (const key of resourceKeys) {
-    if (key === 'runtimeEntrypoint' || key === 'logos' || key === 'onboarding') continue;
+    if (key === 'runtimeEntrypoint' || key === 'logos' || key === 'onboarding' || key === 'agentScripts') continue;
     readStringMap(resources[key], `resources.${key}`);
   }
   if (resources.logos !== undefined) validateLogoResources(resources.logos);
   if (resources.onboarding !== undefined) {
     validateOnboardingResources(resources.onboarding);
+  }
+}
+
+function validateAgentScripts(input: unknown, source: UnifiedPluginSource, trust: UnifiedPluginTrust): Record<string, UnifiedPluginAgentScript> {
+  if (trust !== 'OFFICIAL_SIGNED' || source !== 'BUILTIN') {
+    fail('resources.agentScripts', '脚本资源只允许来自已验证的官方签名内置插件包');
+  }
+  const scripts = requireRecord(input, 'resources.agentScripts');
+  const result: Record<string, UnifiedPluginAgentScript> = {};
+  for (const [ref, raw] of Object.entries(scripts)) {
+    if (!/^[A-Za-z][A-Za-z0-9_.:-]{0,127}$/.test(ref)) fail(`resources.agentScripts.${ref}`, '脚本引用格式不合法');
+    const script = requireRecord(raw, `resources.agentScripts.${ref}`);
+    assertKnownKeys(script, new Set(['path', 'platform', 'interpreter', 'minInterpreterVersion', 'sha256', 'maxTimeoutSeconds', 'writeEffect', 'compensateRef']), `resources.agentScripts.${ref}`);
+    const platform = requireEnum(script.platform, ['windows', 'linux'] as const, `resources.agentScripts.${ref}.platform`);
+    const interpreter = requireEnum(script.interpreter, ['powershell', 'sh', 'bash'] as const, `resources.agentScripts.${ref}.interpreter`);
+    if (platform === 'windows' && interpreter !== 'powershell') fail(`resources.agentScripts.${ref}.interpreter`, 'Windows 脚本必须使用 powershell');
+    if (platform === 'linux' && interpreter === 'powershell') fail(`resources.agentScripts.${ref}.interpreter`, 'Linux 脚本不得使用 powershell');
+    const path = readResourcePath(script.path, `resources.agentScripts.${ref}.path`);
+    const lowerPath = path.toLowerCase();
+    if (platform === 'windows' && !lowerPath.endsWith('.ps1')) fail(`resources.agentScripts.${ref}.path`, 'PowerShell 脚本必须使用 .ps1 扩展名');
+    if (platform === 'linux' && !lowerPath.endsWith('.sh')) fail(`resources.agentScripts.${ref}.path`, 'Linux 脚本必须使用 .sh 扩展名');
+    if (!path.startsWith('agent-scripts/')) fail(`resources.agentScripts.${ref}.path`, '脚本必须位于 agent-scripts/ 目录');
+    const minInterpreterVersion = requireString(script.minInterpreterVersion, `resources.agentScripts.${ref}.minInterpreterVersion`);
+    if (!/^\d+(?:\.\d+){0,2}$/.test(minInterpreterVersion)) fail(`resources.agentScripts.${ref}.minInterpreterVersion`, '解释器最低版本格式不合法');
+    const sha256 = requireString(script.sha256, `resources.agentScripts.${ref}.sha256`);
+    if (!/^[a-f0-9]{64}$/.test(sha256)) fail(`resources.agentScripts.${ref}.sha256`, '必须是 SHA-256 十六进制摘要');
+    if (!Number.isInteger(script.maxTimeoutSeconds) || (script.maxTimeoutSeconds as number) < 1 || (script.maxTimeoutSeconds as number) > 3600) {
+      fail(`resources.agentScripts.${ref}.maxTimeoutSeconds`, '必须是 1 到 3600 的整数');
+    }
+    if (typeof script.writeEffect !== 'boolean') fail(`resources.agentScripts.${ref}.writeEffect`, '必须是布尔值');
+    const compensateRef = script.compensateRef === undefined ? undefined : requireString(script.compensateRef, `resources.agentScripts.${ref}.compensateRef`);
+    result[ref] = { path, platform, interpreter, minInterpreterVersion, sha256, maxTimeoutSeconds: script.maxTimeoutSeconds as number, writeEffect: script.writeEffect as boolean, ...(compensateRef ? { compensateRef } : {}) };
+  }
+  return result;
+}
+
+function validateAgentScriptContents(manifest: UnifiedPluginManifestV1, resources: Record<string, string>): void {
+  for (const [ref, script] of Object.entries(manifest.resources.agentScripts ?? {})) {
+    const content = resources[script.path];
+    if (content === undefined) fail(`resources.agentScripts.${ref}.path`, '脚本资源不存在', { path: script.path });
+    const bytes = Buffer.byteLength(content, 'utf8');
+    if (bytes === 0 || bytes > maximumAgentScriptBytes) fail(`resources.agentScripts.${ref}.path`, '脚本大小必须不超过 256 KiB', { bytes, maximumAgentScriptBytes });
+    if (script.interpreter === 'powershell' && !content.startsWith('\uFEFF')) fail(`resources.agentScripts.${ref}.path`, 'PowerShell 2.0 脚本必须使用 UTF-8 BOM');
+    const actual = createSha256(content);
+    if (actual !== script.sha256) fail(`resources.agentScripts.${ref}.sha256`, '脚本摘要校验失败', { expected: script.sha256, actual });
   }
 }
 
@@ -377,6 +429,10 @@ function readResourcePath(input: unknown, path: string): string {
   return value;
 }
 
+function createSha256(content: string): string {
+  return createHash('sha256').update(content, 'utf8').digest('hex');
+}
+
 function collectDeclaredResourcePaths(manifest: UnifiedPluginManifestV1): string[] {
   const paths: string[] = [];
   const collect = (value: unknown): void => {
@@ -386,13 +442,24 @@ function collectDeclaredResourcePaths(manifest: UnifiedPluginManifestV1): string
     }
     if (value && typeof value === 'object') Object.values(value).forEach(collect);
   };
-  Object.values(manifest.resources).forEach(collect);
+  for (const [key, value] of Object.entries(manifest.resources)) {
+    if (key === 'agentScripts' && value && typeof value === 'object') {
+      for (const script of Object.values(value)) {
+        if (script && typeof script === 'object' && typeof (script as { path?: unknown }).path === 'string') {
+          paths.push((script as { path: string }).path);
+        }
+      }
+      continue;
+    }
+    collect(value);
+  }
   return [...new Set(paths)];
 }
 
-function assertResourceExtensionAllowed(_runtime: UnifiedPluginRuntime, normalizedPath: string, originalPath: string, runtimeEntrypoint?: string): void {
+function assertResourceExtensionAllowed(_runtime: UnifiedPluginRuntime, normalizedPath: string, originalPath: string, runtimeEntrypoint?: string, agentScripts?: Record<string, UnifiedPluginAgentScript>): void {
   const lower = normalizedPath.toLowerCase();
   if (runtimeEntrypoint !== undefined && normalizedPath === runtimeEntrypoint && lower === 'runtime/index.js') return;
+  if (Object.values(agentScripts ?? {}).some((script) => script.path === normalizedPath)) return;
   if ([...executableCodeExtensions, ...forbiddenExecutableExtensions].some((extension) => lower.endsWith(extension))) {
     fail(`resources.${originalPath}`, '普通插件不得携带可执行代码');
   }

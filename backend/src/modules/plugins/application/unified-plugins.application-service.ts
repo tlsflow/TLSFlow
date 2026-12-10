@@ -570,6 +570,7 @@ const supportedExecutionResourceKeys = new Set([
   'agentPlans',
   'workflows',
   'inputContracts',
+  'agentScripts',
   'actionContracts',
   'credentialContracts',
   'forms',

@@ -20,6 +20,8 @@
     "CertificateFileFactV1": { "kind": "certificate_file", "path": "/etc/nginx/certs/example.pem", "sha256Fingerprint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "thumbprint": "AA11", "subject": "CN=example.test" },
     "CertificateStoreFactV1": { "kind": "certificate_store", "store": "local-machine", "subject": "CN=example.test", "thumbprint": "AA11", "hasPrivateKey": false },
     "PrivilegeFactV1": { "kind": "privilege", "principal": "gcac-agent", "elevated": false, "groups": ["gcac-agent"] },
+    "InterpreterFactV1": { "kind": "interpreter", "name": "powershell", "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "version": "2.0" },
+    "ScriptCapabilityFactV1": { "kind": "script_capability", "supported": false, "allowedActions": [], "interpreterPath": "/bin/sh", "interpreterVersion": "unknown", "principal": "gcac-agent" },
     "AgentPlanOperationV1": { "operationId": "op-1", "operationType": "filesystem.read", "stage": "prepare", "input": { "path": "/var/lib/gcac/config.json" }, "dependsOn": [], "idempotencyKey": "idem-1", "timeoutSeconds": 30 },
     "AgentPlanV1": {
       "planVersion": "gcac.agent-security/v1", "planId": "plan-1", "agentId": "agent-1", "tenantId": "tenant-1", "pluginId": "web.nginx", "pluginVersionId": "plugin-version-1", "capability": "filesystem.read",

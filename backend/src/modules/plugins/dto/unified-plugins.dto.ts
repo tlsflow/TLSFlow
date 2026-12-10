@@ -82,6 +82,17 @@ export interface UnifiedPluginLogoResources {
   square: string;
 }
 
+export interface UnifiedPluginAgentScript {
+  path: string;
+  platform: 'windows' | 'linux';
+  interpreter: 'powershell' | 'sh' | 'bash';
+  minInterpreterVersion: string;
+  sha256: string;
+  maxTimeoutSeconds: number;
+  writeEffect: boolean;
+  compensateRef?: string;
+}
+
 export interface UnifiedPluginManifestV1 {
   apiVersion: 'gcac.plugin-manifest/v1';
   kind: 'GcacPlugin';
@@ -125,6 +136,8 @@ export interface UnifiedPluginManifestV1 {
     workflows?: Record<string, string>;
     /** 普通 Workflow 与 Agent Plan 共用的不可变输入合同资源。 */
     inputContracts?: Record<string, string>;
+    /** Signed package scripts available to Agent Plan script.execute operations. */
+    agentScripts?: Record<string, UnifiedPluginAgentScript>;
     actionContracts?: Record<string, string>;
     credentialContracts?: Record<string, string>;
     forms?: Record<string, string>;

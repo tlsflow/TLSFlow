@@ -74,16 +74,18 @@
       "required": ["kind", "principal", "elevated", "groups"],
       "properties": { "kind": { "const": "privilege" }, "principal": { "$ref": "#/$defs/nonEmpty" }, "elevated": { "type": "boolean" }, "groups": { "$ref": "#/$defs/stringArray" } }
     },
+    "interpreterFact": { "type": "object", "additionalProperties": false, "required": ["kind", "name", "path", "version"], "properties": { "kind": { "const": "interpreter" }, "name": { "const": "powershell" }, "path": { "$ref": "#/$defs/nonEmpty" }, "version": { "type": "string", "pattern": "^\\d+(?:\\.\\d+){1,3}$" } } },
+    "scriptCapabilityFact": { "type": "object", "additionalProperties": false, "required": ["kind", "supported", "allowedActions", "interpreterPath", "interpreterVersion", "principal"], "properties": { "kind": { "const": "script_capability" }, "supported": { "type": "boolean" }, "allowedActions": { "$ref": "#/$defs/stringArray" }, "interpreterPath": { "$ref": "#/$defs/nonEmpty" }, "interpreterVersion": { "$ref": "#/$defs/nonEmpty" }, "principal": { "$ref": "#/$defs/nonEmpty" } } },
     "rawFact": { "oneOf": [
       { "$ref": "#/$defs/processFact" }, { "$ref": "#/$defs/serviceFact" }, { "$ref": "#/$defs/listeningPortFact" },
-      { "$ref": "#/$defs/fileStatFact" }, { "$ref": "#/$defs/fileContentFact" }, { "$ref": "#/$defs/certificateFileFact" }, { "$ref": "#/$defs/certificateStoreFact" }, { "$ref": "#/$defs/privilegeFact" }
+      { "$ref": "#/$defs/fileStatFact" }, { "$ref": "#/$defs/fileContentFact" }, { "$ref": "#/$defs/certificateFileFact" }, { "$ref": "#/$defs/certificateStoreFact" }, { "$ref": "#/$defs/privilegeFact" }, { "$ref": "#/$defs/interpreterFact" }, { "$ref": "#/$defs/scriptCapabilityFact" }
     ] },
     "planOperation": {
       "type": "object", "additionalProperties": false,
       "required": ["operationId", "operationType", "stage", "input", "dependsOn", "idempotencyKey", "timeoutSeconds"],
       "properties": {
         "operationId": { "$ref": "#/$defs/id" },
-        "operationType": { "enum": ["process.list", "service.list", "service.status", "filesystem.stat", "filesystem.read", "filesystem.backup", "filesystem.atomic_replace", "filesystem.restore", "certificate.material.validate", "certificate.store.inspect", "certificate.store.install", "certificate.iis.binding.update", "certificate.iis.binding.verify", "certificate.iis.binding.rollback", "certificate.tls.verify", "service.start", "service.stop", "service.restart", "service.reload", "command.execute_allowlisted"] },
+        "operationType": { "enum": ["process.list", "service.list", "service.status", "filesystem.stat", "filesystem.read", "filesystem.backup", "filesystem.atomic_replace", "filesystem.restore", "certificate.material.validate", "certificate.store.inspect", "certificate.store.install", "certificate.iis.binding.update", "certificate.iis.binding.verify", "certificate.iis.binding.rollback", "certificate.tls.verify", "service.start", "service.stop", "service.restart", "service.reload", "command.execute_allowlisted", "script.execute"] },
         "stage": { "enum": ["prepare", "execute", "verify", "compensate"] }, "input": { "type": "object", "additionalProperties": true, "maxProperties": 200 },
         "dependsOn": { "$ref": "#/$defs/stringArray" }, "idempotencyKey": { "$ref": "#/$defs/id" }, "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 3600 }, "compensation": { "$ref": "#/$defs/id" }
       }

@@ -8,7 +8,7 @@ import { InMemoryPolicyAuthorityRevocationStoreV1, PolicyAuthorityServiceV1, typ
 import { compileCertificateUpdatePlanTemplate } from '../deployment-inputs/certificate-update/certificate-update-plan.service.js';
 import { resolveCertificateUpdateSnapshot } from '../deployment-inputs/certificate-update/certificate-update-input.service.js';
 import { createResolvedCertificateUpdateInput, loadCertificateUpdateContract, loadCertificateUpdateResource } from '../deployment-inputs/certificate-update/certificate-update.test-fixtures.js';
-import { collectPlanArtifactDigests, UnifiedAgentPlanCompilerService } from './application/unified-agent-plan-compiler.service.js';
+import { assertScriptAgentPreflight, assertScriptOperationsBoundToPlugin, collectPlanArtifactDigests, UnifiedAgentPlanCompilerService } from './application/unified-agent-plan-compiler.service.js';
 import type { UnifiedAgentPlanAuthorizationDependenciesV1 } from './application/unified-agent-plan-authorization.port.js';
 
 test('Agent v2 编译缺少完整授权请求时失败关闭', async () => {
@@ -26,6 +26,33 @@ test('Agent v2 编译缺少完整授权请求时失败关闭', async () => {
     }),
     (error: unknown) => error instanceof AppError && error.errorCode === 'AGENT_AUTHORIZATION_UNAVAILABLE',
   );
+});
+
+test('签发前脚本摘要必须匹配已校验插件版本', () => {
+  const script = '\uFEFFWrite-Output "ok"\n';
+  const scriptSha256 = createHash('sha256').update(script, 'utf8').digest('hex');
+  const plan = createPlan();
+  plan.operations = [{
+    operationId: 'script-op', operationType: 'script.execute', stage: 'execute',
+    input: { scriptRef: 'fixture', scriptSha256, scriptContentBase64: Buffer.from(script, 'utf8').toString('base64'), interpreter: 'powershell', timeoutSeconds: 30, inputs: {} },
+    dependsOn: [], idempotencyKey: 'script-once', timeoutSeconds: 30,
+  }];
+  plan.planDigest = computeAgentPlanDigest(plan);
+  const plugin = {
+    manifest: { resources: { agentScripts: { fixture: { path: 'agent-scripts/fixture.ps1', platform: 'windows', interpreter: 'powershell', minInterpreterVersion: '2.0', sha256: scriptSha256, maxTimeoutSeconds: 60, writeEffect: true } } } },
+    resources: { 'agent-scripts/fixture.ps1': script },
+  } as never;
+  assert.doesNotThrow(() => assertScriptOperationsBoundToPlugin(plan, plugin));
+  const tampered = structuredClone(plan);
+  tampered.operations[0]!.input.scriptSha256 = 'b'.repeat(64);
+  assert.throws(() => assertScriptOperationsBoundToPlugin(tampered, plugin), /脚本摘要与插件版本不一致/);
+});
+
+test('脚本计划预检要求 Agent 事实明确支持并放行 script.execute', () => {
+  const plan = createPlan();
+  plan.operations = [{ ...plan.operations[0]!, operationType: 'script.execute', input: {} }];
+  assert.throws(() => assertScriptAgentPreflight(plan, []), /未证明/);
+  assert.doesNotThrow(() => assertScriptAgentPreflight(plan, [{ kind: 'script_capability', supported: true, allowedActions: ['script.execute'] }]));
 });
 
 test('Agent v2 编译通过窄注入端口真实签发并一次性绑定 Token 和 Decision', async () => {

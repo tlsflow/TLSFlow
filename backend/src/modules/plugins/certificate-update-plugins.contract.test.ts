@@ -53,14 +53,15 @@ test('证书更新包拒绝 Runner、发现能力和跨包资源引用', async (
   const pluginPackage = packages.find((item) => (item.manifest as { pluginId?: string }).pluginId === 'web.apache.linux');
   assert.ok(pluginPackage);
   const manifest = structuredClone(pluginPackage.manifest) as UnifiedPluginManifestV1;
+  manifest.capabilities = manifest.capabilities.filter((capability) => capability.key !== 'application.discover');
   manifest.resources.runtimeEntrypoint = 'runtime/index.js';
   assert.throws(() => validateBuiltinPluginPolicy(manifest), /不得声明 Runner 入口/);
 
   const discoveryManifest = structuredClone(pluginPackage.manifest) as UnifiedPluginManifestV1;
   discoveryManifest.capabilities.push({
-    key: 'application.discover',
+    key: 'plugin.action',
     contractVersion: 'v1',
-    actionContractId: 'application.discover.v1',
+    actionContractId: 'plugin.action.v1',
     riskLevel: 'LOW',
     executionLocations: ['AGENT'],
   });

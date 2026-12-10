@@ -46,11 +46,12 @@ export const allowedAgentOperationTypes = [
   'service.restart',
   'service.reload',
   'command.execute_allowlisted',
+  'script.execute',
 ] as const;
 
 export type AgentOperationType = typeof allowedAgentOperationTypes[number];
 export type AgentPlanStage = 'prepare' | 'execute' | 'verify' | 'compensate';
-export type AgentFactKind = 'process' | 'service' | 'listening_port' | 'file_stat' | 'file_content' | 'certificate_file' | 'certificate_store' | 'privilege';
+export type AgentFactKind = 'process' | 'service' | 'listening_port' | 'file_stat' | 'file_content' | 'certificate_file' | 'certificate_store' | 'privilege' | 'interpreter' | 'script_capability';
 export type AgentSecurityStatus = 'SUCCESS' | 'FAILED' | 'UNKNOWN' | 'CANCELLED';
 
 export interface ProcessFactV1 {
@@ -136,7 +137,22 @@ export interface PrivilegeFactV1 {
   groups: string[];
 }
 
-export type AgentRawFactV1 = ProcessFactV1 | ServiceFactV1 | ListeningPortFactV1 | FileStatFactV1 | FileContentFactV1 | CertificateFileFactV1 | CertificateStoreFactV1 | PrivilegeFactV1;
+export interface InterpreterFactV1 {
+  kind: 'interpreter';
+  name: 'powershell';
+  path: string;
+  version: string;
+}
+export interface ScriptCapabilityFactV1 {
+  kind: 'script_capability';
+  supported: boolean;
+  allowedActions: string[];
+  interpreterPath: string;
+  interpreterVersion: string;
+  principal: string;
+}
+
+export type AgentRawFactV1 = ProcessFactV1 | ServiceFactV1 | ListeningPortFactV1 | FileStatFactV1 | FileContentFactV1 | CertificateFileFactV1 | CertificateStoreFactV1 | PrivilegeFactV1 | InterpreterFactV1 | ScriptCapabilityFactV1;
 
 export interface AgentFactEnvelopeV1 {
   contractVersion: typeof agentSecurityContractVersion;
@@ -332,6 +348,8 @@ export const agentSecuritySchemas: Record<string, JsonSchema> = {
   CertificateFileFactV1: { type: 'object', additionalProperties: false, required: ['kind', 'path'], properties: { kind: { const: 'certificate_file' }, path: absolutePathSchema(), configuredPaths: stringArraySchema(), sha256Fingerprint: digestSchema(), thumbprint: nonEmptyStringSchema(), subject: nonEmptyStringSchema(), issuer: nonEmptyStringSchema(), notBefore: dateTimeSchema(), notAfter: dateTimeSchema() } },
   CertificateStoreFactV1: { type: 'object', additionalProperties: false, required: ['kind', 'store', 'subject', 'thumbprint', 'hasPrivateKey'], properties: { kind: { const: 'certificate_store' }, path: nonEmptyStringSchema(), store: identifierSchema(), storeLocation: identifierSchema(), subject: nonEmptyStringSchema(), thumbprint: nonEmptyStringSchema(), sha256Fingerprint: digestSchema(), issuer: nonEmptyStringSchema(), notBefore: dateTimeSchema(), notAfter: dateTimeSchema(), hasPrivateKey: { type: 'boolean' } } },
   PrivilegeFactV1: { type: 'object', additionalProperties: false, required: ['kind', 'principal', 'elevated', 'groups'], properties: { kind: { const: 'privilege' }, principal: nonEmptyStringSchema(), elevated: { type: 'boolean' }, groups: stringArraySchema() } },
+  InterpreterFactV1: { type: 'object', additionalProperties: false, required: ['kind', 'name', 'path', 'version'], properties: { kind: { const: 'interpreter' }, name: { const: 'powershell' }, path: nonEmptyStringSchema(), version: { type: 'string', pattern: '^\\d+(?:\\.\\d+){1,3}$' } } },
+  ScriptCapabilityFactV1: { type: 'object', additionalProperties: false, required: ['kind', 'supported', 'allowedActions', 'interpreterPath', 'interpreterVersion', 'principal'], properties: { kind: { const: 'script_capability' }, supported: { type: 'boolean' }, allowedActions: stringArraySchema(), interpreterPath: nonEmptyStringSchema(), interpreterVersion: nonEmptyStringSchema(), principal: nonEmptyStringSchema() } },
   AgentPlanV1: { type: 'object', additionalProperties: false, required: ['planVersion', 'planId', 'agentId', 'tenantId', 'pluginId', 'pluginVersionId', 'capability', 'operations', 'planDigest', 'tokenId', 'policyDecisionId', 'nonce', 'expiresAt', 'writeEffect'], properties: { planVersion: { const: agentSecurityContractVersion }, planId: identifierSchema(), agentId: identifierSchema(), tenantId: identifierSchema(), pluginId: canonicalPluginIdSchema(), pluginVersionId: identifierSchema(), capability: identifierSchema(), operations: { type: 'array', minItems: 1, maxItems: maximumPlanOperations, items: { type: 'object' } }, planDigest: digestSchema(), tokenId: identifierSchema(), policyDecisionId: identifierSchema(), nonce: identifierSchema(), expiresAt: dateTimeSchema(), writeEffect: { type: 'boolean' }, approvalRef: identifierSchema() } },
   AgentPlanOperationV1: { type: 'object', additionalProperties: false, required: ['operationId', 'operationType', 'stage', 'input', 'dependsOn', 'idempotencyKey', 'timeoutSeconds'], properties: { operationId: identifierSchema(), operationType: { enum: [...allowedAgentOperationTypes] }, stage: { enum: ['prepare', 'execute', 'verify', 'compensate'] }, input: { type: 'object' }, dependsOn: stringArraySchema(), idempotencyKey: identifierSchema(), timeoutSeconds: { type: 'integer', minimum: 1, maximum: 3600 }, compensation: identifierSchema() } },
   AgentCapabilityTokenV1: { type: 'object', additionalProperties: false, required: ['tokenVersion', 'tokenId', 'agentId', 'tenantId', 'pluginId', 'pluginVersionId', 'capability', 'actions', 'allowedPaths', 'allowedServices', 'artifactDigests', 'policyRef', 'policyVersion', 'issuedAt', 'expiresAt', 'nonce', 'planDigest', 'authorityKeyId', 'signature'], properties: { tokenVersion: { const: agentSecurityContractVersion }, tokenId: identifierSchema(), agentId: identifierSchema(), tenantId: identifierSchema(), pluginId: canonicalPluginIdSchema(), pluginVersionId: identifierSchema(), capability: identifierSchema(), actions: stringArraySchema(), allowedPaths: { type: 'array', items: absolutePathSchema(), maxItems: 100 }, allowedServices: stringArraySchema(), artifactDigests: { type: 'array', items: digestSchema(), maxItems: 100 }, approvalRef: identifierSchema(), policyRef: identifierSchema(), policyVersion: identifierSchema(), issuedAt: dateTimeSchema(), expiresAt: dateTimeSchema(), nonce: identifierSchema(), planDigest: digestSchema(), authorityKeyId: identifierSchema(), signature: nonEmptyStringSchema() } },
@@ -603,7 +621,7 @@ function unsignedPolicyPayload(value: unknown): unknown {
 }
 
 function validateFact(input: unknown, path: string): AgentRawFactV1 {
-  const value = record(input, path); const kind = enumValue(value.kind, ['process', 'service', 'listening_port', 'file_stat', 'file_content', 'certificate_file', 'certificate_store', 'privilege'], `${path}.kind`);
+  const value = record(input, path); const kind = enumValue(value.kind, ['process', 'service', 'listening_port', 'file_stat', 'file_content', 'certificate_file', 'certificate_store', 'privilege', 'interpreter', 'script_capability'], `${path}.kind`);
   rejectProductJudgement(value, path);
   if (kind === 'process') { exactKeys(value, ['kind', 'pid', 'parentPid', 'executablePath', 'executableSha256', 'commandLine', 'startedAt'], path); positiveInteger(value.pid, `${path}.pid`); if (value.parentPid !== undefined) positiveInteger(value.parentPid, `${path}.parentPid`); normalizeAbsolutePath(value.executablePath, `${path}.executablePath`); if (value.executableSha256 !== undefined) digest(value.executableSha256, `${path}.executableSha256`); if (value.commandLine !== undefined) sensitiveCommandLine(value.commandLine, `${path}.commandLine`); if (value.startedAt !== undefined) dateTime(value.startedAt, `${path}.startedAt`); return value as unknown as ProcessFactV1; }
   if (kind === 'service') { exactKeys(value, ['kind', 'name', 'status', 'executablePath', 'startType'], path); identifier(value.name, `${path}.name`); enumValue(value.status, ['running', 'stopped', 'paused', 'unknown'], `${path}.status`); if (value.executablePath !== undefined) normalizeAbsolutePath(value.executablePath, `${path}.executablePath`); if (value.startType !== undefined) enumValue(value.startType, ['automatic', 'manual', 'disabled', 'unknown'], `${path}.startType`); return value as unknown as ServiceFactV1; }
@@ -634,11 +652,25 @@ function validateFact(input: unknown, path: string): AgentRawFactV1 {
     if (value.notAfter !== undefined) dateTime(value.notAfter, `${path}.notAfter`);
     if (typeof value.hasPrivateKey !== 'boolean') fail(`${path}.hasPrivateKey`, '必须是布尔值'); return value as unknown as CertificateStoreFactV1;
   }
+  if (kind === 'interpreter') {
+    exactKeys(value, ['kind', 'name', 'path', 'version'], path);
+    exact(value.name, 'powershell', `${path}.name`);
+    nonEmptyString(value.path, `${path}.path`);
+    const version = nonEmptyString(value.version, `${path}.version`);
+    if (!/^\d+(?:\.\d+){1,3}$/.test(version)) fail(`${path}.version`, '解释器版本格式不合法');
+    return value as unknown as AgentRawFactV1;
+  }
+  if (kind === 'script_capability') {
+    exactKeys(value, ['kind', 'supported', 'allowedActions', 'interpreterPath', 'interpreterVersion', 'principal'], path);
+    if (typeof value.supported !== 'boolean') fail(`${path}.supported`, '必须是布尔值');
+    stringArray(value.allowedActions, `${path}.allowedActions`); nonEmptyString(value.interpreterPath, `${path}.interpreterPath`); nonEmptyString(value.interpreterVersion, `${path}.interpreterVersion`); nonEmptyString(value.principal, `${path}.principal`);
+    return value as unknown as AgentRawFactV1;
+  }
   exactKeys(value, ['kind', 'principal', 'elevated', 'groups'], path); nonEmptyString(value.principal, `${path}.principal`); if (typeof value.elevated !== 'boolean') fail(`${path}.elevated`, '必须是布尔值'); return { ...value, groups: stringArray(value.groups, `${path}.groups`) } as unknown as PrivilegeFactV1;
 }
 
 function validatePlanOperation(input: unknown, path: string): AgentPlanOperationV1 {
-  const value = record(input, path); exactKeys(value, ['operationId', 'operationType', 'stage', 'input', 'dependsOn', 'idempotencyKey', 'timeoutSeconds', 'compensation'], path); identifier(value.operationId, `${path}.operationId`); const operationType = enumValue(value.operationType, allowedAgentOperationTypes, `${path}.operationType`) as AgentOperationType; const stage = enumValue(value.stage, ['prepare', 'execute', 'verify', 'compensate'], `${path}.stage`) as AgentPlanStage; const operationInput = record(value.input, `${path}.input`); const dependsOn = stringArray(value.dependsOn, `${path}.dependsOn`); identifier(value.idempotencyKey, `${path}.idempotencyKey`); integerRange(value.timeoutSeconds, 1, 3600, `${path}.timeoutSeconds`); if (value.compensation !== undefined) identifier(value.compensation, `${path}.compensation`); rejectDangerousInput(operationInput, `${path}.input`); validateOperationInput(operationType, operationInput, `${path}.input`); return { operationId: value.operationId as string, operationType, stage, input: operationInput, dependsOn, idempotencyKey: value.idempotencyKey as string, timeoutSeconds: value.timeoutSeconds as number, ...(value.compensation !== undefined ? { compensation: value.compensation as string } : {}) };
+  const value = record(input, path); exactKeys(value, ['operationId', 'operationType', 'stage', 'input', 'dependsOn', 'idempotencyKey', 'timeoutSeconds', 'compensation'], path); identifier(value.operationId, `${path}.operationId`); const operationType = enumValue(value.operationType, allowedAgentOperationTypes, `${path}.operationType`) as AgentOperationType; const stage = enumValue(value.stage, ['prepare', 'execute', 'verify', 'compensate'], `${path}.stage`) as AgentPlanStage; const operationInput = record(value.input, `${path}.input`); const dependsOn = stringArray(value.dependsOn, `${path}.dependsOn`); identifier(value.idempotencyKey, `${path}.idempotencyKey`); integerRange(value.timeoutSeconds, 1, 3600, `${path}.timeoutSeconds`); if (value.compensation !== undefined) identifier(value.compensation, `${path}.compensation`); rejectDangerousInput(operationInput, `${path}.input`, operationType); validateOperationInput(operationType, operationInput, `${path}.input`); return { operationId: value.operationId as string, operationType, stage, input: operationInput, dependsOn, idempotencyKey: value.idempotencyKey as string, timeoutSeconds: value.timeoutSeconds as number, ...(value.compensation !== undefined ? { compensation: value.compensation as string } : {}) };
 }
 
 function validateOperationInput(operationType: AgentOperationType, input: Record<string, unknown>, path: string): void {
@@ -739,6 +771,17 @@ function validateOperationInput(operationType: AgentOperationType, input: Record
     exactKeys(input, ['executablePath', 'executableSha256', 'args', 'argumentTemplate', 'environmentAllowlist', 'workingDirectory', 'networkScopes', 'childProcessPolicy', 'timeoutSeconds', 'outputLimitBytes', 'artifactDigest'], path);
     normalizeAbsolutePath(input.executablePath, `${path}.executablePath`); digest(input.executableSha256, `${path}.executableSha256`); const args = input.args; if (!Array.isArray(args) || args.length > 100) fail(`${path}.args`, 'command.execute_allowlisted 必须使用数量受限参数数组'); args.forEach((item, index) => nonEmptyString(item, `${path}.args.${index}`)); const argsTemplate = input.argumentTemplate; if (!Array.isArray(argsTemplate) || argsTemplate.length > 100) fail(`${path}.argumentTemplate`, '必须是数量受限固定参数模板数组'); if (argsTemplate.length !== args.length) fail(`${path}.argumentTemplate`, '参数数量必须与模板一致'); argsTemplate.forEach((item, index) => { nonEmptyString(item, `${path}.argumentTemplate.${index}`); if (!/^\{[A-Za-z0-9_.:-]+\}$/.test(item) && item !== args[index]) fail(`${path}.args.${index}`, '参数不符合固定模板'); }); const env = input.environmentAllowlist; if (!Array.isArray(env)) fail(`${path}.environmentAllowlist`, '必须是环境变量白名单数组'); env.forEach((item, index) => identifier(item, `${path}.environmentAllowlist.${index}`)); normalizeAbsolutePath(input.workingDirectory, `${path}.workingDirectory`); integerRange(input.timeoutSeconds, 1, 3600, `${path}.timeoutSeconds`); integerRange(input.outputLimitBytes, 1, 16 * 1024 * 1024, `${path}.outputLimitBytes`); enumValue(input.childProcessPolicy, ['deny', 'allow-listed'], `${path}.childProcessPolicy`); const networkScopes = input.networkScopes; if (!Array.isArray(networkScopes) || networkScopes.length > 100) fail(`${path}.networkScopes`, '必须是数量受限网络范围数组'); networkScopes.forEach((item, index) => nonEmptyString(item, `${path}.networkScopes.${index}`)); if (input.artifactDigest !== undefined) digest(input.artifactDigest, `${path}.artifactDigest`); rejectInterpreter(input.executablePath as string, path);
   }
+  if (operationType === 'script.execute') {
+    exactKeys(input, ['scriptRef', 'scriptSha256', 'scriptContentBase64', 'interpreter', 'timeoutSeconds', 'inputs', 'artifactDigest'], path);
+    identifier(input.scriptRef, `${path}.scriptRef`);
+    digest(input.scriptSha256, `${path}.scriptSha256`);
+    boundedBase64(input.scriptContentBase64, `${path}.scriptContentBase64`, 256 * 1024);
+    enumValue(input.interpreter, ['powershell', 'sh', 'bash'] as const, `${path}.interpreter`);
+    integerRange(input.timeoutSeconds, 1, 3600, `${path}.timeoutSeconds`);
+    const scriptInputs = record(input.inputs, `${path}.inputs`);
+    if (Buffer.byteLength(canonicalJson(scriptInputs), 'utf8') > 64 * 1024) fail(`${path}.inputs`, '脚本输入超过 64 KiB');
+    if (input.artifactDigest !== undefined) digest(input.artifactDigest, `${path}.artifactDigest`);
+  }
 }
 
 function validatePlanGraph(operations: AgentPlanOperationV1[]): void {
@@ -793,7 +836,7 @@ function validateCommandAgainstPolicy(input: Record<string, unknown>, rules: Age
 function templateMatches(values: string[], template: string[]): boolean { return values.length === template.length && values.every((value, index) => /^\{[A-Za-z0-9_.:-]+\}$/.test(template[index]!) || value === template[index]); }
 function sameStringArray(left: string[], right: string[]): boolean { return left.length === right.length && left.every((value, index) => value === right[index]); }
 function subset(values: string[], allowed: string[]): boolean { return values.every((value) => allowed.includes(value)); }
-function rejectDangerousInput(input: Record<string, unknown>, path: string): void { const serialized = JSON.stringify(input); if (/(?:\||&&|;|\$\(|`|download|invoke-webrequest|curl\s+-o)/i.test(serialized)) fail(path, '输入包含管道、解释器或下载后执行语义'); for (const key of Object.keys(input)) if (['command', 'shell', 'script', 'powershell', 'cmd', 'spawn', 'exec', 'interpreter', 'detached', 'stdio', 'inheritparentenvironment', 'childprocessescape'].includes(key.toLowerCase())) fail(`${path}.${key}`, '不允许自由命令、脚本或子进程逃逸字段'); }
+function rejectDangerousInput(input: Record<string, unknown>, path: string, operationType?: AgentOperationType): void { const serialized = operationType === 'script.execute' ? '' : JSON.stringify(input); if (/(?:\||&&|;|\$\(|`|download|invoke-webrequest|curl\s+-o)/i.test(serialized)) fail(path, '输入包含管道、解释器或下载后执行语义'); const forbidden = new Set(['command', 'shell', 'script', 'powershell', 'cmd', 'spawn', 'exec', 'detached', 'stdio', 'inheritparentenvironment', 'childprocessescape']); if (operationType !== 'script.execute') forbidden.add('interpreter'); for (const key of Object.keys(input)) if (forbidden.has(key.toLowerCase())) fail(`${path}.${key}`, '不允许自由命令、脚本或子进程逃逸字段'); }
 function boundedBase64(value: unknown, path: string, maximumBytes: number): void { const encoded = nonEmptyString(value, path); let decoded: Buffer; try { decoded = Buffer.from(encoded, 'base64'); } catch { fail(path, '必须是 Base64 内容'); } if (decoded.length === 0 || decoded.length > maximumBytes || decoded.toString('base64') !== encoded) fail(path, '必须是有效且受限的 Base64 内容'); }
 function rejectInterpreter(pathValue: string, path: string): void { const base = pathValue.replace(/\\/g, '/').split('/').at(-1)?.toLowerCase() ?? ''; if (['cmd.exe', 'command.com', 'powershell.exe', 'pwsh.exe', 'sh', 'bash', 'wscript.exe', 'cscript.exe', 'python', 'python.exe', 'perl', 'ruby', 'node', 'node.exe'].includes(base)) fail(path, '不允许使用 Shell 或解释器作为外部程序'); }
 function sensitiveCommandLine(value: unknown, path: string): void { const commandLine = nonEmptyString(value, path); if (/(?:password|passwd|token|secret|private[_-]?key)\s*[:=]/i.test(commandLine)) fail(path, '进程命令行包含未脱敏敏感参数'); }

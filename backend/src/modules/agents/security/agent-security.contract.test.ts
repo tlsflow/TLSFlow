@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
@@ -44,7 +44,7 @@ const invalidFixture = readJson(resolve(fixtureRoot, 'agent-security.invalid.jso
 const diskSchema = readJson(schemaPath) as JsonSchema & { $defs: Record<string, JsonSchema> };
 
 const schemaNames: Record<string, string> = {
-  AgentFactEnvelopeV1: 'agentFactEnvelope', ProcessFactV1: 'processFact', ServiceFactV1: 'serviceFact', ListeningPortFactV1: 'listeningPortFact',
+  AgentFactEnvelopeV1: 'agentFactEnvelope', ProcessFactV1: 'processFact', ServiceFactV1: 'serviceFact', ListeningPortFactV1: 'listeningPortFact', InterpreterFactV1: 'interpreterFact', ScriptCapabilityFactV1: 'scriptCapabilityFact',
   FileStatFactV1: 'fileStatFact', FileContentFactV1: 'fileContentFact', CertificateFileFactV1: 'certificateFileFact', CertificateStoreFactV1: 'certificateStoreFact', PrivilegeFactV1: 'privilegeFact',
   AgentPlanOperationV1: 'planOperation', AgentPlanV1: 'agentPlan', AgentCapabilityTokenV1: 'capabilityToken', PolicyAuthorityDecisionV1: 'authorityDecision',
   AgentExecutionReceiptV1: 'executionReceipt', AgentLocalPolicyV1: 'localPolicy', PolicyAuthorityKeySetV1: 'keySet', TokenRevocationRecordV1: 'tokenRevocation', DecisionRevocationRecordV1: 'decisionRevocation', NonceConsumptionRecordV1: 'nonceConsumption',
@@ -60,6 +60,8 @@ const validators: Record<string, (value: unknown) => unknown> = {
   CertificateFileFactV1: validateAgentRawFact,
   CertificateStoreFactV1: validateAgentRawFact,
   PrivilegeFactV1: validateAgentRawFact,
+  InterpreterFactV1: validateAgentRawFact,
+  ScriptCapabilityFactV1: validateAgentRawFact,
   AgentPlanOperationV1: validateAgentPlanOperation,
   AgentPlanV1: validateAgentPlan,
   AgentCapabilityTokenV1: validateAgentCapabilityToken,
@@ -143,6 +145,56 @@ test('计划内容被篡改时摘要绑定失败关闭', () => {
   assert.throws(() => validateAgentPlan(plan), /摘要/);
 });
 
+test('script.execute 的正文或摘要改动会改变 planDigest 并使旧 Decision 签名失效', () => {
+  const scriptContentBase64 = Buffer.from('Write-Output "ok"\n', 'utf8').toString('base64');
+  const scriptSha256 = createHash('sha256').update(Buffer.from(scriptContentBase64, 'base64')).digest('hex');
+  const operation = {
+    operationId: 'script-op', operationType: 'script.execute', stage: 'execute',
+    input: { scriptRef: 'fixture', scriptSha256, scriptContentBase64, interpreter: 'powershell', timeoutSeconds: 30, inputs: {} },
+    dependsOn: [], idempotencyKey: 'script-once', timeoutSeconds: 30,
+  };
+  const base = createAuthorizationInput({
+    plan: { operations: [operation] },
+    token: { actions: ['script.execute'] },
+    decision: { actions: ['script.execute'] },
+    localPolicy: { allowedActions: ['script.execute'], pathRules: [] },
+  });
+  const bodyChanged = structuredClone(base.plan);
+  bodyChanged.operations[0]!.input.scriptContentBase64 = Buffer.from('Write-Output "changed"\n', 'utf8').toString('base64');
+  bodyChanged.planDigest = computeAgentPlanDigest(bodyChanged);
+  assert.notEqual(bodyChanged.planDigest, base.plan.planDigest);
+  const bodyTokenUnsigned = { ...base.token, planDigest: bodyChanged.planDigest };
+  delete (bodyTokenUnsigned as { signature?: string }).signature;
+  assert.throws(() => authorizeAgentPlan({
+    ...base,
+    plan: bodyChanged,
+    token: { ...bodyTokenUnsigned, signature: signPolicyPayload(bodyTokenUnsigned, base.signingPrivateKey) },
+    decision: { ...base.decision, planDigest: bodyChanged.planDigest },
+  }), /Policy Authority 决策签名|Decision 签名|signature/);
+
+  const digestChanged = structuredClone(base.plan);
+  digestChanged.operations[0]!.input.scriptSha256 = 'b'.repeat(64);
+  digestChanged.planDigest = computeAgentPlanDigest(digestChanged);
+  assert.notEqual(digestChanged.planDigest, base.plan.planDigest);
+  const digestTokenUnsigned = { ...base.token, planDigest: digestChanged.planDigest };
+  delete (digestTokenUnsigned as { signature?: string }).signature;
+  assert.throws(() => authorizeAgentPlan({
+    ...base,
+    plan: digestChanged,
+    token: { ...digestTokenUnsigned, signature: signPolicyPayload(digestTokenUnsigned, base.signingPrivateKey) },
+    decision: { ...base.decision, planDigest: digestChanged.planDigest },
+  }), /Policy Authority 决策签名|Decision 签名|signature/);
+});
+
+test('不含脚本操作的授权合同保持原有动作集合和材料字段', () => {
+  const input = createAuthorizationInput();
+  const consumed = authorizeAgentPlan(input);
+  assert.deepEqual(input.plan.operations.map((operation) => operation.operationType), ['filesystem.read']);
+  assert.deepEqual(input.token.actions, ['filesystem.read']);
+  assert.deepEqual(input.decision.actions, ['filesystem.read']);
+  assert.equal(consumed.recordVersion, 'gcac.agent-security/v1');
+});
+
 test('审批引用必须进入 Plan 摘要并绑定 Token 与 Decision', () => {
   const base = createAuthorizationInput({ plan: { approvalRef: 'approval-2' } });
   const { approvalRef: _approvalRef, ...withoutApprovalRef } = base.plan;
@@ -175,7 +227,7 @@ test('Policy Authority 签名、绑定、撤销和 Nonce 一次性消费可验�
   }
 });
 
-function createAuthorizationInput(change: Record<string, unknown> = {}): AgentAuthorizationInput {
+function createAuthorizationInput(change: Record<string, unknown> = {}): AgentAuthorizationInput & { signingPrivateKey: KeyObject } {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const basePlan = validateAgentPlan(structuredClone(validFixture.contracts.AgentPlanV1));
   const baseToken = validateAgentCapabilityToken(structuredClone(validFixture.contracts.AgentCapabilityTokenV1));
@@ -196,8 +248,9 @@ function createAuthorizationInput(change: Record<string, unknown> = {}): AgentAu
   const token = validateAgentCapabilityToken({ ...tokenValue, signature: signPolicyPayload(tokenValue, privateKey) });
   const decision = validatePolicyAuthorityDecision({ ...decisionValue, signature: signPolicyPayload(decisionValue, privateKey) });
   const plan = validateAgentPlan(planValue);
-  const localPolicy = basePolicy;
-  return { plan, token, decision, keySet, localPolicy, revokedTokenIds: readStringArray(change.revokedTokenIds), nonceStore: new NonceStoreV1(), now: '2026-08-08T00:05:00.000Z' };
+  const localPolicyChange = asRecord(change.localPolicy);
+  const localPolicy = validateAgentLocalPolicy({ ...basePolicy, ...localPolicyChange });
+  return { plan, token, decision, keySet, localPolicy, revokedTokenIds: readStringArray(change.revokedTokenIds), nonceStore: new NonceStoreV1(), now: '2026-08-08T00:05:00.000Z', signingPrivateKey: privateKey };
 }
 
 function setPath(value: unknown, path: string, next: unknown): void {

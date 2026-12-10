@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { GCAC_VERSION } from '../../common/version.js';
 import type { UnifiedPluginVersionRecord } from './dto/unified-plugins.dto.js';
@@ -209,6 +210,49 @@ test('统一插件拒绝任意可执行资源和缺失资源', async () => {
       manifest: { ...(workflowPluginInput().manifest as Record<string, unknown>), logoSquareUrl: '../private/logo-square.svg' },
     }),
     (error: any) => error.errorCode === 'VALIDATION_FAILED' && error.details?.path === 'logoSquareUrl',
+  );
+});
+
+test('Agent 脚本资源必须来自官方签名内置包并校验摘要', async () => {
+  const service = new UnifiedPluginsApplicationService(memoryRepository(new Map()));
+  const script = '\uFEFFWrite-Output "ok"\n';
+  const sha256 = createHash('sha256').update(script, 'utf8').digest('hex');
+  const base = workflowPluginInput();
+  const input = {
+    ...base,
+    manifest: {
+      ...base.manifest,
+      source: 'BUILTIN' as const,
+      trust: 'OFFICIAL_SIGNED' as const,
+      support: 'OFFICIAL' as const,
+      resources: {
+        ...base.manifest.resources,
+        agentScripts: {
+          deploy: {
+            path: 'agent-scripts/deploy.ps1',
+            platform: 'windows' as const,
+            interpreter: 'powershell' as const,
+            minInterpreterVersion: '2.0',
+            sha256,
+            maxTimeoutSeconds: 600,
+            writeEffect: true,
+          },
+        },
+      },
+    },
+    resources: { ...base.resources, 'agent-scripts/deploy.ps1': script },
+  };
+  const imported = await service.importVersion('SYSTEM', input, 'BUILTIN');
+  assert.equal(imported.resourceSha256['agent-scripts/deploy.ps1'], `sha256:${sha256}`);
+  assert.equal(imported.manifest.resources.agentScripts?.deploy.sha256, sha256);
+
+  await assert.rejects(
+    () => service.importVersion('SYSTEM', { ...input, resources: { ...input.resources, 'agent-scripts/deploy.ps1': `${script}x` } }, 'BUILTIN'),
+    /脚本摘要校验失败/,
+  );
+  await assert.rejects(
+    () => service.importVersion('tenant-1', { ...input, manifest: { ...input.manifest, source: 'USER' as const, trust: 'UNSIGNED' as const } }),
+    /只允许来自已验证的官方签名内置插件包/,
   );
 });
 

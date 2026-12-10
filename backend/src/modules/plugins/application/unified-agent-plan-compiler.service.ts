@@ -1,4 +1,5 @@
 import { AppError } from '../../../common/errors/app-error.js';
+import { createHash } from 'node:crypto';
 import { posix, win32 } from 'node:path';
 import {
   agentV2ContractTypes,
@@ -70,6 +71,8 @@ export class UnifiedAgentPlanCompilerService {
     /** 根证书安装使用宿主通用合同，不读取证书部署 Artifact。 */
     purpose?: 'deployment' | 'certificate_trust';
     executionMode?: 'APPLY' | 'PREFLIGHT' | 'ROLLBACK';
+    /** Read-only Agent facts used to reject script plans before signing. */
+    agentFacts?: readonly Record<string, unknown>[];
     ttlSeconds?: number;
     v2Request?: {
       actionType?: unknown;
@@ -135,6 +138,8 @@ export class UnifiedAgentPlanCompilerService {
         pluginVersionId: input.pluginVersionId,
       });
     }
+    assertScriptOperationsBoundToPlugin(plan, plugin);
+    assertScriptAgentPreflight(plan, input.agentFacts);
     if (input.purpose !== 'certificate_trust' && isCertificateUpdatePlan(plan)) {
       if (!input.resolvedInput) failClosed(input, '证书更新插件缺少统一部署输入快照');
       const contractPath = plugin.manifest.resources.inputContracts?.[plan.capability];
@@ -453,6 +458,50 @@ export function collectPlanArtifactDigests(plan: { operations: ReadonlyArray<{ o
 
 function isCertificateCapability(value: string): boolean {
   return value === 'certificate.deploy' || value === 'certificate.rollback' || value === 'certificate.verify';
+}
+
+export function assertScriptOperationsBoundToPlugin(
+  plan: AgentPlanV1,
+  plugin: Awaited<ReturnType<UnifiedPluginsApplicationService['getVersion']>>,
+): void {
+  const scripts = plugin.manifest.resources?.agentScripts ?? {};
+  for (const operation of plan.operations.filter((item) => item.operationType === 'script.execute')) {
+    const scriptRef = operation.input.scriptRef;
+    if (typeof scriptRef !== 'string' || scriptRef.trim() === '') {
+      throw new AppError('AGENT_PLUGIN_BINDING_INVALID', 'script.execute 缺少脚本引用');
+    }
+    const script = scripts[scriptRef];
+    if (!script) {
+      throw new AppError('AGENT_PLUGIN_BINDING_INVALID', 'script.execute 引用了插件未声明的脚本', { scriptRef });
+    }
+    if (operation.input.scriptSha256 !== script.sha256) {
+      throw new AppError('AGENT_PLUGIN_BINDING_INVALID', 'script.execute 脚本摘要与插件版本不一致', { scriptRef });
+    }
+    if (operation.input.interpreter !== script.interpreter || operation.timeoutSeconds > script.maxTimeoutSeconds) {
+      throw new AppError('AGENT_PLUGIN_BINDING_INVALID', 'script.execute 解释器或超时超出插件脚本合同', { scriptRef });
+    }
+    const content = plugin.resources[script.path];
+    if (content === undefined) {
+      throw new AppError('AGENT_PLUGIN_BINDING_INVALID', '插件脚本资源不存在', { scriptRef, path: script.path });
+    }
+    const expectedContent = Buffer.from(content, 'utf8').toString('base64');
+    if (operation.input.scriptContentBase64 !== expectedContent) {
+      throw new AppError('AGENT_PLUGIN_BINDING_INVALID', 'script.execute 正文与插件版本不一致', { scriptRef });
+    }
+    const decoded = Buffer.from(String(operation.input.scriptContentBase64), 'base64');
+    const actualDigest = createHash('sha256').update(decoded).digest('hex');
+    if (actualDigest !== script.sha256) {
+      throw new AppError('AGENT_PLUGIN_BINDING_INVALID', 'script.execute 正文摘要校验失败', { scriptRef, expected: script.sha256, actual: actualDigest });
+    }
+  }
+}
+
+export function assertScriptAgentPreflight(plan: AgentPlanV1, facts?: readonly Record<string, unknown>[]): void {
+  if (!plan.operations.some((operation) => operation.operationType === 'script.execute')) return;
+  const capability = facts?.find((fact) => fact.kind === 'script_capability');
+  if (!capability || capability.supported !== true || !Array.isArray(capability.allowedActions) || !capability.allowedActions.includes('script.execute')) {
+    throw new AppError('AGENT_CAPABILITY_MISSING', 'Agent 事实未证明已支持且已放行 script.execute');
+  }
 }
 
 function isCertificateUpdatePlan(value: AgentPlanV1): boolean {
