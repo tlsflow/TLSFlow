@@ -2091,7 +2091,8 @@ export default {
       approvalApprove: '批准审批',
       approvalReject: '拒绝审批',
       authLogin: '用户登录',
-      authLogout: '用户退出'
+      authLogout: '用户退出',
+      scriptExecute: '执行签名脚本'
     },
     events: {
       authLoginSuccess: '登录成功',
@@ -2114,7 +2115,8 @@ export default {
       deploymentRollbackRequested: '请求部署回滚',
       pluginInstalled: '安装插件',
       pluginPermissionDenied: '插件权限拒绝',
-      workflowTemplateExecuted: '执行工作流模板'
+      workflowTemplateExecuted: '执行工作流模板',
+      agentScriptExecuted: '执行签名脚本'
     },
     types: {
       audit: '审计',
@@ -2236,9 +2238,11 @@ export default {
       authLogout: '{actor}退出登录。',
       securityIdentitySourceSynced: '{actor}同步{resource}{counts}。',
       securityIdentitySourceTested: '{actor}测试{resource}连接成功。',
-      securityUserCreated: '{actor}创建用户“{username}”。'
+      securityUserCreated: '{actor}创建用户“{username}”。',
+      agentScriptExecuted: '{actor}在 Agent {agentId} 上执行插件版本 {pluginVersion} 的脚本“{scriptRef}”（摘要 {scriptSha256}，阶段 {stage}），结果：{result}。'
     },
     deploymentActions: { execute: '执行部署', dryRun: '试运行部署计划', rollback: '回滚部署计划' },
+    scriptStatuses: { success: '成功', failure: '失败', unknown: '结果不明', cancelled: '已取消' },
     taskTypes: { certificateDryRun: '证书部署试运行任务', certificateDeploy: '证书部署任务', applicationCertificateDeploy: '应用专属证书部署任务', certificateIssue: '证书签发任务', acmeCertificateIssue: 'ACME 证书签发任务', acmeRenewal: 'ACME 证书续期任务', agentInstall: 'Agent 安装任务', agentCapabilityRescan: 'Agent 能力重扫任务', pluginReferenceRefresh: '插件目录刷新任务', automationRun: '自动化执行任务', automationTriggerDelivery: '自动化触发投递任务', monitoring: '证书监控任务', backgroundTask: '后台任务' },
     secretPurposes: { httpHeader: 'HTTP 请求头凭据', deploymentPrivateKey: '证书部署私钥', deploymentPassword: '证书部署密码', exportPrivateKey: '证书导出私钥', exportPassword: '证书导出密码', sshAuthentication: 'SSH 登录凭据', providerOperation: 'Secret 提供方操作凭据', ldapBind: 'LDAP 绑定凭据', httpFormPassword: 'HTTP 表单密码', debugCheck: 'Secret 检查凭据', credential: '凭据' },
     permissionActions: { taskRead: '读取任务', auditRead: '读取审计日志', serviceAssetRead: '读取应用资产', certificateRead: '读取证书', certificateAssetRead: '读取证书资产', bindingRead: '读取证书绑定', pluginVersionRead: '读取插件版本', caOperationsRead: '读取 CA 运维数据', approvalDecide: '执行审批决策', providerRead: '读取提供方目录', executionRead: '读取执行记录', cloudAssetRead: '读取云账号资产', managedTargetRead: '读取托管目标', hostRead: '读取主机', resourceAccess: '访问资源' },

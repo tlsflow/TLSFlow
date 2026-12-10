@@ -1961,7 +1961,8 @@ export default {
       approvalApprove: '심사 비준하다.',
       approvalReject: '승인 거부',
       authLogin: '사용자 로그인',
-      authLogout: '사용자 종료'
+      authLogout: '사용자 종료',
+      scriptExecute: '서명된 스크립트 실행'
     },
     events: {
       authLoginSuccess: '로그인 성공',
@@ -1984,7 +1985,8 @@ export default {
       deploymentRollbackRequested: '배포 롤백 요청',
       pluginInstalled: '플러그인 설치',
       pluginPermissionDenied: '플러그인 권한 거부',
-      workflowTemplateExecuted: '워크스트림 템플릿을 실행합니다'
+      workflowTemplateExecuted: '워크스트림 템플릿을 실행합니다',
+      agentScriptExecuted: '서명된 스크립트 실행'
     },
     types: {
       audit: '감사',
@@ -2106,9 +2108,11 @@ export default {
       authLogout: '{actor}이(가) 로그아웃했습니다.',
       securityIdentitySourceSynced: '{actor}이(가) {resource}을(를) 동기화했습니다{counts}.',
       securityIdentitySourceTested: '{actor}이(가) {resource} 연결을 성공적으로 테스트했습니다.',
-      securityUserCreated: '{actor}이(가) 사용자 "{username}"을(를) 생성했습니다.'
+      securityUserCreated: '{actor}이(가) 사용자 "{username}"을(를) 생성했습니다.',
+      agentScriptExecuted: '{actor}이(가) Agent {agentId}에서 플러그인 버전 {pluginVersion}의 스크립트 "{scriptRef}"를 실행했습니다(다이제스트 {scriptSha256}, 단계 {stage}). 결과: {result}.'
     },
     deploymentActions: { execute: '배포 실행', dryRun: '배포 계획 시험 실행', rollback: '배포 롤백' },
+    scriptStatuses: { success: '성공', failure: '실패', unknown: '알 수 없는 결과', cancelled: '취소됨' },
     taskTypes: { certificateDryRun: '인증서 배포 시험 실행 작업', certificateDeploy: '인증서 배포 작업', applicationCertificateDeploy: '애플리케이션 전용 인증서 배포 작업', certificateIssue: '인증서 발급 작업', acmeCertificateIssue: 'ACME 인증서 발급 작업', acmeRenewal: 'ACME 인증서 갱신 작업', agentInstall: 'Agent 설치 작업', agentCapabilityRescan: 'Agent 기능 재검색 작업', pluginReferenceRefresh: '플러그인 카탈로그 새로 고침 작업', automationRun: '자동화 실행 작업', automationTriggerDelivery: '자동화 트리거 전달 작업', monitoring: '인증서 모니터링 작업', backgroundTask: '백그라운드 작업' },
     secretPurposes: { httpHeader: 'HTTP 헤더 자격 증명', deploymentPrivateKey: '인증서 배포 개인 키', deploymentPassword: '인증서 배포 암호', exportPrivateKey: '인증서 내보내기 개인 키', exportPassword: '인증서 내보내기 암호', sshAuthentication: 'SSH 자격 증명', providerOperation: 'Secret 제공자 자격 증명', ldapBind: 'LDAP 바인드 자격 증명', httpFormPassword: 'HTTP 양식 암호', debugCheck: 'Secret 확인 자격 증명', credential: '자격 증명' },
     permissionActions: { taskRead: '작업 읽기', auditRead: '감사 로그 읽기', serviceAssetRead: '관리 애플리케이션 읽기', certificateRead: '인증서 읽기', certificateAssetRead: '인증서 자산 읽기', bindingRead: '인증서 바인딩 읽기', pluginVersionRead: '플러그인 버전 읽기', caOperationsRead: 'CA 운영 읽기', approvalDecide: '승인 결정', providerRead: '공급자 읽기', executionRead: '실행 기록 읽기', cloudAssetRead: '클라우드 계정 자산 읽기', managedTargetRead: '관리 대상 읽기', hostRead: '호스트 읽기', resourceAccess: '리소스 접근' },

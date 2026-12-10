@@ -1961,7 +1961,8 @@ export default {
       approvalApprove: 'Aprovar solicitação',
       approvalReject: 'Rejeitar solicitação',
       authLogin: 'Login do usuário',
-      authLogout: 'Logout do usuário'
+      authLogout: 'Logout do usuário',
+      scriptExecute: 'Executar script assinado'
     },
     events: {
       authLoginSuccess: 'Login bem-sucedido',
@@ -1984,7 +1985,8 @@ export default {
       deploymentRollbackRequested: 'Rollback da implantação solicitado',
       pluginInstalled: 'Plugin instalado',
       pluginPermissionDenied: 'Permissão do plugin negada',
-      workflowTemplateExecuted: 'Template de workflow executado'
+      workflowTemplateExecuted: 'Template de workflow executado',
+      agentScriptExecuted: 'Executar script assinado'
     },
     types: {
       audit: 'Auditoria',
@@ -2106,9 +2108,11 @@ export default {
       authLogout: '{actor} saiu.',
       securityIdentitySourceSynced: '{actor} sincronizou {resource}{counts}.',
       securityIdentitySourceTested: '{actor} testou a conexão de {resource} com sucesso.',
-      securityUserCreated: '{actor} criou o usuário "{username}".'
+      securityUserCreated: '{actor} criou o usuário "{username}".',
+      agentScriptExecuted: '{actor} executou o script "{scriptRef}" da versão {pluginVersion} do plugin no Agent {agentId} (digest {scriptSha256}, etapa {stage}); resultado: {result}.'
     },
     deploymentActions: { execute: 'executar implantação', dryRun: 'simular plano de implantação', rollback: 'reverter implantação' },
+    scriptStatuses: { success: 'Sucesso', failure: 'Falha', unknown: 'Resultado desconhecido', cancelled: 'Cancelado' },
     taskTypes: { certificateDryRun: 'tarefa de simulação de implantação de certificado', certificateDeploy: 'tarefa de implantação de certificado', applicationCertificateDeploy: 'tarefa de implantação de certificado dedicado da aplicação', certificateIssue: 'tarefa de emissão de certificado', acmeCertificateIssue: 'tarefa de emissão de certificado ACME', acmeRenewal: 'tarefa de renovação de certificado ACME', agentInstall: 'tarefa de instalação do Agent', agentCapabilityRescan: 'tarefa de nova verificação de capacidades do Agent', pluginReferenceRefresh: 'tarefa de atualização do catálogo de plugins', automationRun: 'tarefa de execução de automação', automationTriggerDelivery: 'tarefa de entrega de gatilho de automação', monitoring: 'tarefa de monitoramento de certificados', backgroundTask: 'tarefa em segundo plano' },
     secretPurposes: { httpHeader: 'credenciais de cabeçalho HTTP', deploymentPrivateKey: 'chave privada de implantação de certificado', deploymentPassword: 'senha de implantação de certificado', exportPrivateKey: 'chave privada de exportação de certificado', exportPassword: 'senha de exportação de certificado', sshAuthentication: 'credenciais SSH', providerOperation: 'credenciais do provedor Secret', ldapBind: 'credenciais de vínculo LDAP', httpFormPassword: 'senha de formulário HTTP', debugCheck: 'credenciais de verificação Secret', credential: 'credenciais' },
     permissionActions: { taskRead: 'ler tarefas', auditRead: 'ler logs de auditoria', serviceAssetRead: 'ler aplicações gerenciadas', certificateRead: 'ler certificados', certificateAssetRead: 'ler ativos de certificados', bindingRead: 'ler vínculos de certificados', pluginVersionRead: 'ler versões de plugins', caOperationsRead: 'ler operações de CA', approvalDecide: 'decidir aprovações', providerRead: 'ler provedores', executionRead: 'ler execuções', cloudAssetRead: 'ler ativos de contas na nuvem', managedTargetRead: 'ler destinos gerenciados', hostRead: 'ler hosts', resourceAccess: 'acessar o recurso' },

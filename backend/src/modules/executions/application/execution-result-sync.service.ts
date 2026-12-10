@@ -15,6 +15,8 @@ import type { AgentSecurityStatus } from '../../agents/security/agent-security.c
 import { sanitizeExecutionErrorDetails } from './execution-error-details.js';
 import { normalizeAgentV2DryRunDetail } from './agent-v2-dry-run-result.js';
 import type { CertificateLifecycleService } from '../../internal-ca/application/certificate-lifecycle.service.js';
+import { AUDIT_EVENT_TYPES } from '../../audits/audit-event-types.js';
+import type { AuditService } from '../../audits/audit.service.js';
 
 type ContinuationRunner = (input: { runId: string; tenantId: string; actorId: string }) => Promise<unknown>;
 type RollbackRunner = (input: { runId: string; tenantId: string; actorId: string }) => Promise<unknown>;
@@ -32,6 +34,7 @@ export class ExecutionResultSyncService {
     private readonly deploymentPlans?: DeploymentPlansRepository,
     private readonly detailStream?: ExecutionDetailStreamService,
     private readonly pluginCertificateResults?: PluginCertificateResultService,
+    private readonly audit?: AuditService,
   ) {}
 
   setContinuationRunner(runner: ContinuationRunner): void {
@@ -76,6 +79,7 @@ export class ExecutionResultSyncService {
     const run = await this.executions.getRun(input.executionRunId, input.tenantId);
     if (!run) return;
 
+    await this.recordScriptExecutionAudit(input, run, step);
     if (hasPersistedUnknownResult(step)) return;
     const executionStatus = resolveAgentExecutionStatus(input);
     if (executionStatus === 'UNKNOWN') {
@@ -258,6 +262,58 @@ export class ExecutionResultSyncService {
     });
     this.detailStream?.publishStep(await this.executions.getStepOrThrow(step.id, input.tenantId));
     this.detailStream?.publishRun(await this.executions.getRunOrThrow(run.id, input.tenantId));
+  }
+
+  private async recordScriptExecutionAudit(
+    input: {
+      tenantId: string;
+      executionRunId: string;
+      executionStepId: string;
+      success: boolean;
+      status?: AgentSecurityStatus;
+      errorCode?: string;
+      errorMessage?: string;
+      detail?: Record<string, unknown>;
+      actorId: string;
+    },
+    run: ExecutionRunEntity,
+    step: ExecutionStepEntity,
+  ): Promise<void> {
+    if (!this.audit || step.status !== 'RUNNING') return;
+    const snapshot = step.inputSnapshot;
+    const plan = readRecord(snapshot.plan);
+    const operations = Array.isArray(plan?.operations) ? plan.operations : [];
+    const scriptOperations = operations
+      .map((operation) => readRecord(operation))
+      .filter((operation): operation is Record<string, unknown> => operation?.operationType === 'script.execute');
+    if (scriptOperations.length === 0) return;
+
+    const operation = scriptOperations[0];
+    const operationInput = readRecord(operation.input) ?? {};
+    const agentId = readString(snapshot, 'agentId') ?? readString(plan ?? {}, 'agentId') ?? input.actorId;
+    const executionStatus = input.status ?? (input.success ? 'SUCCESS' : 'FAILED');
+    await this.audit.write({
+      eventType: AUDIT_EVENT_TYPES.AGENT_SCRIPT_EXECUTED,
+      actorType: 'agent',
+      actorId: agentId,
+      action: 'script.execute',
+      resourceType: 'agentScript',
+      resourceId: `${run.id}:${step.id}:${readString(operation, 'operationId') ?? 'script.execute'}`,
+      result: input.success && executionStatus === 'SUCCESS' ? 'success' : 'failure',
+      riskLevel: 'medium',
+      context: { tenantId: input.tenantId },
+      detail: {
+        pluginId: readString(plan ?? {}, 'pluginId') ?? readString(snapshot, 'pluginId'),
+        pluginVersionId: readString(plan ?? {}, 'pluginVersionId') ?? readString(snapshot, 'pluginVersionId'),
+        pluginVersion: readString(snapshot, 'pluginVersion'),
+        scriptRef: readString(operationInput, 'scriptRef'),
+        scriptSha256: readString(operationInput, 'scriptSha256'),
+        agentId,
+        stage: readString(operation, 'stage') ?? readString(snapshot, 'stage'),
+        executionStatus,
+        errorCode: input.errorCode,
+      },
+    });
   }
 
   private async persistUnknownDeploymentState(

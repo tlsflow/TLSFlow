@@ -81,6 +81,118 @@ test('UNKNOWN 后的迟到成功不会覆盖 receipt、checkpoint 或恢复状�
   assert.equal((await deploymentPlans.getTarget(step.deploymentPlanTargetId, tenantId))?.executionStatus, 'UNKNOWN');
 });
 
+test('script.execute 结果写入最小审计材料并在 Receipt 重传时不重复写入', async () => {
+  const repository = new ExecutionsRepository();
+  const auditWrites: Array<Record<string, unknown>> = [];
+  const audit = {
+    write: async (value: Record<string, unknown>) => {
+      auditWrites.push(value);
+      return {} as never;
+    },
+  };
+  const service = new ExecutionResultSyncService(
+    repository,
+    {} as unknown as AssetsApplicationService,
+    {} as unknown as BindingsApplicationService,
+    undefined,
+    undefined,
+    undefined,
+    audit as never,
+  );
+  const now = new Date().toISOString();
+  const run = await repository.createRun({
+    id: 'run_script_audit',
+    tenantId,
+    deploymentPlanId: 'dplan_script_audit',
+    runNo: 1,
+    type: 'dry_run',
+    idempotencyKey: 'script-audit',
+    requestHash: 'script-audit-hash',
+    status: 'RUNNING',
+    concurrencyLimit: 1,
+    summary: {},
+    createdAt: now,
+    updatedAt: now,
+    createdBy: actorId,
+    version: 1,
+  });
+  const step = await repository.createStep({
+    id: 'step_script_audit',
+    tenantId,
+    executionRunId: run.id,
+    stepNo: 1,
+    stepType: 'CUSTOM',
+    name: 'script.execute audit',
+    dependsOn: [],
+    idempotent: true,
+    attemptCount: 1,
+    maxAttempts: 1,
+    inputSnapshot: {
+      executorType: 'AGENT',
+      agentId: 'agent_script_audit',
+      pluginVersion: '1.2.3',
+      plan: {
+        agentId: 'agent_script_audit',
+        pluginId: 'example.plugin',
+        pluginVersionId: 'plugin-version-script-audit',
+        operations: [{
+          operationId: 'operation-script-audit',
+          operationType: 'script.execute',
+          stage: 'execute',
+          input: {
+            scriptRef: 'certificate-fingerprint',
+            scriptSha256: 'a'.repeat(64),
+            inputs: { secret: 'must-not-be-audit-detail' },
+          },
+        }],
+      },
+      dryRun: true,
+    },
+    status: 'RUNNING',
+    createdAt: now,
+    updatedAt: now,
+    createdBy: actorId,
+    version: 1,
+  });
+
+  const result = {
+    tenantId,
+    executionRunId: run.id,
+    executionStepId: step.id,
+    success: true,
+    status: 'SUCCESS' as const,
+    actorId,
+    detail: { stdout: 'secret output must not be copied' },
+  };
+  await service.applyAgentTaskResult(result);
+  await service.applyAgentTaskResult(result);
+
+  assert.equal(auditWrites.length, 1);
+  assert.deepEqual(auditWrites[0], {
+    eventType: 'agent.script.executed',
+    actorType: 'agent',
+    actorId: 'agent_script_audit',
+    action: 'script.execute',
+    resourceType: 'agentScript',
+    resourceId: 'run_script_audit:step_script_audit:operation-script-audit',
+    result: 'success',
+    riskLevel: 'medium',
+    context: { tenantId },
+    detail: {
+      pluginId: 'example.plugin',
+      pluginVersionId: 'plugin-version-script-audit',
+      pluginVersion: '1.2.3',
+      scriptRef: 'certificate-fingerprint',
+      scriptSha256: 'a'.repeat(64),
+      agentId: 'agent_script_audit',
+      stage: 'execute',
+      executionStatus: 'SUCCESS',
+      errorCode: undefined,
+    },
+  });
+  assert.doesNotMatch(JSON.stringify(auditWrites[0]), /must-not-be-audit-detail|secret output/);
+});
+
 test('取消结果无法确认外部写入时统一落为 UNKNOWN', async () => {
   const { repository, service, run, step } = await createVerifyScenario('cancelled_write');
 

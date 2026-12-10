@@ -2069,7 +2069,8 @@ export default {
       approvalApprove: 'Approve request',
       approvalReject: 'Reject request',
       authLogin: 'User login',
-      authLogout: 'User logout'
+      authLogout: 'User logout',
+      scriptExecute: 'Execute signed script'
     },
     events: {
       authLoginSuccess: 'Login succeeded',
@@ -2092,7 +2093,8 @@ export default {
       deploymentRollbackRequested: 'Requested deployment rollback',
       pluginInstalled: 'Installed plugin',
       pluginPermissionDenied: 'Plugin permission denied',
-      workflowTemplateExecuted: 'Executed workflow template'
+      workflowTemplateExecuted: 'Executed workflow template',
+      agentScriptExecuted: 'Execute signed script'
     },
     types: {
       audit: 'Audit',
@@ -2214,9 +2216,11 @@ export default {
       authLogout: '{actor} signed out.',
       securityIdentitySourceSynced: '{actor} synchronized {resource}{counts}.',
       securityIdentitySourceTested: '{actor} tested the {resource} connection successfully.',
-      securityUserCreated: '{actor} created user "{username}".'
+      securityUserCreated: '{actor} created user "{username}".',
+      agentScriptExecuted: '{actor} executed script “{scriptRef}” from plugin version {pluginVersion} on Agent {agentId} (digest {scriptSha256}, stage {stage}); result: {result}.'
     },
     deploymentActions: { execute: 'execute deployment', dryRun: 'run deployment plan', rollback: 'roll back deployment' },
+    scriptStatuses: { success: 'Succeeded', failure: 'Failed', unknown: 'Unknown result', cancelled: 'Cancelled' },
     taskTypes: { certificateDryRun: 'certificate deployment dry-run task', certificateDeploy: 'certificate deployment task', applicationCertificateDeploy: 'application dedicated certificate deployment task', certificateIssue: 'certificate issuance task', acmeCertificateIssue: 'ACME certificate issuance task', acmeRenewal: 'ACME certificate renewal task', agentInstall: 'Agent installation task', agentCapabilityRescan: 'Agent capability rescan task', pluginReferenceRefresh: 'plugin catalog refresh task', automationRun: 'automation run task', automationTriggerDelivery: 'automation trigger delivery task', monitoring: 'certificate monitoring task', backgroundTask: 'background task' },
     secretPurposes: { httpHeader: 'HTTP header credentials', deploymentPrivateKey: 'certificate deployment private key', deploymentPassword: 'certificate deployment password', exportPrivateKey: 'certificate export private key', exportPassword: 'certificate export password', sshAuthentication: 'SSH credentials', providerOperation: 'Secret provider credentials', ldapBind: 'LDAP bind credentials', httpFormPassword: 'HTTP form password', debugCheck: 'Secret check credentials', credential: 'credentials' },
     permissionActions: { taskRead: 'read tasks', auditRead: 'read audit logs', serviceAssetRead: 'read managed applications', certificateRead: 'read certificates', certificateAssetRead: 'read certificate assets', bindingRead: 'read certificate bindings', pluginVersionRead: 'read plugin versions', caOperationsRead: 'read CA operations', approvalDecide: 'decide approvals', providerRead: 'read providers', executionRead: 'read executions', cloudAssetRead: 'read cloud account assets', managedTargetRead: 'read managed targets', hostRead: 'read hosts', resourceAccess: 'access the resource' },

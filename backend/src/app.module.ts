@@ -488,6 +488,7 @@ export function createApp(dependencies: AppDependencies = {}): App {
     executionPersistence.deploymentPlans,
     executionDetailStream,
     pluginCertificateResultService,
+    security.audit,
   );
   const agentsService = new AgentsApplicationService(
     new PgAgentsRepository(appDb),

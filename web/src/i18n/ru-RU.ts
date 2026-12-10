@@ -1961,7 +1961,8 @@ export default {
       approvalApprove: 'Утвердить согласование',
       approvalReject: 'Отклонить согласование',
       authLogin: 'Вход пользователя',
-      authLogout: 'Выход пользователя'
+      authLogout: 'Выход пользователя',
+      scriptExecute: 'Выполнить подписанный скрипт'
     },
     events: {
       authLoginSuccess: 'Вход успешен',
@@ -1984,7 +1985,8 @@ export default {
       deploymentRollbackRequested: 'Запрошен откат развертывания',
       pluginInstalled: 'Плагин установлен',
       pluginPermissionDenied: 'Права плагина отклонены',
-      workflowTemplateExecuted: 'Шаблон рабочего процесса выполнен'
+      workflowTemplateExecuted: 'Шаблон рабочего процесса выполнен',
+      agentScriptExecuted: 'Выполнен подписанный скрипт'
     },
     types: {
       audit: 'Аудит',
@@ -2106,9 +2108,11 @@ export default {
       authLogout: '{actor} вышел из системы.',
       securityIdentitySourceSynced: '{actor} синхронизировал {resource}{counts}.',
       securityIdentitySourceTested: '{actor} успешно проверил соединение {resource}.',
-      securityUserCreated: '{actor} создал пользователя «{username}».'
+      securityUserCreated: '{actor} создал пользователя «{username}».',
+      agentScriptExecuted: '{actor} выполнил скрипт «{scriptRef}» версии плагина {pluginVersion} на Agent {agentId} (дайджест {scriptSha256}, этап {stage}); результат: {result}.'
     },
     deploymentActions: { execute: 'выполнить развертывание', dryRun: 'выполнить пробный план', rollback: 'откатить развертывание' },
+    scriptStatuses: { success: 'Успешно', failure: 'Ошибка', unknown: 'Результат неизвестен', cancelled: 'Отменено' },
     taskTypes: { certificateDryRun: 'пробная задача развертывания сертификата', certificateDeploy: 'задача развертывания сертификата', applicationCertificateDeploy: 'задача развертывания выделенного сертификата приложения', certificateIssue: 'задача выдачи сертификата', acmeCertificateIssue: 'задача выдачи сертификата ACME', acmeRenewal: 'задача продления сертификата ACME', agentInstall: 'задача установки Agent', agentCapabilityRescan: 'задача повторного сканирования Agent', pluginReferenceRefresh: 'задача обновления каталога плагинов', automationRun: 'задача запуска автоматизации', automationTriggerDelivery: 'задача доставки триггера автоматизации', monitoring: 'задача мониторинга сертификатов', backgroundTask: 'фоновая задача' },
     secretPurposes: { httpHeader: 'учетные данные HTTP-заголовка', deploymentPrivateKey: 'закрытый ключ развертывания сертификата', deploymentPassword: 'пароль развертывания сертификата', exportPrivateKey: 'закрытый ключ экспорта сертификата', exportPassword: 'пароль экспорта сертификата', sshAuthentication: 'учетные данные SSH', providerOperation: 'учетные данные провайдера Secret', ldapBind: 'учетные данные привязки LDAP', httpFormPassword: 'пароль HTTP-формы', debugCheck: 'учетные данные проверки Secret', credential: 'учетные данные' },
     permissionActions: { taskRead: 'читать задачи', auditRead: 'читать журналы аудита', serviceAssetRead: 'читать управляемые приложения', certificateRead: 'читать сертификаты', certificateAssetRead: 'читать активы сертификатов', bindingRead: 'читать привязки сертификатов', pluginVersionRead: 'читать версии плагинов', caOperationsRead: 'читать операции CA', approvalDecide: 'принимать решения по согласованиям', providerRead: 'читать провайдеров', executionRead: 'читать выполнения', cloudAssetRead: 'читать активы облачных аккаунтов', managedTargetRead: 'читать управляемые цели', hostRead: 'читать хосты', resourceAccess: 'получить доступ к ресурсу' },

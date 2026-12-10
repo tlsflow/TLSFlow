@@ -1987,7 +1987,8 @@ export default {
       approvalApprove: '承認を許可',
       approvalReject: '拒否承認',
       authLogin: 'ユーザーログイン',
-      authLogout: 'ユーザー終了'
+      authLogout: 'ユーザー終了',
+      scriptExecute: '署名済みスクリプトを実行'
     },
     events: {
       authLoginSuccess: 'ログインに成功しました',
@@ -2010,7 +2011,8 @@ export default {
       deploymentRollbackRequested: 'リクエストデプロイロールバック',
       pluginInstalled: 'インストールプラグイン',
       pluginPermissionDenied: 'プラグイン権限拒否',
-      workflowTemplateExecuted: '実行ワークフローテンプレート'
+      workflowTemplateExecuted: '実行ワークフローテンプレート',
+      agentScriptExecuted: '署名済みスクリプトを実行'
     },
     types: {
       audit: '監査',
@@ -2132,9 +2134,11 @@ export default {
       authLogout: '{actor}がログアウトしました。',
       securityIdentitySourceSynced: '{actor}が{resource}を同期しました{counts}。',
       securityIdentitySourceTested: '{actor}が{resource}の接続テストに成功しました。',
-      securityUserCreated: '{actor}がユーザー「{username}」を作成しました。'
+      securityUserCreated: '{actor}がユーザー「{username}」を作成しました。',
+      agentScriptExecuted: '{actor}がAgent {agentId}でプラグインバージョン{pluginVersion}のスクリプト「{scriptRef}」を実行しました（ダイジェスト {scriptSha256}、ステージ {stage}）。結果：{result}。'
     },
     deploymentActions: { execute: 'デプロイを実行', dryRun: 'デプロイ計画を試行', rollback: 'デプロイをロールバック' },
+    scriptStatuses: { success: '成功', failure: '失敗', unknown: '不明な結果', cancelled: 'キャンセル済み' },
     taskTypes: { certificateDryRun: '証明書デプロイ試行タスク', certificateDeploy: '証明書デプロイタスク', applicationCertificateDeploy: 'アプリ専用証明書デプロイタスク', certificateIssue: '証明書発行タスク', acmeCertificateIssue: 'ACME 証明書発行タスク', acmeRenewal: 'ACME 証明書更新タスク', agentInstall: 'Agent インストールタスク', agentCapabilityRescan: 'Agent 機能再スキャンタスク', pluginReferenceRefresh: 'プラグインカタログ更新タスク', automationRun: '自動化実行タスク', automationTriggerDelivery: '自動化トリガー配信タスク', monitoring: '証明書監視タスク', backgroundTask: 'バックグラウンドタスク' },
     secretPurposes: { httpHeader: 'HTTP ヘッダー資格情報', deploymentPrivateKey: '証明書デプロイ秘密鍵', deploymentPassword: '証明書デプロイパスワード', exportPrivateKey: '証明書エクスポート秘密鍵', exportPassword: '証明書エクスポートパスワード', sshAuthentication: 'SSH 資格情報', providerOperation: 'Secret プロバイダー資格情報', ldapBind: 'LDAP バインド資格情報', httpFormPassword: 'HTTP フォームパスワード', debugCheck: 'Secret チェック資格情報', credential: '資格情報' },
     permissionActions: { taskRead: 'タスクを読む', auditRead: '監査ログを読む', serviceAssetRead: '管理アプリケーションを読む', certificateRead: '証明書を読む', certificateAssetRead: '証明書資産を読む', bindingRead: '証明書バインドを読む', pluginVersionRead: 'プラグインバージョンを読む', caOperationsRead: 'CA 運用を読む', approvalDecide: '承認を決定', providerRead: 'プロバイダーを読む', executionRead: '実行を読む', cloudAssetRead: 'クラウドアカウント資産を読む', managedTargetRead: '管理対象を読む', hostRead: 'ホストを読む', resourceAccess: 'リソースにアクセス' },

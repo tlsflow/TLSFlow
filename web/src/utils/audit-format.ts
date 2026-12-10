@@ -69,6 +69,7 @@ const auditActionTitleKeys: Record<string, string> = {
   'deployment.create': 'auditFormat.actions.deploymentCreate',
   'deployment.execute': 'auditFormat.actions.deploymentExecute',
   'deployment.rollback': 'auditFormat.actions.deploymentRollback',
+  'script.execute': 'auditFormat.actions.scriptExecute',
   'approval.create': 'auditFormat.actions.approvalCreate',
   'approval.approve': 'auditFormat.actions.approvalApprove',
   'approval.reject': 'auditFormat.actions.approvalReject',
@@ -95,6 +96,7 @@ const auditEventTitleKeys: Record<string, string> = {
   'deployment.created': 'auditFormat.events.deploymentCreated',
   'deployment.executed': 'auditFormat.events.deploymentExecuted',
   'deployment.rollback_requested': 'auditFormat.events.deploymentRollbackRequested',
+  'agent.script.executed': 'auditFormat.events.agentScriptExecuted',
   'plugin.installed': 'auditFormat.events.pluginInstalled',
   'plugin.permission_denied': 'auditFormat.events.pluginPermissionDenied',
   'workflow_template.executed': 'auditFormat.events.workflowTemplateExecuted',
@@ -351,6 +353,16 @@ function localizedAuditPresentation(item: AuditDisplayItem, presentation: AuditP
       })
     case 'taskCreated':
       return t('auditFormat.summaries.taskCreated', { actor, taskType: translateTaskType(t, params.taskType) })
+    case 'agentScriptExecuted':
+      return t('auditFormat.summaries.agentScriptExecuted', {
+        actor,
+        agentId: stringParam(params.agentId) || t('auditFormat.fallbacks.unknown'),
+        pluginVersion: stringParam(params.pluginVersion) || stringParam(params.pluginVersionId) || t('auditFormat.fallbacks.unknown'),
+        scriptRef: stringParam(params.scriptRef) || t('auditFormat.fallbacks.unknown'),
+        scriptSha256: stringParam(params.scriptSha256) || t('auditFormat.fallbacks.unknown'),
+        stage: stringParam(params.stage) || t('auditFormat.fallbacks.unknown'),
+        result: translateScriptStatus(t, params.executionStatus) || auditResultLabel(item.result, t),
+      })
     case 'secretUsed':
       return t('auditFormat.summaries.secretUsed', { actor, purpose: translateSecretPurpose(t, params.purpose) })
     case 'authExternalLoginSuccess':
@@ -434,6 +446,15 @@ function translateTaskType(t: Translate, value: unknown): string {
     AUTOMATION_TRIGGER_DELIVERY: 'auditFormat.taskTypes.automationTriggerDelivery',
     MONITORING: 'auditFormat.taskTypes.monitoring',
   }, 'auditFormat.taskTypes.backgroundTask')
+}
+
+function translateScriptStatus(t: Translate, value: unknown): string {
+  return translateCode(t, value, {
+    SUCCESS: 'auditFormat.scriptStatuses.success',
+    FAILED: 'auditFormat.scriptStatuses.failure',
+    UNKNOWN: 'auditFormat.scriptStatuses.unknown',
+    CANCELLED: 'auditFormat.scriptStatuses.cancelled',
+  }, 'auditFormat.results.failure')
 }
 
 function translateSecretPurpose(t: Translate, value: unknown): string {

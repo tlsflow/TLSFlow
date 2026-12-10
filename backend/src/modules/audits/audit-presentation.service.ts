@@ -24,7 +24,8 @@ export type AuditPresentationKind =
   | 'authLogout'
   | 'securityIdentitySourceSynced'
   | 'securityIdentitySourceTested'
-  | 'securityUserCreated';
+  | 'securityUserCreated'
+  | 'agentScriptExecuted';
 
 export type AuditPresentationValue = string | number | string[];
 
@@ -178,6 +179,13 @@ export function buildAuditPresentation(log: AuditLogEntity, context: AuditPresen
   if (log.eventType === 'task.created') {
     params.taskType = readDetailString(log.detail, 'taskType') ?? '';
     return { kind: 'taskCreated', params };
+  }
+  if (log.eventType === 'agent.script.executed') {
+    for (const key of ['pluginVersionId', 'pluginVersion', 'scriptRef', 'scriptSha256', 'agentId', 'stage', 'executionStatus']) {
+      const value = readDetailString(log.detail, key);
+      if (value) params[key] = value;
+    }
+    return { kind: 'agentScriptExecuted', params };
   }
   if (log.eventType === 'secret.used') {
     params.purpose = readDetailString(log.detail, 'purpose') ?? '';

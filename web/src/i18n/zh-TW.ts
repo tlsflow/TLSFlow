@@ -1986,7 +1986,8 @@ export default {
       approvalApprove: "核准審核",
       approvalReject: "拒絕審核",
       authLogin: "使用者登入",
-      authLogout: "使用者登出"
+      authLogout: "使用者登出",
+      scriptExecute: "執行簽署腳本"
     },
     events: {
       authLoginSuccess: "登入成功",
@@ -2009,7 +2010,8 @@ export default {
       deploymentRollbackRequested: "請求部署復原",
       pluginInstalled: "安裝外掛",
       pluginPermissionDenied: "外掛權限拒絕",
-      workflowTemplateExecuted: "執行工作流模板"
+      workflowTemplateExecuted: "執行工作流模板",
+      agentScriptExecuted: "執行簽署腳本"
     },
     types: {
       audit: "審計",
@@ -2131,9 +2133,11 @@ export default {
       authLogout: "{actor}登出。",
       securityIdentitySourceSynced: "{actor}同步{resource}{counts}。",
       securityIdentitySourceTested: "{actor}測試{resource}連線成功。",
-      securityUserCreated: "{actor}建立使用者「{username}」。"
+      securityUserCreated: "{actor}建立使用者「{username}」。",
+      agentScriptExecuted: "{actor}在 Agent {agentId} 上執行外掛程式版本 {pluginVersion} 的腳本「{scriptRef}」（摘要 {scriptSha256}，階段 {stage}），結果：{result}。"
     },
     deploymentActions: { execute: "執行部署", dryRun: "試執行部署計畫", rollback: "復原部署" },
+    scriptStatuses: { success: "成功", failure: "失敗", unknown: "結果不明", cancelled: "已取消" },
     taskTypes: { certificateDryRun: "憑證部署試執行工作", certificateDeploy: "憑證部署工作", applicationCertificateDeploy: "應用專屬憑證部署工作", certificateIssue: "憑證簽發工作", acmeCertificateIssue: "ACME 憑證簽發工作", acmeRenewal: "ACME 憑證續期工作", agentInstall: "Agent 安裝工作", agentCapabilityRescan: "Agent 能力重新掃描工作", pluginReferenceRefresh: "外掛目錄重新整理工作", automationRun: "自動化執行工作", automationTriggerDelivery: "自動化觸發投遞工作", monitoring: "憑證監控工作", backgroundTask: "背景工作" },
     secretPurposes: { httpHeader: "HTTP 標頭認證資訊", deploymentPrivateKey: "憑證部署私鑰", deploymentPassword: "憑證部署密碼", exportPrivateKey: "憑證匯出私鑰", exportPassword: "憑證匯出密碼", sshAuthentication: "SSH 認證資訊", providerOperation: "Secret 提供者操作認證資訊", ldapBind: "LDAP 綁定認證資訊", httpFormPassword: "HTTP 表單密碼", debugCheck: "Secret 檢查認證資訊", credential: "認證資訊" },
     permissionActions: { taskRead: "讀取工作", auditRead: "讀取稽核記錄", serviceAssetRead: "讀取受管理應用程式", certificateRead: "讀取憑證", certificateAssetRead: "讀取憑證資產", bindingRead: "讀取憑證繫結", pluginVersionRead: "讀取外掛版本", caOperationsRead: "讀取 CA 維運資料", approvalDecide: "執行核准決策", providerRead: "讀取提供者", executionRead: "讀取執行記錄", cloudAssetRead: "讀取雲端帳戶資產", managedTargetRead: "讀取受管理目標", hostRead: "讀取主機", resourceAccess: "存取資源" },

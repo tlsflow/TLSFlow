@@ -1983,7 +1983,8 @@ export default {
       approvalApprove: 'Approve request',
       approvalReject: 'Reject request',
       authLogin: 'User login',
-      authLogout: 'User logout'
+      authLogout: 'User logout',
+      scriptExecute: 'Execute signed script'
     },
     events: {
       authLoginSuccess: 'Login succeeded',
@@ -2006,7 +2007,8 @@ export default {
       deploymentRollbackRequested: 'Requested deployment rollback',
       pluginInstalled: 'Installed plugin',
       pluginPermissionDenied: 'Plugin permission denied',
-      workflowTemplateExecuted: 'Executed workflow template'
+      workflowTemplateExecuted: 'Executed workflow template',
+      agentScriptExecuted: 'Execute signed script'
     },
     types: {
       audit: 'Audit',
@@ -2128,9 +2130,11 @@ export default {
       authLogout: '{actor} s’est déconnecté.',
       securityIdentitySourceSynced: '{actor} a synchronisé {resource}{counts}.',
       securityIdentitySourceTested: '{actor} a testé avec succès la connexion de {resource}.',
-      securityUserCreated: '{actor} a créé l’utilisateur « {username} ».'
+      securityUserCreated: '{actor} a créé l’utilisateur « {username} ».',
+      agentScriptExecuted: '{actor} a exécuté le script « {scriptRef} » de la version {pluginVersion} du plugin sur l’Agent {agentId} (empreinte {scriptSha256}, étape {stage}) ; résultat : {result}.'
     },
     deploymentActions: { execute: 'exécuter le déploiement', dryRun: 'simuler le plan de déploiement', rollback: 'annuler le déploiement' },
+    scriptStatuses: { success: 'Réussi', failure: 'Échec', unknown: 'Résultat inconnu', cancelled: 'Annulé' },
     taskTypes: { certificateDryRun: 'tâche de simulation de déploiement', certificateDeploy: 'tâche de déploiement de certificat', applicationCertificateDeploy: 'tâche de déploiement de certificat dédié d’application', certificateIssue: 'tâche d’émission de certificat', acmeCertificateIssue: 'tâche d’émission de certificat ACME', acmeRenewal: 'tâche de renouvellement de certificat ACME', agentInstall: 'tâche d’installation d’Agent', agentCapabilityRescan: 'tâche de nouvelle analyse des capacités Agent', pluginReferenceRefresh: 'tâche d’actualisation du catalogue de plugins', automationRun: 'tâche d’exécution automatisée', automationTriggerDelivery: 'tâche de remise du déclencheur automatisé', monitoring: 'tâche de surveillance des certificats', backgroundTask: 'tâche en arrière-plan' },
     secretPurposes: { httpHeader: 'identifiants d’en-tête HTTP', deploymentPrivateKey: 'clé privée de déploiement de certificat', deploymentPassword: 'mot de passe de déploiement de certificat', exportPrivateKey: 'clé privée d’export de certificat', exportPassword: 'mot de passe d’export de certificat', sshAuthentication: 'identifiants SSH', providerOperation: 'identifiants du fournisseur Secret', ldapBind: 'identifiants de liaison LDAP', httpFormPassword: 'mot de passe de formulaire HTTP', debugCheck: 'identifiants de contrôle Secret', credential: 'identifiants' },
     permissionActions: { taskRead: 'lire les tâches', auditRead: 'lire les journaux d’audit', serviceAssetRead: 'lire les applications gérées', certificateRead: 'lire les certificats', certificateAssetRead: 'lire les actifs de certificats', bindingRead: 'lire les liaisons de certificats', pluginVersionRead: 'lire les versions de plugins', caOperationsRead: 'lire les opérations CA', approvalDecide: 'décider des approbations', providerRead: 'lire les fournisseurs', executionRead: 'lire les exécutions', cloudAssetRead: 'lire les actifs de comptes cloud', managedTargetRead: 'lire les cibles gérées', hostRead: 'lire les hôtes', resourceAccess: 'accéder à la ressource' },
