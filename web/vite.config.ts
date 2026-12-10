@@ -39,6 +39,7 @@ export default defineConfig(({ mode }) => {
   }
   const productName = productEdition === 'enterprise' ? 'GCAC' : 'TLSFlow'
   const docsVersion = normalizeDocsVersion(docsVersionInput)
+  const backendTarget = 'http://127.0.0.1:3003'
 
   return {
     plugins: [
@@ -65,23 +66,23 @@ export default defineConfig(({ mode }) => {
           ws: true,
         },
         '/api': {
-          target: 'http://127.0.0.1:3003',
+          target: backendTarget,
           changeOrigin: true,
           ws: true
         },
         '/agent-install': {
-          target: 'http://127.0.0.1:3003',
+          target: backendTarget,
           changeOrigin: true,
           configure: configureAgentDownloadProxy,
         },
         '/agent-releases': {
-          target: 'http://127.0.0.1:3003',
+          target: backendTarget,
           changeOrigin: true,
           configure: configureAgentDownloadProxy,
         },
         '/tls-inspector': {
           // 统一经过 Backend，Inspector 不可用时由 Backend 回放持久化快照。
-          target: 'http://127.0.0.1:3003',
+          target: backendTarget,
           changeOrigin: true
         }
       }
