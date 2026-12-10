@@ -90,7 +90,7 @@ mkdir -p docker/data/{postgres,workflows,runtime,tls-inspector,plugins,nginx-cer
 sudo chown -R 10001:10001 docker/data
 ```
 
-On first startup, Web generates `tlsflow.crt` and `tlsflow.key` in `docker/data/nginx-certs/` and reuses them across restarts and upgrades. Because the certificate is self-signed, browsers require manual trust on first access.
+On first startup, Web generates `tlsflow.crt` and `tlsflow.key` in `docker/data/nginx-certs/` (automatically adding the hostname or IP from `GCAC_PUBLIC_BASE_URL` to the certificate SAN) and reuses them across restarts and upgrades. Because the certificate is self-signed, browsers require manual trust on first access; before onboarding server Agents over HTTPS, replace `tlsflow.crt` and `tlsflow.key` with a CA-trusted certificate (or place a trusted HTTPS reverse proxy in front), as Agent installers and runtimes enforce TLS certificate verification.
 
 To use another location, set `GCAC_DATA_ROOT` to an absolute path in `.env` and apply the same permission settings to that directory. Do not place production data in a temporary directory or the container writable layer.
 

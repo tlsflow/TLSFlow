@@ -90,7 +90,7 @@ mkdir -p docker/data/{postgres,workflows,runtime,tls-inspector,plugins,nginx-cer
 sudo chown -R 10001:10001 docker/data
 ```
 
-Web 容器首次启动时会在 `docker/data/nginx-certs/` 自动生成 `tlsflow.crt` 和 `tlsflow.key`，后续重启和升级会复用这对证书。自签名证书未经过公共 CA 签发，浏览器首次访问时需要手动信任证书。
+Web 容器首次启动时会在 `docker/data/nginx-certs/` 自动生成 `tlsflow.crt` 和 `tlsflow.key`（自动将 `GCAC_PUBLIC_BASE_URL` 中的主机名或 IP 加入证书 SAN），后续重启和升级会复用这对证书。自签名证书未经过公共 CA 签发，浏览器首次访问时需要手动信任证书；如需通过 HTTPS 接入服务器 Agent，请先将 `tlsflow.crt` 和 `tlsflow.key` 替换为受信任 CA 签发的证书（或在前方配置受信任的 HTTPS 反向代理），因为 Agent 安装脚本与运行时均强制校验 TLS 证书链。
 
 如果使用其他位置，在 `.env` 中将 `GCAC_DATA_ROOT` 设置为绝对路径，并对实际目录执行相同的权限设置。不要把生产数据目录放在临时目录或容器可写层中。
 
